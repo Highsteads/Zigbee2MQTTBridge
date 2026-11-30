@@ -7,6 +7,10 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.20.5 — 30 November 2026
+
+Housekeeping only: nothing changes in how the plugin works. The long version history at the top of plugin.py now lives only in the changelog.
+
 ## 2.20.4 — 25 November 2026
 
 A battery sensor that tells zigbee2mqtt it runs on mains no longer has its battery reading labelled "Mains". The Third Reality temperature and humidity sensor (3RTHS24BZ) does this, although it runs on two AAA cells. If zigbee2mqtt lists a battery reading for a device, the plugin now treats it as battery powered. Its reading says "Not reported yet" until the sensor sends its first figure, which can take some hours.
