@@ -2,7 +2,7 @@
 
 **Bring your Zigbee lights, plugs, sensors, blinds, locks and radiator valves into Indigo, through zigbee2mqtt.**
 
-**Version:** 2.20.5 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
+**Version:** 2.20.6 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
 
 **[Read the full guide](https://highsteads.github.io/Zigbee2MQTTBridge/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -58,6 +58,8 @@ The [full guide](https://highsteads.github.io/Zigbee2MQTTBridge/) goes through e
 
 ## What's new
 
+**v2.20.6** — Two fixes to the firmware update menu. With nothing waiting, the device list used a blank entry, which Indigo refuses: it logged "UI dynamic list function returned illegal ID string". And a device that reports no firmware version at all, which cannot take an update, is no longer offered in that list or announced in the Event Log as having an update available.
+
 **v2.20.5** — Housekeeping only: nothing changes in how the plugin works. The long version history at the top of plugin.py now lives only in the changelog.
 
 **v2.20.4** — A battery sensor that reports itself as mains powered, such as the Third Reality temperature and humidity sensor, no longer has its battery reading labelled "Mains". It reads "Not reported yet" until the sensor sends its first battery figure.
@@ -79,10 +81,6 @@ The [full guide](https://highsteads.github.io/Zigbee2MQTTBridge/) goes through e
 **v2.17.0** — **Report Network Map** shows which router each device talks through and how good the link is, and points out devices with no route or a weak one.
 
 **v2.16.0** — Firmware updates can wait until a battery device next asks for them, so a sleeping sensor no longer misses its update. A new **Cancel Firmware Update** stops one, and the maker's release notes appear in the log.
-
-**v2.15.0** — Zigbee scenes: store what a group of lights is doing as a scene in the lights themselves, and recall it so they all change at once.
-
-Every version is listed in the [version history](https://highsteads.github.io/Zigbee2MQTTBridge/changelog.html).
 
 ## Authors & licence
 

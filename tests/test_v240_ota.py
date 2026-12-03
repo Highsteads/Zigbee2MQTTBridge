@@ -334,7 +334,7 @@ def test_an_empty_picker_says_why(plugin, make_device):
     """A menu with no options looks broken."""
     make_device(913, "Up To Date Lamp", "z2mLight", states={"updateState": "idle"})
     rows = plugin.list_devices_with_updates()
-    assert rows == [("", "-- no updates waiting --")]
+    assert rows == [("none", "-- no updates waiting --")]
 
 
 def test_the_menu_starts_the_update_for_the_chosen_device(plugin, make_device,
@@ -545,3 +545,37 @@ def test_the_state_change_announces_it_if_no_reply_arrives(plugin, make_device,
     plugin._process_update_object(dev, UPDATE_RUNNING)
     plugin._process_update_object(dev, UPDATE_DONE)
     assert any("firmware update finished" in m for m in logged)
+
+
+# v2.20.6 ---------------------------------------------------------------------
+
+def test_the_empty_picker_value_is_not_blank(plugin, make_device):
+    """Indigo refuses "" from a dynamic list: 'returned illegal ID string'."""
+    make_device(920, "Up To Date Lamp", "z2mLight", states={"updateState": "idle"})
+    value, _label = plugin.list_devices_with_updates()[0]
+    assert value.strip() != ""
+
+
+def test_the_menu_refuses_the_empty_marker(plugin, monkeypatch):
+    sent = _sent(monkeypatch, plugin)
+    assert plugin.menu_update_firmware({"targetDevice": "none"}, None) is True
+    assert sent == []
+
+
+def test_a_device_with_no_versions_is_not_offered(plugin, make_device):
+    make_device(921, "No OTA Sensor", "z2mSensor", pluginProps={"ieee_address": "0xd"},
+                states={"updateState": "available", "updateInstalledVersion": "",
+                        "updateLatestVersion": ""})
+    assert plugin.list_devices_with_updates() == [("none", "-- no updates waiting --")]
+
+
+def test_no_event_for_an_update_with_no_versions(plugin, make_device):
+    """10-Oct-2026: a sensor with no OTA cluster said 'available (installed None,
+    latest None)' after a re-interview, and the update then failed."""
+    indigo.trigger.reset()
+    dev = _dev(plugin, make_device)
+    plugin.coordinator_map["zigbee2mqtt"] = 999999
+    plugin.triggerStartProcessing(FakeTrigger(1, "otaUpdateAvailable"))
+    plugin._process_update_object(dev, {"state": "available",
+                                        "installed_version": None, "latest_version": None})
+    assert indigo.trigger.executed == []

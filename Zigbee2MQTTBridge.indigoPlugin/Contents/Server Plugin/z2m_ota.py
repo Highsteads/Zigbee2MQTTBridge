@@ -52,6 +52,17 @@ WHEN_NEXT = "next"
 RELEASE_NOTES_SHOWN = 300     # characters of release notes put in the log
 
 
+
+# The picker's value when nothing is waiting (v2.20.6; it was "", which Indigo refuses).
+NO_UPDATES = "none"
+
+
+def _versions_unknown(installed, latest):
+    """True when neither version is known: z2m sends None, a state not yet
+    written reads ""."""
+    return all(v is None or str(v).strip() in ("", "None") for v in (installed, latest))
+
+
 class OtaMixin:
     """Firmware update reporting and explicit, user-driven updates."""
 
@@ -104,8 +115,14 @@ class OtaMixin:
         # "available" every few minutes — firing each time would turn one
         # pending update into a trigger storm. Coming back to "available"
         # from a stopped or failed update is not news either (v2.16.0).
+        # A device that reports no version at all (installed and latest both
+        # missing) cannot take an update from z2m: on 10-Oct-2026 a sensor with
+        # no OTA cluster said "available (installed None, latest None)" after a
+        # re-interview, and the update then failed (v2.20.6). Say nothing.
         if (state == STATE_AVAILABLE and previous != STATE_AVAILABLE
-                and previous not in (STATE_UPDATING, STATE_SCHEDULED)):
+                and previous not in (STATE_UPDATING, STATE_SCHEDULED)
+                and not _versions_unknown(update.get("installed_version"),
+                                          update.get("latest_version"))):
             log(f"{dev.name}: a firmware update is available "
                 f"(installed {update.get('installed_version')}, "
                 f"latest {update.get('latest_version')})")
@@ -259,13 +276,17 @@ class OtaMixin:
         for dev in indigo.devices.iter(self.pluginId):
             if dev.states.get("updateState") != STATE_AVAILABLE:
                 continue
+            if _versions_unknown(dev.states.get("updateInstalledVersion"),
+                                 dev.states.get("updateLatestVersion")):
+                continue        # nothing it can take: see _process_update_object
             installed = dev.states.get("updateInstalledVersion") or "?"
             latest    = dev.states.get("updateLatestVersion") or "?"
             rows.append((str(dev.id), f"{dev.name}  ({installed} -> {latest})"))
         if not rows:
             # A menu with no options looks broken. Say why it is empty, and the
-            # callback refuses this value.
-            return [("", "-- no updates waiting --")]
+            # callback refuses this value. Not "": Indigo refuses an empty id
+            # from a dynamic list and logs "illegal ID string" (v2.20.6).
+            return [(NO_UPDATES, "-- no updates waiting --")]
         return sorted(rows, key=lambda r: r[1])
 
     def menu_update_firmware(self, valuesDict=None, typeId=None):
@@ -276,7 +297,7 @@ class OtaMixin:
         than relying on the dialog to have done it.
         """
         chosen = str((valuesDict or {}).get("targetDevice") or "").strip()
-        if not chosen:
+        if not chosen or chosen == NO_UPDATES:
             log("No device chosen — nothing to update.", level="WARNING")
             return True
         try:
