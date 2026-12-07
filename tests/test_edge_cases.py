@@ -198,7 +198,9 @@ def test_handled_keys_cover_each_types_processed_fields(plugin_mod):
         "z2mCover":             {"state", "position", "tilt"},
         "z2mButton":            {"action", "battery"},
         "z2mContactSensor":     {"contact", "battery"},
-        "z2mOccupancySensor":   {"motion", "occupancy", "presence", "pir",
+        # "pir" is folded into the motion reading but has no state of its
+        # own there, so it is left to the dynamic capture (finding 151).
+        "z2mOccupancySensor":   {"motion", "occupancy", "presence",
                                  "illuminance", "illuminance_lux",
                                  "temperature", "humidity", "battery"},
         "z2mWaterLeakSensor":   {"water_leak", "temperature", "battery"},

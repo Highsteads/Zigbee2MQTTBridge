@@ -96,15 +96,16 @@ class NativeAttributesMixin:
         """
         if dev.pluginProps.get(prop_name, False):
             return False
-        with self.props_lock:   # atomic RMW vs the other props writers
-            new_props = dict(dev.pluginProps)
-            new_props[prop_name] = True
-            dev.replacePluginPropsOnServer(new_props)
-        try:
-            dev.refreshFromServer()
-        except Exception:
-            pass   # stale local copy only — the next payload picks it up
-        return True
+        # The server's copy is read inside the lock, so a props write made
+        # since this object was fetched is kept (P2 audit N6).
+        was_set = []
+
+        def enable(props):
+            was_set.append(bool(props.get(prop_name, False)))
+            props[prop_name] = True
+
+        self._rewrite_props(dev, enable)
+        return not was_set[0]
 
     def _write_native_state(self, dev, key, value, ui_value, just_enabled):
         """Write a native attribute, tolerating the first write after enabling.

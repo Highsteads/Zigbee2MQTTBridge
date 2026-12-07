@@ -82,7 +82,11 @@ _HANDLED_KEYS_BY_TYPE = {
     "z2mButton":            {"action", "battery"},
     "z2mRepeater":          set(),
     "z2mContactSensor":     {"contact", "battery"},
-    "z2mOccupancySensor":   {"motion", "occupancy", "presence", "pir", "illuminance",
+    # "pir" is NOT here (deep review 07-12-2026, finding 151): the handler
+    # folds it into the motion reading but gives it no state of its own, so
+    # listing it kept it out of sight. Left out, it is captured as the dynamic
+    # state "pir", which also lets a restart find it still true.
+    "z2mOccupancySensor":   {"motion", "occupancy", "presence", "illuminance",
                              "illuminance_lux", "temperature", "humidity", "battery"},
     "z2mWaterLeakSensor":   {"water_leak", "temperature", "battery"},
     "z2mTemperatureSensor": {"temperature", "humidity", "pressure", "illuminance",

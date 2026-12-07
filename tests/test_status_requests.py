@@ -315,3 +315,31 @@ def test_the_start_up_refresh_of_switches_is_unchanged(plugin):
     for type_id in ("z2mRelay", "z2mCover", "z2mLock"):
         plugin._request_state("X", type_id, PREFIX, {})
     assert [p for _, p in sent] == [{"state": ""}] * 3
+
+
+@pytest.mark.parametrize("type_id", ["z2mRelay", "z2mCover", "z2mLock"])
+def test_the_start_up_refresh_asks_a_switch_blind_or_lock_whatever_its_expose_says(
+        plugin, type_id):
+    """Only sensors, repeaters and buttons are judged by what zigbee2mqtt says
+    it can read. A switch, blind or lock whose expose shows no readable
+    'state' (a Tuya plug's is published only, a lock's is called something
+    else) is still asked, as it always was."""
+    sent = _connected_recorder(plugin)
+    ieee = "0x00124b00deadbe61"
+    _with_exposes(plugin, ieee, "Odd One", [
+        {"name": "state", "property": "state", "type": "binary", "access": 3},
+        {"name": "linkquality", "property": "linkquality", "type": "numeric", "access": 1},
+    ])
+    assert plugin._request_state("Odd One", type_id, PREFIX,
+                                 {"ieee_address": ieee}) is True
+    assert sent == [(f"{PREFIX}/Odd One/get", {"state": ""})]
+
+
+def test_a_sensor_with_the_same_expose_is_not_asked(plugin):
+    sent = _connected_recorder(plugin)
+    ieee = "0x00124b00deadbe62"
+    _with_exposes(plugin, ieee, "Odd Sensor", [
+        {"name": "state", "property": "state", "type": "binary", "access": 3}])
+    assert plugin._request_state("Odd Sensor", "z2mSensor", PREFIX,
+                                 {"ieee_address": ieee}) is None
+    assert sent == []

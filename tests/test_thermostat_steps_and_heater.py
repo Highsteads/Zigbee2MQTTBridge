@@ -190,3 +190,15 @@ def test_without_a_running_state_the_heater_state_is_left_alone(plugin, make_dev
                  states={"hvacHeaterIsOn": False})
     plugin._process_thermostat_state(dev, {"local_temperature": 19.2})
     assert not any(k == "hvacHeaterIsOn" for k, _v, _ui in dev.state_writes)
+
+
+@pytest.mark.parametrize("word", [None, "", "   ", 0, 1, False, {"a": 1}, ["heat"]])
+def test_a_running_state_with_no_word_is_not_stored(plugin, make_device, word):
+    """A null used to be stored as the word 'none'. The state keeps what it
+    last held."""
+    dev = _valve(make_device, states={"runningState": "heat"})
+    plugin._process_thermostat_state(dev, {"running_state": word,
+                                           "local_temperature": 19.5})
+    assert dev.states["runningState"] == "heat"
+    assert not any(k == "runningState" for k, _v, _ui in dev.state_writes)
+    assert dev.states["temperatureInput1"] == 19.5, "the rest of the message is used"

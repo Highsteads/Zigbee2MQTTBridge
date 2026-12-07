@@ -39,6 +39,9 @@ ANNOUNCE_MAX_AGE   = 15 * 60   # seconds: older entries go when one is added
 # A device whose "offline" or "bridge down" was lifted this many seconds or
 # less before its announce still holds the on/off it had before the outage.
 ANNOUNCE_AFTER_LIFT = 30
+# A repeat announce of one device within this many seconds keeps the first
+# one's onBefore. Zigbee_Power_Cycle_Watch acts on announces up to 60 s old.
+ANNOUNCE_REPEAT    = 60
 # The device types whose on/off a power cut can change by itself.
 ANNOUNCE_SWITCHED  = ("z2mLight", "z2mRelay")
 ANNOUNCE_STAMP     = "%Y-%m-%d %H:%M:%S"
@@ -272,6 +275,11 @@ class BridgeMixin:
                 continue
             entry = dict(d)
             entry["_mqtt_prefix"] = prefix
+            other = new_cache.get(ieee)
+            if (other is not None and other.get("_mqtt_prefix") != prefix
+                    and self._keep_other_bridges_entry(
+                        ieee, prefix, other.get("_mqtt_prefix"), d.get("friendly_name"))):
+                continue      # listed by both bridges: the device's own one stands
             new_cache[ieee] = entry
         self.bridge_devices = new_cache
         count = len(self.bridge_devices)
@@ -287,70 +295,25 @@ class BridgeMixin:
         # Detect friendly_name renames and prefix migrations for existing devices.
         # Uses ieee_map for O(1) lookup — no full Indigo device iteration needed.
         for ieee, data in new_cache.items():
-            if data.get("_mqtt_prefix") != prefix:
+            if data.get("_mqtt_prefix") == prefix:
+                self._follow_rename_or_move(ieee, data, prefix)
+        # A device bound to THIS bridge that this list no longer has, and that
+        # the other bridge lists, has moved there. Judged here as well as when
+        # the other list arrives, so the answer does not turn on which list
+        # came first (finding 10).
+        for ieee, data in new_cache.items():
+            other_prefix = data.get("_mqtt_prefix")
+            if other_prefix == prefix:
                 continue
-            dev_id = self.ieee_map.get(ieee)
-            if dev_id is None:
-                continue
+            with self.maps_lock:
+                dev_id = self.ieee_map.get(ieee)
             try:
-                dev = indigo.devices[dev_id]
+                dev = indigo.devices[dev_id] if dev_id is not None else None
             except KeyError:
-                continue
-            new_fname      = data.get("friendly_name", "")
-            old_fname      = dev.pluginProps.get("friendly_name", "")
-            stored_prefix  = dev.pluginProps.get("mqtt_prefix", self._topic_prefix())
-            prefix_changed = stored_prefix != prefix
-            name_changed   = new_fname and old_fname and new_fname != old_fname
-
-            if name_changed and self._name_owned_elsewhere(dev, ieee, prefix,
-                                                           old_fname, new_fname):
-                continue
-
-            if prefix_changed or name_changed:
-                try:
-                    # Read fresh and write under the props lock, changing only
-                    # the identity keys. Copying the props from the snapshot
-                    # taken above and writing them back unlocked could undo a
-                    # capability refresh the menu thread saved in between
-                    # (2.11.0) — the same read-modify-write every other props
-                    # writer already does under this lock.
-                    with self.props_lock:
-                        new_props = dict(indigo.devices[dev.id].pluginProps)
-                        if prefix_changed:
-                            new_props["mqtt_prefix"] = prefix
-                        if name_changed:
-                            new_props["friendly_name"] = new_fname
-                        dev.replacePluginPropsOnServer(new_props)
-                    # Repoint the prefix-qualified map on EITHER change — a
-                    # prefix migration moves the key even when the name is
-                    # unchanged (v1.9.22).
-                    with self.maps_lock:
-                        self.friendly_name_map.pop((stored_prefix, old_fname), None)
-                        self.friendly_name_map[
-                            (prefix, new_fname if name_changed else old_fname)] = dev.id
-                    if name_changed:
-                        try:
-                            dev.name = new_fname
-                            dev.replaceOnServer()
-                        except Exception as e:
-                            # A duplicate Indigo name aborts the rename — keep
-                            # the old Indigo name but leave props/map (already
-                            # updated) on the new friendly_name so MQTT routing
-                            # still follows z2m (v1.9.23).
-                            log(f"Could not rename Indigo device '{old_fname}' "
-                                f"to '{new_fname}' ({e}) — keeping the Indigo "
-                                f"name; MQTT routing follows the new "
-                                f"friendly_name", level="WARNING")
-                    if prefix_changed and name_changed:
-                        log(f"Device moved+renamed: '{old_fname}' -> '{new_fname}' "
-                            f"(prefix: {stored_prefix} -> {prefix})")
-                    elif prefix_changed:
-                        log(f"Device moved: '{new_fname}' "
-                            f"(prefix: {stored_prefix} -> {prefix})")
-                    else:
-                        log(f"Device renamed: '{old_fname}' -> '{new_fname}'")
-                except Exception as e:
-                    log(f"Error updating device '{old_fname}': {e}", level="ERROR")
+                dev = None
+            if dev is not None and dev.pluginProps.get(
+                    "mqtt_prefix", self._topic_prefix()) == prefix:
+                self._follow_rename_or_move(ieee, data, other_prefix)
 
         # Auto-create devices that are brand new to this prefix.
         # Guard: skip the first list for a prefix, which is the startup load.
@@ -384,6 +347,122 @@ class BridgeMixin:
         self._update_coordinator(prefix, deviceCount=sum(
             1 for d in self.bridge_devices.values()
             if d.get("_mqtt_prefix") == prefix))
+
+    def _keep_other_bridges_entry(self, ieee, prefix, other_prefix, fname):
+        """An IEEE address that BOTH bridges list: True to keep the entry
+        already cached from `other_prefix`, False to take `prefix`'s.
+
+        Deep review 07-12-2026, finding 10. A device moved from one network to
+        the other can leave its old record in the first zigbee2mqtt's
+        database, so both list it. The cache is keyed by address, so each list
+        used to overwrite the other's entry, and the move detector then saw a
+        change of bridge on every device list from either side: the Indigo
+        device swapped prefix and name back and forth, restarting each time,
+        and commands followed whichever list came last.
+
+        Which record is the live one cannot be told from the lists. So the
+        Indigo device stays with the bridge it is bound to, that bridge's
+        entry stands, and one WARNING names both and what to remove. With no
+        Indigo device bound to either, the newer list wins, as before.
+        """
+        with self.maps_lock:
+            dev_id = self.ieee_map.get(ieee)
+        try:
+            dev = indigo.devices[dev_id] if dev_id is not None else None
+        except KeyError:
+            dev = None
+        if dev is None:
+            return False
+        bound = dev.pluginProps.get("mqtt_prefix", self._topic_prefix())
+        if bound not in (prefix, other_prefix):
+            return False
+        if ieee not in self._both_bridges_warned:
+            self._both_bridges_warned.add(ieee)
+            stale = other_prefix if bound == prefix else prefix
+            log(f"The Zigbee device {ieee} is listed by both zigbee2mqtt bridges, "
+                f"'{bound}' and '{stale}'. The Indigo device '{dev.name}' stays "
+                f"with '{bound}' and nothing has been moved. If the device now "
+                f"lives on '{stale}', remove it from the zigbee2mqtt on '{bound}' "
+                f"and the Indigo device follows; otherwise remove the old record "
+                f"('{fname or ieee}') from the zigbee2mqtt on '{stale}'",
+                level="WARNING")
+        return bound == other_prefix
+
+    def _follow_rename_or_move(self, ieee, data, prefix):
+        """Make the Indigo device for this IEEE address follow zigbee2mqtt's
+        friendly_name, and its bridge if it has moved. `prefix` is the bridge
+        whose list `data` came from."""
+        dev_id = self.ieee_map.get(ieee)
+        if dev_id is None:
+            return
+        try:
+            dev = indigo.devices[dev_id]
+        except KeyError:
+            return
+        new_fname      = data.get("friendly_name", "")
+        old_fname      = dev.pluginProps.get("friendly_name", "")
+        stored_prefix  = dev.pluginProps.get("mqtt_prefix", self._topic_prefix())
+        prefix_changed = stored_prefix != prefix
+        name_changed   = new_fname and old_fname and new_fname != old_fname
+
+        # A move is judged only once the bridge the device is bound to has
+        # sent its own list this session (finding 10). Until then nothing
+        # says whether that bridge still has the device, and moving on half
+        # the picture could bind it to a stale record. The check is made
+        # again when that list arrives (see _process_bridge_devices).
+        if (prefix_changed and stored_prefix not in self._device_baseline
+                and stored_prefix in (self._topic_prefix(), self._garage_prefix())):
+            return
+
+        if name_changed and self._name_owned_elsewhere(dev, ieee, prefix,
+                                                       old_fname, new_fname):
+            return
+
+        if prefix_changed or name_changed:
+            try:
+                # Read fresh and write under the props lock, changing only
+                # the identity keys. Copying the props from the snapshot
+                # taken above and writing them back unlocked could undo a
+                # capability refresh the menu thread saved in between
+                # (2.11.0) — the same read-modify-write every other props
+                # writer already does under this lock.
+                with self.props_lock:
+                    new_props = dict(indigo.devices[dev.id].pluginProps)
+                    if prefix_changed:
+                        new_props["mqtt_prefix"] = prefix
+                    if name_changed:
+                        new_props["friendly_name"] = new_fname
+                    dev.replacePluginPropsOnServer(new_props)
+                # Repoint the prefix-qualified map on EITHER change — a
+                # prefix migration moves the key even when the name is
+                # unchanged (v1.9.22).
+                with self.maps_lock:
+                    self.friendly_name_map.pop((stored_prefix, old_fname), None)
+                    self.friendly_name_map[
+                        (prefix, new_fname if name_changed else old_fname)] = dev.id
+                if name_changed:
+                    try:
+                        dev.name = new_fname
+                        dev.replaceOnServer()
+                    except Exception as e:
+                        # A duplicate Indigo name aborts the rename — keep
+                        # the old Indigo name but leave props/map (already
+                        # updated) on the new friendly_name so MQTT routing
+                        # still follows z2m (v1.9.23).
+                        log(f"Could not rename Indigo device '{old_fname}' "
+                            f"to '{new_fname}' ({e}) — keeping the Indigo "
+                            f"name; MQTT routing follows the new "
+                            f"friendly_name", level="WARNING")
+                if prefix_changed and name_changed:
+                    log(f"Device moved+renamed: '{old_fname}' -> '{new_fname}' "
+                        f"(prefix: {stored_prefix} -> {prefix})")
+                elif prefix_changed:
+                    log(f"Device moved: '{new_fname}' "
+                        f"(prefix: {stored_prefix} -> {prefix})")
+                else:
+                    log(f"Device renamed: '{old_fname}' -> '{new_fname}'")
+            except Exception as e:
+                log(f"Error updating device '{old_fname}': {e}", level="ERROR")
 
     def _backfill_power_source(self, prefix):
         """Store zigbee2mqtt's power_source on any device still missing it.
@@ -1024,6 +1103,17 @@ class BridgeMixin:
             self._recent_announces[prefix] = self._stored_announces(prefix, when)
         kept = [e for e in self._recent_announces[prefix]
                 if abs(when - e["epoch"]) <= ANNOUNCE_MAX_AGE]
+        # A device can announce more than once in one power-up, and a repeat
+        # can land after its own report of coming on. Read then, its on/off
+        # would say "was on" for a lamp that lit itself. So a repeat within
+        # ANNOUNCE_REPEAT of the same device's last announce carries that
+        # entry's onBefore forward, null included, and the first announce of
+        # the burst decides for all of them (P2 audit N1).
+        for earlier in kept:                      # newest first
+            if earlier["device"] == name:
+                if abs(when - earlier["epoch"]) <= ANNOUNCE_REPEAT:
+                    on_before = earlier["onBefore"]
+                break
         entries = ([{"device": name, "time": stamp, "epoch": round(float(when), 3),
                      "onBefore": on_before}] + kept)[:ANNOUNCE_KEEP]
         self._recent_announces[prefix] = entries
@@ -1051,8 +1141,15 @@ class BridgeMixin:
             device, epoch = item.get("device"), item.get("epoch")
             if not isinstance(device, str) or not device:
                 continue
-            if isinstance(epoch, bool) or not isinstance(epoch, (int, float)) \
-                    or not math.isfinite(epoch) or abs(when - epoch) > ANNOUNCE_MAX_AGE:
+            if isinstance(epoch, bool) or not isinstance(epoch, (int, float)):
+                continue
+            try:
+                # An int too large for a float raises OverflowError here
+                # rather than reading as not finite (P2 audit N3).
+                if not math.isfinite(epoch) or abs(when - epoch) > ANNOUNCE_MAX_AGE:
+                    continue
+                epoch = float(epoch)
+            except OverflowError:
                 continue
             stamp = item.get("time")
             if not isinstance(stamp, str):

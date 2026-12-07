@@ -26,6 +26,7 @@ from z2m_constants import (
     _BUTTON_ACTION_VALUES, _RESERVED_STATE_NAMES, _handled_keys_for,
 )
 from z2m_helpers import _format_last_seen
+from z2m_groups import is_group
 from z2m_secondary import is_secondary
 
 
@@ -289,6 +290,36 @@ class DeviceStatesMixin:
                 log(f"{dev.name}: could not initialise state '{key}': {e}",
                     level="WARNING")
 
+    def _rewrite_props(self, dev, change):
+        """Change a device's plugin props: read them AFRESH under props_lock,
+        hand them to change(props) to alter in place, and write them back.
+
+        Deep review 07-12-2026, findings 71 and U5: the writers that said they
+        re-read under the lock copied the props of the device object they had
+        been handed, fetched when the message began. A props write made since
+        by another thread (the menu's capability refresh, a dialog save), or
+        earlier in the same message, was then put back as it had been. The
+        lock makes the read-modify-write whole only if the read is the
+        server's copy.
+
+        The caller's own object is refreshed afterwards, so what it reads next
+        is what was written. Returns the props written.
+        """
+        with self.props_lock:
+            try:
+                fresh = indigo.devices[dev.id]
+            except (KeyError, TypeError):
+                fresh = dev          # gone, or not registered: nothing newer
+            props = dict(fresh.pluginProps)
+            change(props)
+            fresh.replacePluginPropsOnServer(props)
+        if fresh is not dev:
+            try:
+                dev.refreshFromServer()
+            except Exception:
+                pass
+        return props
+
     # ── Dynamic state capture ───────────────────────────────────────────────
     # Any MQTT payload field not listed in _HANDLED_PAYLOAD_KEYS (and not handled
     # by a type-specific dispatcher) is captured as a dynamic Indigo state.  The
@@ -373,76 +404,131 @@ class DeviceStatesMixin:
 
     # ── Dynamic state type inference ─────────────────────────────────────────
     # Each captured field is tagged with a type token so getDeviceStateList can
-    # declare it with the correct Indigo state type (Integer / Real / BoolOnOff /
+    # declare it with the correct Indigo state type (Real / BoolOnOff /
     # BoolTrueFalse) instead of String.  Tokens are persisted per-device in the
     # dynamicKeyTypes pluginProp (JSON), because the value itself isn't written
     # until AFTER the state list is refreshed — so at declaration time dev.states
     # holds None and the type can only be known from the recorded token.
+    #
+    # A state's type is FIXED WHEN THE STATE IS MADE (deep review 07-12-2026,
+    # finding 24). Indigo keeps the type a state was created with: declaring
+    # it again as something else changes nothing, and a value of the wrong type
+    # is then refused without a word, taking the rest of its batch with it
+    # (measured on real Indigo, 12-09-2026). Until this fix a token was
+    # "refined" when a later value disagreed (int to real, anything else to
+    # str), on the plugin's side only, so the state stopped updating. Now the
+    # token never changes after the first value, and every later value is
+    # fitted to it or left out.
+
+    _TOKEN_WORDS = {"bool": "true or false", "onoff": "on or off",
+                    "int": "a whole number", "real": "a number", "str": "text"}
 
     @staticmethod
     def _infer_state_type(raw_val):
-        """Map a raw payload value to a state-type token.
+        """The type token for a field seen for the FIRST time.
 
         bool           -> "bool"  (BoolTrueFalse)
         "ON" / "OFF"   -> "onoff" (BoolOnOff)
-        int            -> "int"   (Integer)
-        float          -> "real"  (Real)
+        int or float   -> "real"  (Real)
         anything else  -> "str"   (String; dicts/lists are JSON-stringified)
 
         bool is checked before int because bool is a subclass of int.
+
+        Every number is a Real: JSON has one number type, so a reading that
+        starts 0 and is 0.52 the next minute would otherwise be fixed as a
+        whole number for good. Only the exact words "ON" and "OFF", as
+        zigbee2mqtt sends a binary, make an on/off state: a lower-case "on" or
+        "off" is one value of a list (power_on_behavior is off, on, toggle or
+        previous), and as on/off it could never hold the others.
         """
         if isinstance(raw_val, bool):
             return "bool"
-        if isinstance(raw_val, int):
-            return "int"
-        if isinstance(raw_val, float):
+        if isinstance(raw_val, (int, float)):
             return "real"
-        if isinstance(raw_val, str) and raw_val.strip().upper() in ("ON", "OFF"):
+        if isinstance(raw_val, str) and raw_val in ("ON", "OFF"):
             return "onoff"
         return "str"
 
     @staticmethod
-    def _merge_state_type(old, new):
-        """Combine a previously recorded token with a freshly observed one.
+    def _live_state_token(dev, state_key):
+        """The token for the type a state HOLDS on the server, or None.
 
-        Same token wins.  int/real widen to "real" (a Real state holds whole
-        numbers too).  Every other disagreement (bool vs number, onoff vs
-        anything, etc.) is type drift — fall back to the most permissive type,
-        "str", so no typed write is ever rejected.
+        What the device hands back is the server's own answer to "what type is
+        this state": a bool, an int, a float or text.
         """
-        if old == new:
-            return new
-        if {old, new} == {"int", "real"}:
+        try:
+            current = dev.states.get(state_key) if dev.states else None
+        except Exception:
+            current = None
+        if isinstance(current, bool):
+            return "bool"
+        if isinstance(current, int):
+            return "int"
+        if isinstance(current, float):
             return "real"
-        return "str"
+        if isinstance(current, str):
+            return "str"
+        return None
+
+    def _settled_token(self, dev, state_key, recorded):
+        """The type a state that already exists is to be written as.
+
+        The state's own value decides, where it has one: that is the type the
+        server made it with. The recorded token stands in only when there is
+        no value to read. So a state whose token an earlier version widened
+        while Indigo kept the first type is written as what it is again, and a
+        state from before tokens were kept takes the type it has.
+        """
+        live = self._live_state_token(dev, state_key)
+        if live is None:
+            return recorded or "str"
+        if recorded == live or (live == "bool" and recorded in ("bool", "onoff")):
+            return recorded
+        return live
 
     @staticmethod
-    def _coerce_dynamic_value(raw_val, token):
-        """Coerce a raw payload value to match its declared state-type token.
+    def _fit_dynamic_value(raw_val, token):
+        """(value, rounded) for a state of this type, or ValueError.
 
-        The write value MUST match the declared type, so we coerce by the
-        merged/declared token rather than the per-payload Python type.
+        The value written must be of the state's own type. One that cannot be
+        made so is refused here, by the caller with a warning, where the
+        server would have refused it in silence. `rounded` is True when a
+        whole-number state was handed a fraction.
         """
         if isinstance(raw_val, (dict, list)):
+            if token != "str":
+                raise ValueError("a list or object")
             try:
-                return json.dumps(raw_val, separators=(",", ":"), default=str)[:512]
+                return json.dumps(raw_val, separators=(",", ":"), default=str)[:512], False
             except Exception:
-                return str(raw_val)[:512]
-        if token == "bool":
-            return bool(raw_val)
-        if token == "onoff":
-            return str(raw_val).strip().upper() == "ON"
-        if token == "int":
-            try:
-                return int(raw_val)
-            except (TypeError, ValueError):
-                return str(raw_val)
-        if token == "real":
-            try:
-                return float(raw_val)
-            except (TypeError, ValueError):
-                return str(raw_val)
-        return str(raw_val)
+                return str(raw_val)[:512], False
+        if token in ("bool", "onoff"):
+            if isinstance(raw_val, bool):
+                return raw_val, False
+            if isinstance(raw_val, (int, float)) and raw_val in (0, 1):
+                return bool(raw_val), False
+            if isinstance(raw_val, str):
+                word = raw_val.strip().lower()
+                if word in ("on", "true"):
+                    return True, False
+                if word in ("off", "false"):
+                    return False, False
+            raise ValueError("not a yes or no")
+        if token in ("int", "real"):
+            if isinstance(raw_val, bool):
+                number = float(raw_val)
+            else:
+                try:
+                    number = float(raw_val)
+                except (TypeError, ValueError):
+                    raise ValueError("not a number") from None
+            if number != number or number in (float("inf"), float("-inf")):
+                raise ValueError("not a number")
+            if token == "real":
+                return number, False
+            whole = int(round(number))
+            return whole, whole != number
+        return str(raw_val), False
 
     def _load_dynamic_types(self, dev):
         """Return the persisted {state_id: type_token} map for a device."""
@@ -492,15 +578,13 @@ class DeviceStatesMixin:
         already handle.  First-time keys are added to pluginProps and the device's
         state list is refreshed.
 
-        Each key's type is inferred from its value and persisted in
+        Each key's type is inferred from its FIRST value and persisted in
         dynamicKeyTypes so getDeviceStateList declares it with the correct Indigo
-        state type.  bool -> BoolTrueFalse, "ON"/"OFF" -> BoolOnOff, int ->
-        Integer, float -> Real, else String.  Complex types (dict, list) are
-        JSON-stringified.  None values are skipped.  Type drift across payloads
-        (e.g. int then float) is merged toward the most permissive type seen
-        (see _merge_state_type); a refresh is triggered whenever a key is new OR
-        its type token changes, so an existing String state migrates to its
-        proper type on the next payload that includes it.
+        state type.  bool -> BoolTrueFalse, "ON"/"OFF" -> BoolOnOff, a number ->
+        Real, else String.  Complex types (dict, list) are JSON-stringified.
+        None values are skipped.  The type never changes afterwards: a later
+        value is fitted to the state's type, and one that cannot be is left
+        out with one warning (see the note above _infer_state_type).
 
         State IDs are tightly validated against Indigo's XML element rules; any
         key that fails validation is dropped with a debug log so it never gets
@@ -523,13 +607,13 @@ class DeviceStatesMixin:
         seen = set(s for s in seen_csv.split(",") if s and self._is_valid_state_id(s))
         type_map = self._load_dynamic_types(dev)
         new_keys = []
-        type_changed = False
+        settled  = []    # existing keys whose recorded token was put right
         # Phase 1: identify keys + values WITHOUT writing.  We must NOT call
         # updateStateOnServer for any state that isn't already declared in our
         # state list — Indigo logs a top-level "state key not defined" error
         # the first time, and we get one error per new key per device per session.
         # Collect them all, then declare in Phase 2, then write in Phase 3.
-        pending = []  # list of (state_key, state_val)
+        pending = {}  # state_key -> state_val
         static_ids = None  # statically-declared state IDs (Devices.xml); built lazily
 
         handled_keys = _handled_keys_for(dev.deviceTypeId)
@@ -558,28 +642,38 @@ class DeviceStatesMixin:
                         f"'{state_key}' — skipping dynamic capture", level="WARNING")
                 continue
 
-            token = self._infer_state_type(raw_val)
             if state_key not in seen:
                 seen.add(state_key)
                 new_keys.append(state_key)
+                token = self._infer_state_type(raw_val)
                 type_map[state_key] = token
             else:
-                old_token = type_map.get(state_key)
-                if old_token is None:
-                    # Migration: key seen before dynamicKeyTypes existed.  Adopt
-                    # the first observed type so a legacy String state gets
-                    # re-declared with its proper type on this refresh.
+                # The state exists, so its type is settled (finding 24).
+                recorded = type_map.get(state_key)
+                token    = self._settled_token(dev, state_key, recorded)
+                if token != recorded:
                     type_map[state_key] = token
-                    type_changed = True
-                else:
-                    merged = self._merge_state_type(old_token, token)
-                    if merged != old_token:
-                        type_map[state_key] = merged
-                        type_changed = True
+                    settled.append(state_key)
 
-            # Coerce by the final/declared token so the write matches the type.
-            state_val = self._coerce_dynamic_value(raw_val, type_map[state_key])
-            pending.append((state_key, state_val))
+            try:
+                state_val, rounded = self._fit_dynamic_value(raw_val, token)
+            except ValueError:
+                self._warn_dynamic_type(
+                    dev, state_key,
+                    f"{dev.name}: the state '{state_key}' was created as "
+                    f"{self._TOKEN_WORDS.get(token, token)} and cannot hold "
+                    f"{str(raw_val)[:60]!r}, so it keeps its last value. Indigo "
+                    f"fixes a state's type when the state is first made. This "
+                    f"is said once for this state")
+                continue
+            if rounded:
+                self._warn_dynamic_type(
+                    dev, state_key,
+                    f"{dev.name}: the state '{state_key}' was created as a whole "
+                    f"number, so {raw_val} is shown as {state_val}. Indigo fixes "
+                    f"a state's type when the state is first made. This is said "
+                    f"once for this state")
+            pending[state_key] = state_val
 
         # Prune any dynamicKeyTypes entries whose key is no longer in the validated
         # seen set (e.g. a previously-persisted key that now fails validation) so the
@@ -589,43 +683,89 @@ class DeviceStatesMixin:
         for k in orphan_types:
             type_map.pop(k, None)
 
-        # Phase 2: if any key is new OR changed type (OR an orphan was pruned),
-        # persist + refresh the state list FIRST so the writes in Phase 3 don't
-        # trigger "state key not defined" errors and any retyped state is
-        # re-declared before reseeding.
-        if new_keys or type_changed or orphan_types:
+        # Phase 2: if any key is new (OR a token was put right, OR an orphan was
+        # pruned), persist FIRST, and refresh the state list for a new key, so
+        # the writes in Phase 3 don't trigger "state key not defined" errors.
+        if new_keys or settled or orphan_types:
+            before = {}      # the two keys as the server held them
+
+            def record(props):
+                # Only these two keys, on props read afresh under the lock
+                # (U5), and merged with what the server holds: a key recorded
+                # since this device object was fetched is kept.
+                for key in ("seenDynamicKeys", "dynamicKeyTypes"):
+                    if key in props:
+                        before[key] = props[key]
+                held = {s for s in str(props.get("seenDynamicKeys", "")).split(",")
+                        if s and self._is_valid_state_id(s)}
+                try:
+                    held_types = json.loads(props.get("dynamicKeyTypes") or "{}")
+                except Exception:
+                    held_types = {}
+                if not isinstance(held_types, dict):
+                    held_types = {}
+                merged = held | seen
+                types  = {k: v for k, v in held_types.items() if k in merged}
+                types.update(type_map)
+                props["seenDynamicKeys"] = ",".join(sorted(merged))
+                props["dynamicKeyTypes"] = json.dumps(
+                    types, separators=(",", ":"), sort_keys=True)
+
+            def put_back(props):
+                for key in ("seenDynamicKeys", "dynamicKeyTypes"):
+                    if key in before:
+                        props[key] = before[key]
+                    else:
+                        props.pop(key, None)
+
             try:
-                with self.props_lock:   # atomic RMW vs menu-thread refresh
-                    new_props = dict(dev.pluginProps)
-                    new_props["seenDynamicKeys"] = ",".join(sorted(seen))
-                    new_props["dynamicKeyTypes"] = json.dumps(
-                        type_map, separators=(",", ":"), sort_keys=True)
-                    dev.replacePluginPropsOnServer(new_props)
-                refreshed = indigo.devices[dev.id]
-                refreshed.stateListOrDisplayStateIdChanged()
+                self._rewrite_props(dev, record)
+                if new_keys or orphan_types:
+                    refreshed = indigo.devices[dev.id]
+                    refreshed.stateListOrDisplayStateIdChanged()
                 if new_keys:
                     log(f"{dev.name}: imported {len(new_keys)} new field(s): {new_keys}")
-                if type_changed:
-                    log(f"{dev.name}: refined dynamic state type(s) from payload")
+                if settled:
+                    z2m_helpers.log_activity(
+                        self, f"{dev.name}: dynamic state type(s) recorded as the "
+                              f"states hold them: {settled}")
             except Exception as e:
                 log(f"{dev.name}: dynamic-state refresh failed; rolling back. err={e}; "
                     f"new_keys={new_keys}", level="ERROR")
                 try:
-                    dev.replacePluginPropsOnServer(orig_props)
+                    self._rewrite_props(dev, put_back)
                 except Exception:
                     pass
                 # Skip Phase 3: writes for the new keys would fail anyway.
                 # Old keys' writes are also skipped to keep the message atomic.
                 return
 
-        # Phase 3: now safe to write all pending values.
-        for state_key, state_val in pending:
-            try:
-                dev.updateStateOnServer(state_key, state_val,
-                                        clearErrorState=False)
-            except Exception as e:
-                if self.debug:
-                    log(f"{dev.name}: dynamic state '{state_key}' write failed: {e}", level="WARNING")
+        # Phase 3: now safe to write all pending values, in one server write
+        # (finding 65). They go apart from the type handler's own batch on
+        # purpose: should the server ever refuse one of these, it must not
+        # take an alarm or an on/off state with it.
+        if not pending:
+            return
+        batch = [{"key": k, "value": v} for k, v in pending.items()]
+        try:
+            dev.updateStatesOnServer(batch, clearErrorState=False)
+        except Exception:
+            for entry in batch:
+                try:
+                    dev.updateStateOnServer(entry["key"], entry["value"],
+                                            clearErrorState=False)
+                except Exception as e:
+                    if self.debug:
+                        log(f"{dev.name}: dynamic state '{entry['key']}' write "
+                            f"failed: {e}", level="WARNING")
+
+    def _warn_dynamic_type(self, dev, state_key, message):
+        """One WARNING per device and state for a value its type cannot hold."""
+        warn_key = (dev.id, state_key, "type")
+        if warn_key in self._state_write_warned:
+            return
+        self._state_write_warned.add(warn_key)
+        log(message, level="WARNING")
 
     def getDeviceStateList(self, dev):
         """Override Indigo's static state list with the static + dynamic union.
@@ -704,10 +844,26 @@ class DeviceStatesMixin:
         return state_list
 
     def deviceStopComm(self, dev):
+        """Take this device out of the routing maps, and only this device.
+
+        Deep review 07-12-2026, finding 25. The entries were dropped whoever
+        they pointed at, and nothing gave the route to another device that
+        still needed it. A copy of a device (or of a coordinator) takes the
+        original's route when it starts; when the copy was then deleted,
+        disabled or edited, the original was left with no route, and its
+        states and offline detection froze until the plugin restarted. Now an
+        entry is removed only when it is this device's, and the route goes
+        back to another started device bound to the same name, address or
+        prefix.
+        """
         if dev.deviceTypeId == "z2mCoordinator":
-            prefix = dev.pluginProps.get("mqtt_prefix", "")
+            prefix = dev.pluginProps.get("mqtt_prefix", "").strip()
             with self.maps_lock:
-                self.coordinator_map.pop(prefix, None)
+                mine = self.coordinator_map.get(prefix) == dev.id
+                if mine:
+                    self.coordinator_map.pop(prefix, None)
+            if mine:
+                self._hand_route_back(dev, prefix=prefix, coordinator=True)
             if self.debug:
                 log(f"Stopped coordinator: {dev.name}")
             return
@@ -717,17 +873,99 @@ class DeviceStatesMixin:
             return
         self._forget_offline(dev)
         self._forget_link_mark(dev)
-        fname = dev.pluginProps.get("friendly_name", "")
-        ieee = dev.pluginProps.get("ieee_address", "")
+        fname  = dev.pluginProps.get("friendly_name", "").strip()
+        ieee   = dev.pluginProps.get("ieee_address", "")
+        prefix = self._device_prefix(dev)
         self._cancel_state_request(dev.id)
         with self.maps_lock:
-            self.friendly_name_map.pop((self._device_prefix(dev), fname), None)
-            self.ieee_map.pop(ieee, None)
+            had_name = self.friendly_name_map.get((prefix, fname)) == dev.id
+            had_ieee = bool(ieee) and self.ieee_map.get(ieee) == dev.id
+            if had_name:
+                self.friendly_name_map.pop((prefix, fname), None)
+            if had_ieee:
+                self.ieee_map.pop(ieee, None)
             # _motion_states is deliberately KEPT: the device's last known
             # motion sources are still true across a comm restart, and
             # dropping them let a partial report clear motion (2.11.0).
+        if had_name or had_ieee:
+            self._hand_route_back(dev, prefix=prefix,
+                                  fname=fname if had_name else "",
+                                  ieee=ieee if had_ieee else "")
         if self.debug:
             log(f"Stopped device: {dev.name}")
+
+    def _hand_route_back(self, stopped, prefix, fname="", ieee="", coordinator=False):
+        """Give a route a stopped device held to another device that is bound
+        to the same thing and still running (finding 25). The candidate is
+        found without the lock; the entry is set under it, and only if
+        nothing took it meanwhile."""
+        try:
+            others = [d for d in indigo.devices.iter(self.pluginId)
+                      if d.id != stopped.id and getattr(d, "enabled", True)]
+        except Exception:
+            return
+        heir_name = heir_ieee = None
+        for other in others:
+            props = other.pluginProps
+            if coordinator:
+                if (other.deviceTypeId == "z2mCoordinator"
+                        and props.get("mqtt_prefix", "").strip() == prefix):
+                    heir_name = other
+                    break
+                continue
+            if other.deviceTypeId == "z2mCoordinator" or is_secondary(other):
+                continue
+            if (fname and heir_name is None and self._device_prefix(other) == prefix
+                    and props.get("friendly_name", "").strip() == fname):
+                heir_name = other
+            if (ieee and heir_ieee is None and not is_group(other)
+                    and props.get("ieee_address", "") == ieee):
+                heir_ieee = other
+        with self.maps_lock:
+            if coordinator:
+                if heir_name is not None:
+                    self.coordinator_map.setdefault(prefix, heir_name.id)
+            else:
+                if heir_name is not None:
+                    self.friendly_name_map.setdefault((prefix, fname), heir_name.id)
+                if heir_ieee is not None:
+                    self.ieee_map.setdefault(ieee, heir_ieee.id)
+        if heir_name is not None:
+            what = f"the bridge '{prefix}'" if coordinator else f"'{fname}'"
+            log(f"'{heir_name.name}' now receives the messages for {what}: "
+                f"'{stopped.name}', which was bound to the same, has stopped")
+
+    def _warn_shared_route(self, dev, holder_id, what):
+        """deviceStartComm: say, once per pair, that this device has taken a
+        route another running device held (finding 25). Only one Indigo device
+        can receive a Zigbee device's messages."""
+        if holder_id is None or holder_id == dev.id:
+            return
+        try:
+            holder = indigo.devices[holder_id]
+        except KeyError:
+            return
+        if not getattr(holder, "enabled", True):
+            return
+        mine, theirs = dev.pluginProps, holder.pluginProps
+        if dev.deviceTypeId == "z2mCoordinator":
+            same = (holder.deviceTypeId == "z2mCoordinator"
+                    and theirs.get("mqtt_prefix", "").strip()
+                    == mine.get("mqtt_prefix", "").strip())
+        else:
+            same = (self._device_prefix(holder) == self._device_prefix(dev)
+                    and theirs.get("friendly_name", "").strip()
+                    == mine.get("friendly_name", "").strip())
+        if not same:
+            return            # a stale entry, not a second claimant
+        pair = frozenset((dev.id, holder_id))
+        if pair in self._shared_route_warned:
+            return
+        self._shared_route_warned.add(pair)
+        log(f"'{dev.name}' and '{holder.name}' are both bound to {what}. Only one "
+            f"Indigo device can receive its messages, and '{dev.name}' now does, "
+            f"so '{holder.name}' will stop updating. Delete one of them, or give "
+            f"it a name or prefix of its own", level="WARNING")
 
     @staticmethod
     def didDeviceCommPropertyChange(oldDevice, newDevice):

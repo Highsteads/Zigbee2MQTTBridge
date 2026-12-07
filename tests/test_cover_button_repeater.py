@@ -325,11 +325,13 @@ def test_gate_allows_action_only_device(plugin, make_device):
                       pluginProps={"friendly_name": "PureButton", "ieee_address": "0xb2"})
     plugin.bridge_devices = {"0xb2": {
         "ieee_address": "0xb2", "friendly_name": "PureButton",
+        "_mqtt_prefix": "zigbee2mqtt",
         "definition": {"exposes": [
             {"name": "action", "type": "enum"},
             {"name": "battery", "type": "numeric"},
         ]},
     }}
+    plugin._device_baseline.add("zigbee2mqtt")     # its device list has arrived
     assert plugin._should_reclassify_as_button(dev) is True
 
 

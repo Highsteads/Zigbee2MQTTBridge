@@ -490,10 +490,21 @@ class ActionsMixin:
         The typed actions and their dialogs both read their numbers through
         this, so a dialog refuses exactly what its action could not use.
         """
+        if isinstance(raw, bool):
+            return None
         try:
             return int(str(raw).strip())
         except (TypeError, ValueError):
+            pass
+        # 50.0 and "50.0" are whole numbers too, and a script may hand either
+        # over (P2 audit N2). A fraction, nan and inf are still refused.
+        try:
+            number = float(str(raw).strip())
+        except (TypeError, ValueError):
             return None
+        if not math.isfinite(number) or number != int(number):
+            return None
+        return int(number)
 
     def action_set_color_temperature(self, action, dev=None, callerWaitingForResult=None):
         """Action: set light color temperature in Kelvin."""

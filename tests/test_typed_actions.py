@@ -187,3 +187,62 @@ def test_a_value_the_dialog_refuses_is_not_sent_at_run_time(plugin, make_device,
     plugin.action_set_color_temperature(make_action(props={"kelvin": "27OO"}), bulb)
     assert sent == []
     assert any("Kitchen Bulb" in m for m in logs.at("ERROR"))
+
+
+# ── a whole number given as a float ──────────────────────────────────────────
+
+@pytest.mark.parametrize("value", [50.0, "50.0", " 50.00 ", 50, "50", "5e1"])
+def test_a_whole_number_given_as_a_float_is_a_whole_number(plugin, make_device,
+                                                           make_action, value):
+    """A script's executeAction can hand over 50.0 as readily as 50."""
+    sent = _recorder(plugin)
+    bulb, blind = _bulb(make_device), _blind(make_device)
+    plugin.action_set_brightness(make_action(props={"brightness": value}), bulb)
+    plugin.action_set_cover_position(make_action(props={"position": value}), blind)
+    assert [p for _, p in sent] == [{"brightness": 127, "state": "ON"}, {"position": 50}]
+    assert plugin.validateActionConfigUi({"brightness": value}, "setBrightness", 1)[0]
+    assert plugin.validateActionConfigUi({"position": value}, "setCoverPosition", 1)[0]
+
+
+@pytest.mark.parametrize("value", [2700.0, "2700.0"])
+def test_kelvin_given_as_a_float_is_sent(plugin, make_device, make_action, value):
+    sent = _recorder(plugin)
+    plugin.action_set_color_temperature(make_action(props={"kelvin": value}),
+                                        _bulb(make_device))
+    assert sent == [("zigbee2mqtt/Kitchen Bulb/set", {"color_temp": 370, "state": "ON"})]
+    assert plugin.validateActionConfigUi({"kelvin": value}, "setColorTemperature", 1)[0]
+
+
+@pytest.mark.parametrize("value", [50.5, "50.5", float("nan"), float("inf"), "nan",
+                                   "inf", "-inf", "1e400", True, False, None, "",
+                                   [50], "50 %"])
+def test_a_fraction_or_a_non_number_is_still_refused(plugin, make_device, make_action,
+                                                     logs, value):
+    sent = _recorder(plugin)
+    bulb, blind = _bulb(make_device), _blind(make_device)
+    plugin.action_set_brightness(make_action(props={"brightness": value}), bulb)
+    plugin.action_set_cover_position(make_action(props={"position": value}), blind)
+    plugin.action_set_color_temperature(make_action(props={"kelvin": value}), bulb)
+    assert sent == []
+    assert len(logs.at("ERROR")) == 3
+    for field, type_id in (("brightness", "setBrightness"),
+                           ("position", "setCoverPosition"),
+                           ("kelvin", "setColorTemperature")):
+        ok, _, errors = plugin.validateActionConfigUi({field: value}, type_id, 1)
+        assert not ok and field in errors
+
+
+# ── an action saved before its dialog checked the value ─────────────────────
+
+@pytest.mark.parametrize("kelvin, mireds, shown", [
+    ("500", 1000, "1000K"), ("999", 1000, "1000K"),
+    ("10001", 100, "10000K"), ("65000", 100, "10000K"), ("-2700", 1000, "1000K"),
+])
+def test_kelvin_out_of_range_is_held_to_the_range_at_run_time(
+        plugin, make_device, make_action, logs, kelvin, mireds, shown):
+    sent = _recorder(plugin)
+    plugin.action_set_color_temperature(make_action(props={"kelvin": kelvin}),
+                                        _bulb(make_device))
+    assert sent == [("zigbee2mqtt/Kitchen Bulb/set",
+                     {"color_temp": mireds, "state": "ON"})]
+    assert logs.activity_has(f'sent "Kitchen Bulb" set color temp to {shown}')

@@ -191,7 +191,7 @@ def test_button_exotic_action_maps_to_other(plugin, make_device):
     dev = make_device(721, "Scene Remote", "z2mButton", states={"pressCount": 0})
     plugin._process_button_state(dev, {"action": "recall_1"})
     assert dev.states["lastAction"] == "other"    # declared Option, not a vanished token
-    assert dev.states["onOffState"] is True
+    assert "onOffState" not in dev.states         # a press is not a state (finding 73)
     assert dev.states["pressCount"] == 1
 
 

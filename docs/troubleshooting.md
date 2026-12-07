@@ -76,6 +76,16 @@ Choose **Plugins → Zigbee2MQTT Bridge → Refresh Device Capabilities**, which
 
 If it is still wrong, you can delete the Indigo device and run **Discover & Create Devices** to make it again. That gives it a new identity in Indigo, so any trigger, script or control page that used the old one has to be pointed at the new one.
 
+The plugin never replaces a device by itself, with one exception. A device that came in as a **Z2M Sensor**, **Z2M Repeater**, **Z2M Relay** or **Z2M Temperature Sensor**, and then turns out to be a plain button, is replaced by a **Z2M Button / Scene** when it sends a live press. That happens only when zigbee2mqtt's own record of the device, on the same zigbee2mqtt, is complete and shows a button and nothing else. A device that reports presence, motion, a door or window, or any alarm is never replaced.
+
+## The log says two devices are both bound to the same thing
+
+Two Indigo devices point at one Zigbee device, usually because one was made by duplicating the other. Only one of them can receive the Zigbee device's messages, and the log names which one now does. Delete the one you do not want, or open its settings and give it the name of a different Zigbee device. If you delete or disable the one that was receiving, the other takes over again without a restart.
+
+## The log says a device is listed by both zigbee2mqtt bridges
+
+This happens when a Zigbee device has been moved from one zigbee2mqtt to the other and the first still has its old record. The plugin cannot tell which record is the live one, so the Indigo device stays with the zigbee2mqtt it was already bound to and nothing is moved. The log line says which record to remove. Once only one zigbee2mqtt lists the device, the Indigo device follows it there.
+
 ## A button trigger does not run on a second press
 
 A **Device State Changed** trigger on **Button Action** runs when the kind of press changes, so the second of two identical presses does not run it. Use the **Zigbee Button Pressed** trigger instead, which runs on every press. The [Actions and triggers](actions-and-triggers.md) page shows how.

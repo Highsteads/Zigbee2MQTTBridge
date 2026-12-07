@@ -215,6 +215,7 @@ class FakeDevice:
         self.ownerProps      = self.pluginProps           # alias used by plugin code
         self.states          = states or {}
         self.state_writes    = []                         # list of (key, value, ui)
+        self.batch_writes    = []                         # one (keys, clearErrorState) per updateStatesOnServer call
         self.onState         = onState
         self.brightness      = brightness
         self.sensorValue     = sensorValue
@@ -301,6 +302,7 @@ class FakeDevice:
             self.errorState = ""
 
     def updateStatesOnServer(self, updates, clearErrorState=True):
+        self.batch_writes.append(([u["key"] for u in updates], clearErrorState))
         for u in updates:
             self.updateStateOnServer(u["key"], u["value"], u.get("uiValue"),
                                      clearErrorState=clearErrorState)

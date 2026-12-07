@@ -7,6 +7,23 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.20.9 — 7 December 2026
+
+The third batch of fixes from the full review, about sensors, buttons and how each message reaches Indigo.
+
+- A button press now counts only when it arrives live. A press the broker replays when the plugin connects no longer moves Press Count, Last Action or Last Button, and runs no trigger.
+- A button's on/off state is no longer set by a press. One left showing on goes off at its next live press.
+- Gas and carbon monoxide alarms now turn a Z2M Sensor's on/off state on ("Gas!", "CO!"), and one alarm clearing no longer hides another that is still going. New gas and carbon monoxide devices are created as Z2M Sensor.
+- A device is turned into a button only on complete evidence from its own zigbee2mqtt (a live message, a finished interview and an action in its description), and never if it reports presence, contact or an alarm.
+- A Zigbee device listed by both bridges stays with the bridge its Indigo device is set up on, and the plugin says so once. Stopping one Indigo device no longer cuts off another set up for the same Zigbee device, and two Indigo devices set up for one Zigbee device get one warning.
+- A split-out device is fed only by the device it was split from, so a copy of a device no longer writes into another's split-out devices. The illuminance device now reads illuminance_lux when the sensor sends it.
+- A new number field is created as a decimal number. Indigo cannot change a state's type once it exists, so a value that does not fit an existing state, such as a word sent to an on/off state, is skipped with one warning rather than written wrongly.
+- Each message is now written to Indigo in one go, so a trigger never sees half a message, and SQL Logger records one row per message rather than one for each state.
+- A motion source stops counting only when the device no longer lists it. An occupancy sensor that sends pir now shows it as a state.
+- Settings the plugin writes to a device are read fresh first, so two writes at once no longer undo each other.
+- A device that announces itself twice within a minute keeps what was known before the first announcement, for scripts that read Recent Announcements.
+- The typed actions accept a whole number written as 50.0.
+
 ## 2.20.8 — 7 December 2026
 
 The second batch of fixes from the full review, about commands and what a device shows.

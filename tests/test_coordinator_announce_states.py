@@ -435,3 +435,190 @@ def test_the_states_are_declared_for_the_coordinator():
     declared = {s.get("id"): s.findtext("ValueType") for s in node.iter("State")}
     for key in ANNOUNCE_STATES:
         assert declared.get(key) == "String", key
+
+
+# ── a repeat announce in one power-up keeps the first one's onBefore ────────
+
+def test_a_repeat_announce_after_the_on_report_keeps_the_first_answer(
+        plugin, make_device, clock):
+    """A lamp that was off loses power, announces, lights itself and reports
+    ON, then announces again. Read at the repeat, its on/off would say it had
+    been on, and the newest entry is the one a script takes."""
+    coord = _coordinator(plugin, make_device)
+    lamp = _lamp(plugin, make_device, on=False)
+    _announce(plugin, "Hall Lamp")
+    clock.now += 2
+    plugin._process_device_state("Hall Lamp", {"state": "ON", "brightness": 254},
+                                 prefix=HOUSE)
+    assert lamp.states["onOffState"] is True
+    clock.now += 5
+    _announce(plugin, "Hall Lamp")
+    recent = _recent(coord)
+    assert [e["device"] for e in recent] == ["Hall Lamp", "Hall Lamp"]
+    assert [e["onBefore"] for e in recent] == [False, False]
+    assert set(recent[0]) == {"device", "time", "epoch", "onBefore"}
+    assert recent[0]["epoch"] - recent[1]["epoch"] == 7
+
+
+def test_the_first_announce_of_a_burst_decides_for_every_repeat(plugin, make_device,
+                                                                clock):
+    """Each repeat is within 60 s of the one before, though the last is more
+    than 60 s after the first."""
+    coord = _coordinator(plugin, make_device)
+    _lamp(plugin, make_device, on=False)
+    _announce(plugin, "Hall Lamp")
+    plugin._process_device_state("Hall Lamp", {"state": "ON"}, prefix=HOUSE)
+    for _ in range(3):
+        clock.now += 45
+        _announce(plugin, "Hall Lamp")
+    assert [e["onBefore"] for e in _recent(coord)] == [False] * 4
+
+
+def test_a_null_is_carried_forward_too(plugin, make_device, clock):
+    coord = _coordinator(plugin, make_device)
+    lamp = _lamp(plugin, make_device, on=True, availability="offline")
+    _announce(plugin, "Hall Lamp")
+    lamp.states["availability"] = "online"
+    clock.now += 40                       # past the 30 s after an outage lifts
+    _announce(plugin, "Hall Lamp")
+    assert [e["onBefore"] for e in _recent(coord)] == [None, None]
+
+
+def test_an_announce_more_than_a_minute_later_reads_the_state_as_it_is(
+        plugin, make_device, clock):
+    coord = _coordinator(plugin, make_device)
+    _lamp(plugin, make_device, on=False)
+    _announce(plugin, "Hall Lamp")
+    plugin._process_device_state("Hall Lamp", {"state": "ON"}, prefix=HOUSE)
+    clock.now += 61
+    _announce(plugin, "Hall Lamp")
+    assert [e["onBefore"] for e in _recent(coord)] == [True, False]
+
+
+def test_exactly_a_minute_later_still_counts_as_the_same_power_up(plugin, make_device,
+                                                                  clock):
+    coord = _coordinator(plugin, make_device)
+    _lamp(plugin, make_device, on=False)
+    _announce(plugin, "Hall Lamp")
+    plugin._process_device_state("Hall Lamp", {"state": "ON"}, prefix=HOUSE)
+    clock.now += 60
+    _announce(plugin, "Hall Lamp")
+    assert _recent(coord)[0]["onBefore"] is False
+
+
+def test_another_devices_announce_carries_nothing_forward(plugin, make_device, clock):
+    coord = _coordinator(plugin, make_device)
+    _lamp(plugin, make_device, 7401, "Hall Lamp", on=False)
+    _lamp(plugin, make_device, 7402, "Porch Lamp", on=True)
+    _announce(plugin, "Hall Lamp")
+    clock.now += 3
+    _announce(plugin, "Porch Lamp")
+    assert [(e["device"], e["onBefore"]) for e in _recent(coord)] == [
+        ("Porch Lamp", True), ("Hall Lamp", False)]
+
+
+def test_the_same_name_on_the_other_bridge_carries_nothing_forward(plugin, make_device,
+                                                                   clock):
+    house  = _coordinator(plugin, make_device, HOUSE, 7301)
+    garage = _coordinator(plugin, make_device, GARAGE, 7302)
+    _lamp(plugin, make_device, 7401, "Lamp", on=False, prefix=HOUSE)
+    _lamp(plugin, make_device, 7402, "Lamp", on=True, prefix=GARAGE)
+    _announce(plugin, "Lamp", prefix=HOUSE)
+    clock.now += 3
+    _announce(plugin, "Lamp", prefix=GARAGE)
+    assert _recent(house)[0]["onBefore"] is False
+    assert _recent(garage)[0]["onBefore"] is True
+
+
+def test_a_repeat_after_a_restart_keeps_the_stored_answer(plugin, make_device, clock):
+    """The list is read back from the coordinator, so the rule holds across a
+    plugin restart inside the minute."""
+    stored = json.dumps([{"device": "Hall Lamp", "time": "2027-01-15 08:00:00",
+                          "epoch": clock.now - 20, "onBefore": False}])
+    coord = _coordinator(plugin, make_device, recentAnnounces=stored)
+    _lamp(plugin, make_device, on=True)
+    _announce(plugin, "Hall Lamp")
+    assert [e["onBefore"] for e in _recent(coord)] == [False, False]
+
+
+# ── what the P2 audit's surviving mutants got past ──────────────────────────
+
+def test_a_stored_epoch_too_large_for_a_float_drops_only_that_entry(
+        plugin, make_device, clock, logs):
+    stored = ('[{"device": "Huge", "epoch": 1' + "0" * 400 + '},'
+              ' {"device": "Kept", "epoch": %r, "onBefore": true}]' % (clock.now - 30))
+    coord = _coordinator(plugin, make_device, recentAnnounces=stored)
+    _announce(plugin, "Porch Light")
+    assert [e["device"] for e in _recent(coord)] == ["Porch Light", "Kept"]
+    assert HOUSE in plugin._recent_announces, "seeded, so later announces work"
+    assert logs.at("ERROR") == []
+    _announce(plugin, "Path Light")
+    assert [e["device"] for e in _recent(coord)][:2] == ["Path Light", "Porch Light"]
+
+
+def test_if_the_announce_states_cannot_be_made_the_trigger_still_fires(
+        plugin, make_device, clock, monkeypatch):
+    coord = _coordinator(plugin, make_device, lastAnnounceDevice="Earlier",
+                         recentAnnounces="[]")
+    _lamp(plugin, make_device)
+    trigger = FakeTrigger(1, "deviceAnnounced")
+    plugin.triggerStartProcessing(trigger)
+    indigo.trigger.reset()
+    handled = []
+    monkeypatch.setattr(plugin, "exception_handler",
+                        lambda *a, **k: handled.append(k.get("context")))
+
+    def broken(*a, **k):
+        raise RuntimeError("no states today")
+
+    monkeypatch.setattr(plugin, "_announce_states", broken)
+    _announce(plugin, "Hall Lamp")
+    assert indigo.trigger.executed == [trigger]
+    assert coord.states["lastEvent"] == "deviceAnnounced"
+    assert coord.states["lastEventDevice"] == "Hall Lamp"
+    assert STAMP.match(coord.states["lastEventTime"])
+    assert coord.states["lastAnnounceDevice"] == "Earlier", "left as they were"
+    assert coord.states["recentAnnounces"] == "[]"
+    assert len(handled) == 1 and "Hall Lamp" in handled[0]
+
+
+def test_reading_the_on_off_failing_does_not_stop_the_trigger_either(
+        plugin, make_device, clock, monkeypatch):
+    coord = _coordinator(plugin, make_device)
+    trigger = FakeTrigger(1, "deviceAnnounced")
+    plugin.triggerStartProcessing(trigger)
+    indigo.trigger.reset()
+    monkeypatch.setattr(plugin, "exception_handler", lambda *a, **k: None)
+
+    def broken(*a, **k):
+        raise KeyError("gone")
+
+    monkeypatch.setattr(plugin, "_on_before_announce", broken)
+    _announce(plugin, "Hall Lamp")
+    assert indigo.trigger.executed == [trigger]
+    assert coord.states["lastEventDevice"] == "Hall Lamp"
+
+
+@pytest.mark.parametrize("held", [1, 0, "on", "off", "true", "", None, 254, [True]])
+def test_an_on_off_that_is_not_true_or_false_gives_null(plugin, make_device, clock,
+                                                        held):
+    coord = _coordinator(plugin, make_device)
+    _lamp(plugin, make_device, on=held)
+    _announce(plugin, "Hall Lamp")
+    assert _recent(coord)[0]["onBefore"] is None
+
+
+@pytest.mark.parametrize("data", ["Hall Lamp", ["Hall Lamp"], 7, None, True])
+def test_event_data_that_is_not_an_object_is_an_event_for_an_unknown_device(
+        plugin, make_device, clock, logs, data):
+    coord = _coordinator(plugin, make_device)
+    trigger = FakeTrigger(1, "deviceAnnounced")
+    plugin.triggerStartProcessing(trigger)
+    indigo.trigger.reset()
+    plugin._process_bridge_event({"type": "device_announce", "data": data}, HOUSE)
+    assert indigo.trigger.executed == [trigger]
+    assert coord.states["lastEventDevice"] == "unknown"
+    assert _recent(coord)[0] == {"device": "unknown", "onBefore": None,
+                                 "time": coord.states["lastAnnounceTime"],
+                                 "epoch": clock.now}
+    assert logs.at("ERROR") == []

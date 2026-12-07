@@ -120,8 +120,14 @@ def _detect_device_type(exposes, model=""):
     #    from Indigo (v1.9.21 — mirrors _should_reclassify_as_button, which
     #    already refused to CONVERT such a device but couldn't undo a wrong
     #    creation). Its scene presses surface via the dynamic `action` state.
+    # 3. Not when the device is an alarm or a contact sensor (deep review
+    #    07-12-2026, finding 14): smoke, gas, carbon monoxide, water leak or
+    #    contact. Created as a button, its on/off state would never show the
+    #    alarm, and no trigger on it would ever run.
     _btn_names = {feat.get("name") for feat in _iter_features(exposes)}
-    if not (_btn_names & {"presence", "occupancy", "motion", "pir"}):
+    if not (_btn_names & {"presence", "occupancy", "motion", "pir",
+                          "smoke", "gas", "carbon_monoxide", "water_leak",
+                          "contact"}):
         _has_output = any(entry.get("type") == "switch" for entry in exposes) or any(
             feat.get("name") == "state" and feat.get("type") == "binary"
             and (feat.get("access", 0) & 2)
@@ -154,12 +160,15 @@ def _detect_device_type(exposes, model=""):
     has_pressure   = "pressure"    in feature_names
     has_illuminance = any(n in feature_names for n in ("illuminance", "illuminance_lux"))
     has_smoke      = "smoke"      in feature_names
+    has_gas_or_co  = bool(feature_names & {"gas", "carbon_monoxide"})
 
     # A smoke alarm is the generic sensor, whatever else it measures: only that
     # type raises its native on/off state for smoke. A Tuya 228WZH reports
     # temperature and humidity too, and used to fall through to the
     # environmental type below, whose on/off state never moves (2.11.0).
-    if has_smoke:
+    # The same goes for a gas or carbon monoxide alarm (deep review
+    # 07-12-2026, finding 16).
+    if has_smoke or has_gas_or_co:
         return "z2mSensor"
 
     # Pure contact sensor: has contact, no occupancy/presence/water_leak

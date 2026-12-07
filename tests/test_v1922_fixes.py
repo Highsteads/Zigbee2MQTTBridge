@@ -72,6 +72,8 @@ def test_prefix_migration_moves_map_key_without_rename(plugin, make_device):
                                    "mqtt_prefix": "zigbee2mqtt"})
     plugin.ieee_map["0xmv"] = dev.id
     plugin.friendly_name_map[("zigbee2mqtt", "Mover")] = dev.id
+    # The bridge it is bound to has sent its list, and no longer has it.
+    plugin._device_baseline.add("zigbee2mqtt")
 
     payload = [{"ieee_address": "0xmv", "friendly_name": "Mover",
                 "type": "Router", "definition": {"exposes": []}}]

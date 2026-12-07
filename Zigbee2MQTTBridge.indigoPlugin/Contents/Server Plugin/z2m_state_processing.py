@@ -23,6 +23,7 @@ except ImportError:
 import time
 
 from z2m_constants import DEVICE_FOLDER_NAME
+from z2m_detection import _interview_unfinished
 from z2m_helpers import (
     _availability_state, _brightness_255_to_100, _hs_to_rgb, _iter_features,
     _mireds_to_kelvin, _alarm_bool, _on_off_word, _payload_bool, _text_word,
@@ -44,6 +45,17 @@ def log(*args, **kwargs):
     # signature — and a patched logger that raises TypeError is a confusing
     # way to discover a refactor changed a call shape.
     return z2m_helpers.log(*args, **kwargs)
+
+
+def _alarm_flag(raw):
+    """True or False from a gas or carbon monoxide alarm reading, else None.
+
+    Only a JSON true/false or a word counts. A number under one of these names
+    is a concentration, not an alarm, and must not read as one.
+    """
+    if isinstance(raw, (bool, str)):
+        return _alarm_bool(raw)
+    return None
 
 
 class StateProcessingMixin:
@@ -224,7 +236,7 @@ class StateProcessingMixin:
         action_val = payload.get("action")
         if (action_val not in (None, "") and any(c.isalpha() for c in str(action_val))
                 and dev.deviceTypeId != "z2mButton"
-                and self._should_reclassify_as_button(dev)):
+                and self._should_reclassify_as_button(dev, payload)):
             self._reclassify_as_button(dev, payload)
             return
 
@@ -268,13 +280,22 @@ class StateProcessingMixin:
                 self.exception_handler(e, log_failing_statement=True,
                                        context=f"{dev.name} Button Pressed triggers")
 
-        if type_id != "z2mSensor" and _payload_bool(payload.get("smoke")) is True:
-            log(f"{dev.name} reports smoke. It was created as a "
-                f"{type_id} device, so its on/off state cannot show the "
-                f"alarm; a trigger on its 'smoke' state still fires. "
-                f"Deleting it and running Discover & Create Devices makes it "
-                f"a proper alarm device, but gives it a new device id.",
-                level="ERROR")
+        # Gas and carbon monoxide are said the same way (finding 16).
+        if type_id != "z2mSensor":
+            for alarm_key, alarm_word, alarm_state in (
+                    ("smoke", "smoke", "smoke"),
+                    ("gas", "gas", "gas"),
+                    ("carbon_monoxide", "carbon monoxide", "carbonMonoxide")):
+                raw_alarm = payload.get(alarm_key)
+                tripped = (_payload_bool(raw_alarm) if alarm_key == "smoke"
+                           else _alarm_flag(raw_alarm))
+                if tripped is True:
+                    log(f"{dev.name} reports {alarm_word}. It was created as a "
+                        f"{type_id} device, so its on/off state cannot show the "
+                        f"alarm; a trigger on its '{alarm_state}' state still fires. "
+                        f"Deleting it and running Discover & Create Devices makes it "
+                        f"a proper alarm device, but gives it a new device id.",
+                        level="ERROR")
 
         # After type-specific handling, capture any remaining payload fields as
         # dynamic states so all Z2M data is imported (not just the semantically-
@@ -529,6 +550,44 @@ class StateProcessingMixin:
             self._motion_states[dev.id] = store
         return store
 
+    def _drop_lost_motion_sources(self, dev, store, payload):
+        """Forget a motion source the device no longer has. Returns its keys.
+
+        Deep review 07-12-2026, finding 70. A source is only ever set, so one
+        that stops arriving while it reads True holds the room "Detected" for
+        ever, and across restarts, since the store is rebuilt from the states.
+        That happens when a PIR is swapped for a radar under the same name, or
+        a zigbee2mqtt converter renames a reading.
+
+        A source is dropped only on evidence: this message reports motion
+        some other way, does not carry the source, and zigbee2mqtt's own list
+        of what the device reports (its exposes, from the device's own bridge,
+        interview finished) does not have it either. Absence from one message
+        alone proves nothing: a device may report one reading at a time, and
+        dropping on that would clear a room with someone still in it.
+        """
+        stale = [key for key in store if key not in payload]
+        if not stale:
+            return []
+        entry = self._bridge_entry_for(dev)
+        if entry is None or _interview_unfinished(entry):
+            return []
+        exposes = ((entry.get("definition") or {}).get("exposes")) or []
+        feats = list(_iter_features(exposes))
+        if not feats:
+            return []
+        reported = ({feat.get("name") for feat in feats}
+                    | {feat.get("property") for feat in feats})
+        dropped = [key for key in stale if key not in reported]
+        for key in dropped:
+            del store[key]
+        if dropped:
+            z2m_helpers.log_activity(
+                self, f"{dev.name}: no longer reports {dropped}, so "
+                      f"{'it is' if len(dropped) == 1 else 'they are'} left out "
+                      f"of its motion reading")
+        return dropped
+
     def _process_occupancy_sensor_state(self, dev, payload):
         """Update z2mOccupancySensor device states from MQTT payload.
 
@@ -552,6 +611,14 @@ class StateProcessingMixin:
                     motion_updated = True
 
         if motion_updated:
+            # A source the device has lost reads Clear from now on (finding
+            # 70), so a restart does not bring its old True back.
+            for key in self._drop_lost_motion_sources(dev, store, payload):
+                if dev.states.get(key) is True:
+                    if key == "pir":
+                        updates.append((key, False))
+                    elif key != "motion":
+                        updates.append((key, False, "Clear"))
             detected = any(store.values())
             # Update named custom states for keys the device actually sends
             if "occupancy" in store:
@@ -575,10 +642,9 @@ class StateProcessingMixin:
         if "presence"  in store and not props.get("has_presence", False):
             heal["has_presence"] = True
         if heal:
-            with self.props_lock:   # atomic RMW vs menu-thread refresh
-                new_props = dict(dev.ownerProps)   # re-read under the lock
-                new_props.update(heal)
-                dev.replacePluginPropsOnServer(new_props)
+            # Read afresh under the lock, not from this message's snapshot
+            # (finding 71): see _rewrite_props.
+            self._rewrite_props(dev, lambda fresh_props: fresh_props.update(heal))
             log(f"{dev.name}: corrected capability flags: {heal}")
 
         if "illuminance_lux" in payload or "illuminance" in payload:
@@ -756,6 +822,7 @@ class StateProcessingMixin:
                     store[key] = val
                     motion_updated = True
         if motion_updated:
+            self._drop_lost_motion_sources(dev, store, payload)   # finding 70
             combined = any(store.values())
             occupancy = combined
             updates.append(("motion", combined))
@@ -811,11 +878,37 @@ class StateProcessingMixin:
             except (ValueError, TypeError):
                 pass
 
-        # Assign onOffState: priority smoke > waterLeak > occupancy/presence > contact
-        if smoke is not None:
-            updates.append(("onOffState", smoke, "Smoke!" if smoke else "OK"))
-        elif water_leak is not None:
-            updates.append(("onOffState", water_leak, "Leak!" if water_leak else "OK"))
+        # Assign onOffState. An alarm comes first, and ANY alarm that is set
+        # holds it on (deep review 07-12-2026, finding 16). Before, the first
+        # alarm key met decided alone, so smoke false beside water_leak true
+        # read "OK", and gas and carbon monoxide never reached it at all.
+        #
+        # An alarm this message does not mention stands as the device last
+        # showed it: a report of one reading must not cancel another's alarm.
+        # Gas and carbon monoxide keep their own states through the dynamic
+        # capture ("gas", "carbonMonoxide"), which is where a last value is
+        # read from.
+        alarms = (
+            ("smoke",           "smoke",          "Smoke!", smoke),
+            ("carbon_monoxide", "carbonMonoxide", "CO!",    None),
+            ("gas",             "gas",            "Gas!",   None),
+            ("water_leak",      "waterLeak",      "Leak!",  water_leak),
+        )
+        alarm_reported = False
+        alarm_labels   = []
+        for payload_key, state_key, label, value in alarms:
+            if value is None and payload_key in ("gas", "carbon_monoxide"):
+                value = _alarm_flag(payload.get(payload_key))
+            if value is not None:
+                alarm_reported = True
+            elif dev.states.get(state_key) is True:
+                value = True
+            if value:
+                alarm_labels.append(label)
+        if alarm_labels:
+            updates.append(("onOffState", True, " ".join(alarm_labels)))
+        elif alarm_reported:
+            updates.append(("onOffState", False, "OK"))
         elif occupancy is not None:
             updates.append(("onOffState", occupancy, "Detected" if occupancy else "Clear"))
         elif contact is not None:
@@ -840,61 +933,113 @@ class StateProcessingMixin:
                 pass
         self._apply_updates(dev, updates)
 
-    def _should_reclassify_as_button(self, dev):
-        """Guard for the auto-reclassify-to-button path. A non-button device should
-        only be deleted + recreated as a button if it has NO primary output
-        capability. A legitimate combo device — a dimmer, cover or switch that ALSO
-        publishes scene 'action's on the same MQTT topic — must never be destroyed:
-        that would lose all on/off/brightness/colour/position control and orphan
-        every trigger, link and control-page reference to its device id.
+    # Device types that may ever be turned into a button. Everything else keeps
+    # its type whatever it sends: a light, cover, lock, valve or group has
+    # controls to lose, and the on/off state of a presence, contact or leak
+    # sensor is what its triggers watch.
+    _MAY_BECOME_BUTTON = ("z2mSensor", "z2mRepeater", "z2mRelay", "z2mTemperatureSensor")
 
-        Re-check the device's CURRENT Z2M exposes (self.bridge_devices): reclassify
-        only when there is no presence/occupancy, no brightness, no position, no
-        writable on/off state and no light/cover/switch composite. If the exposes
-        can't be found, fall back to the conservative rule that only the catch-all
-        sensor/repeater types may auto-convert (a relay keeps its relay device —
-        recreate manually if needed).
+    # A device that reports any of these is that kind of sensor first. Its
+    # `action`, if it has one, carries region or alarm events, not presses.
+    _NOT_A_BUTTON_READINGS = frozenset({
+        "presence", "occupancy", "motion", "pir",
+        "water_leak", "smoke", "gas", "carbon_monoxide",
+        "contact", "tamper", "vibration",
+    })
+
+    # States a device shows True only after it has reported that reading.
+    _NOT_A_BUTTON_STATES = ("motion", "presence", "occupancy", "pir",
+                            "smoke", "waterLeak", "contact")
+
+    def _bridge_entry_for(self, dev):
+        """zigbee2mqtt's own record of this device, from ITS bridge only.
+
+        By IEEE address first, and by friendly_name only among the entries of
+        the device's own prefix. A bare name matched across both bridges could
+        hand back the other bridge's device of the same name (deep review
+        07-12-2026, findings 13 and 64; DESIGN point 23).
         """
-        if dev.deviceTypeId in ("z2mLight", "z2mCover", "z2mLock", "z2mThermostat"):
+        props  = dev.pluginProps
+        prefix = self._device_prefix(dev)
+        ieee   = (props.get("ieee_address") or "").strip()
+        fname  = (props.get("friendly_name") or "").strip()
+        cache  = self.bridge_devices or {}
+        entry  = cache.get(ieee) if ieee else None
+        if entry is not None and entry.get("_mqtt_prefix") == prefix:
+            return entry
+        if fname:
+            for d in cache.values():
+                if (d.get("_mqtt_prefix") == prefix
+                        and (d.get("friendly_name") or "").strip() == fname):
+                    return d
+        return None
+
+    def _should_reclassify_as_button(self, dev, payload=None):
+        """Guard for the auto-reclassify-to-button path, which DELETES a device
+        and makes a new one: the id changes, Indigo deletes every trigger
+        watching the old one, and nothing can undo it.
+
+        So a device that exists keeps its type unless the whole of the evidence
+        is there (deep review 07-12-2026, findings 13, 14 and 64; DESIGN points
+        15 and 16). Every one of these must hold:
+
+          * the message is live. A retained one is the broker replaying
+            history (DESIGN point 22);
+          * the device is one of the catch-all or relay types
+            (_MAY_BECOME_BUTTON);
+          * its bridge's device list has arrived this session, and lists the
+            device, found by IEEE address or by name on its OWN bridge, with
+            its interview finished;
+          * those exposes hold an `action` enum: something zigbee2mqtt itself
+            calls a button press;
+          * they hold no presence, motion, contact or alarm reading
+            (_NOT_A_BUTTON_READINGS), no light, cover, switch, lock or climate
+            part, no brightness or position and no writable on/off state;
+          * the payload carries none of those readings, and the device has
+            never shown one.
+
+        Before, a device whose exposes could not be found was converted on its
+        type alone, which covered the presence sensors kept as z2mSensor on
+        purpose (the Aqara FP1 sends region events as `action`), and a leak,
+        smoke or contact sensor passed whenever one named action arrived.
+        """
+        if self._current_retained:
             return False
-        props = dev.pluginProps
-        ieee  = (props.get("ieee_address") or "").strip()
-        fname = (props.get("friendly_name") or "").strip()
-        data  = None
-        for d in (self.bridge_devices or {}).values():
-            if ((ieee and (d.get("ieee_address") or "").strip() == ieee)
-                    or (fname and (d.get("friendly_name") or "").strip() == fname)):
-                data = d
-                break
-        exposes = ((data or {}).get("definition") or {}).get("exposes") or []
+        if dev.deviceTypeId not in self._MAY_BECOME_BUTTON:
+            return False
+        if self._device_prefix(dev) not in self._device_baseline:
+            return False            # no device list yet: nothing to judge by
+        data = self._bridge_entry_for(dev)
+        if data is None or _interview_unfinished(data):
+            return False
+        exposes = ((data.get("definition") or {}).get("exposes")) or []
         exposes = [e for e in exposes if isinstance(e, dict)]
         if not exposes:
-            # No exposes to re-check — only the no-output catch-all types may convert.
-            return dev.deviceTypeId in ("z2mSensor", "z2mRepeater")
-        # A presence/occupancy sensor must NEVER be reclassified as a button: on
-        # such a device the `action` enum carries region/presence events
-        # (enter/leave/occupied), not scene-controller presses. This mirrors the
-        # same gate in _detect_device_type (added v1.9.17). Without it,
-        # _reclassify_as_button DELETES the live occupancy device and recreates it
-        # as a button — orphaning its id and every trigger/link referencing it.
-        # The Aqara FP1 (RTCZCGQ11LM) emits region `action` events and hit exactly
-        # this path. The detection-time gate alone was not enough — the runtime
-        # reclassify guard had drifted out of sync with it.
-        # motion/pir included since v1.9.21: a motion sensor with a named action
-        # channel is a motion sensor first, same as presence/occupancy devices.
-        feat_names = {feat.get("name") for feat in _iter_features(exposes)}
-        if feat_names & {"presence", "occupancy", "motion", "pir"}:
+            return False
+        feats = list(_iter_features(exposes))
+        names = ({feat.get("name") for feat in feats}
+                 | {feat.get("property") for feat in feats})
+        if names & self._NOT_A_BUTTON_READINGS:
+            return False
+        if not any(feat.get("name") == "action" and feat.get("type") == "enum"
+                   for feat in feats):
             return False
         for entry in exposes:
             if entry.get("type") in ("light", "cover", "switch", "lock", "climate"):
                 return False
-        for feat in _iter_features(exposes):
+        for feat in feats:
             name = feat.get("name")
             if name in ("brightness", "position"):
                 return False
             if (name == "state" and feat.get("type") == "binary"
                     and (feat.get("access", 0) & 2)):  # bit 1 = writable
                 return False
+        if isinstance(payload, dict) and self._NOT_A_BUTTON_READINGS & set(payload):
+            return False
+        if self._motion_states.get(dev.id):
+            return False
+        if any(dev.states.get(key) is True for key in self._NOT_A_BUTTON_STATES):
+            return False
         return True
 
     def _reclassify_as_button(self, dev, payload):
@@ -913,6 +1058,9 @@ class StateProcessingMixin:
         vendor        = dev.pluginProps.get("vendor", "")
         model         = dev.pluginProps.get("model", "")
         mqtt_prefix   = dev.pluginProps.get("mqtt_prefix", self._topic_prefix())
+        entry         = self._bridge_entry_for(dev) or {}
+        has_battery   = any(f.get("name") == "battery" for f in _iter_features(
+            ((entry.get("definition") or {}).get("exposes")) or []))
 
         log(f"Auto-reclassify: '{dev_name}' received action='{action_val}' "
             f"but is type '{dev.deviceTypeId}'. Recreating as Z2M Button...", level="WARNING")
@@ -939,14 +1087,7 @@ class StateProcessingMixin:
         # hardcoding False (v1.9.23): buttons are battery devices almost by
         # definition, and the flag never healed afterwards (buttons have no
         # capability detector, so Refresh Device Capabilities skips them).
-        has_battery = False
-        for d in (self.bridge_devices or {}).values():
-            if ((ieee_address and (d.get("ieee_address") or "").strip() == ieee_address)
-                    or (friendly_name and (d.get("friendly_name") or "").strip() == friendly_name)):
-                exp = ((d.get("definition") or {}).get("exposes")) or []
-                has_battery = any(f.get("name") == "battery"
-                                  for f in _iter_features(exp))
-                break
+        # Read BEFORE the delete, from the device's own bridge (finding 64).
 
         new_props = {
             "friendly_name":      friendly_name,
@@ -988,10 +1129,21 @@ class StateProcessingMixin:
         action payloads are stateless events (e.g. {"action": "1_single"}).
         pressCount always increments so Indigo triggers fire even on repeated
         presses of the same button (lastAction alone would not change value).
+
+        Deep review 07-12-2026:
+          * A retained message is the broker replaying history, never a press
+            (finding 15, DESIGN point 22): it moves nothing but battery and
+            link quality. Before, each replay at a start or reconnect added
+            one to Press Count and ran every trigger watching it.
+          * The on/off state is no longer set to "Pressed" (finding 73). A
+            press is an event, not a state: nothing ever cleared it, so it
+            read on for ever after the first press. One left on by an earlier
+            version is put back to off at the next press.
         """
         updates = []
 
-        if "action" in payload and payload["action"] not in (None, ""):
+        if ("action" in payload and payload["action"] not in (None, "")
+                and not self._current_retained):
             action = str(payload["action"])
 
             # Extract button number: "1_single" → 1, "2_double" → 2, "on" → 0
@@ -1006,13 +1158,17 @@ class StateProcessingMixin:
             # boolean sub-states fire. The button index lives in lastButton.
             norm_action = self._normalise_action(action)
 
-            current_count = dev.states.get("pressCount", 0)
-            new_count = (int(current_count) % 9999) + 1
+            try:
+                current_count = int(dev.states.get("pressCount", 0) or 0)
+            except (TypeError, ValueError):
+                current_count = 0
+            new_count = (current_count % 9999) + 1
 
             updates.append(("lastAction",  norm_action, norm_action))
             updates.append(("lastButton",  btn,         str(btn)))
             updates.append(("pressCount",  new_count,   str(new_count)))
-            updates.append(("onOffState",  True,        "Pressed"))
+            if dev.states.get("onOffState") is True:
+                updates.append(("onOffState", False, "Idle"))
 
             if self.debug:
                 log(f"{dev.name}: action={action!r} -> {norm_action!r} "
@@ -1200,44 +1356,73 @@ class StateProcessingMixin:
 
     def _apply_updates(self, dev, updates):
         """
-        Apply a list of state update tuples to an Indigo device.
-        Each tuple is (key, value) or (key, value, uiValue).
-        Errors on individual states are caught and logged at debug level.
+        Apply a list of state update tuples to an Indigo device in ONE server
+        write. Each tuple is (key, value) or (key, value, uiValue).
+
+        Deep review 07-12-2026, finding 65: the tuples used to go one call at
+        a time, in list order, so a payload reached the server half applied
+        (a light told ON at level 0 went on, then off) and every message cost
+        one write, and one SQL Logger row, per state. Now the list is
+        collapsed by state id, where the LAST value for a key wins as the
+        handlers expect, and sent in one updateStatesOnServer call.
+
+        clearErrorState=False rides on the batch as it did on every single
+        write (DESIGN point 21). If the batch call itself raises, the states
+        are written one at a time, so the once-per-key warning still names
+        the state that failed.
         """
+        collapsed = {}
         for item in updates:
-            key, value = item[0], item[1]
-            ui_value   = item[2] if len(item) > 2 else None
+            collapsed[item[0]] = (item[1], item[2] if len(item) > 2 else None)
+        batch = []
+        for key, (value, ui_value) in collapsed.items():
+            entry = {"key": key, "value": value}
+            if ui_value is not None:
+                entry["uiValue"] = ui_value
+            batch.append(entry)
+
+        if batch:
             try:
-                if ui_value is not None:
-                    dev.updateStateOnServer(key, value, uiValue=ui_value,
-                                            clearErrorState=False)
-                else:
-                    dev.updateStateOnServer(key, value, clearErrorState=False)
-            except Exception as e:
-                # Always visible (v1.9.23): a swallowed write failure is
-                # silent data loss — but only ONCE per (device, key) so a
-                # persistently-failing state can't spam the log every payload.
-                warn_key = (dev.id, key)
-                if warn_key not in self._state_write_warned:
-                    self._state_write_warned.add(warn_key)
-                    log(f"{dev.name}: could not update state '{key}': {e} "
-                        f"(further failures for this state logged at debug "
-                        f"only)", level="WARNING")
-                elif self.debug:
-                    log(f"{dev.name}: could not update '{key}': {e}", level="WARNING")
+                dev.updateStatesOnServer(batch, clearErrorState=False)
+            except Exception:
+                for entry in batch:
+                    self._write_one_state(dev, entry)
 
         # Mirror into Indigo's native attributes from this same write path, so
         # the custom state and the native one can never disagree (v2.1.0).
-        by_key = {item[0]: item[1] for item in updates}
         try:
-            if "battery" in by_key:
-                self._mirror_native_battery(dev, by_key["battery"])
-            if "power" in by_key or "energy" in by_key:
-                self._mirror_native_energy(dev, by_key.get("power"),
-                                           by_key.get("energy"))
+            if "battery" in collapsed:
+                self._mirror_native_battery(dev, collapsed["battery"][0])
+            if "power" in collapsed or "energy" in collapsed:
+                self._mirror_native_energy(
+                    dev,
+                    collapsed["power"][0] if "power" in collapsed else None,
+                    collapsed["energy"][0] if "energy" in collapsed else None)
         except Exception as e:
             self.exception_handler(e, log_failing_statement=True,
                                    context=f"native mirror for '{dev.name}'")
 
-        if self.debug and updates:
-            log(f"{dev.name}: updated {[u[0] for u in updates]}")
+        if self.debug and batch:
+            log(f"{dev.name}: updated {list(collapsed)}")
+
+    def _write_one_state(self, dev, entry):
+        """One state on its own: the fallback when a batch write raised."""
+        key = entry["key"]
+        try:
+            if "uiValue" in entry:
+                dev.updateStateOnServer(key, entry["value"], uiValue=entry["uiValue"],
+                                        clearErrorState=False)
+            else:
+                dev.updateStateOnServer(key, entry["value"], clearErrorState=False)
+        except Exception as e:
+            # Always visible (v1.9.23): a swallowed write failure is
+            # silent data loss — but only ONCE per (device, key) so a
+            # persistently-failing state can't spam the log every payload.
+            warn_key = (dev.id, key)
+            if warn_key not in self._state_write_warned:
+                self._state_write_warned.add(warn_key)
+                log(f"{dev.name}: could not update state '{key}': {e} "
+                    f"(further failures for this state logged at debug "
+                    f"only)", level="WARNING")
+            elif self.debug:
+                log(f"{dev.name}: could not update '{key}': {e}", level="WARNING")

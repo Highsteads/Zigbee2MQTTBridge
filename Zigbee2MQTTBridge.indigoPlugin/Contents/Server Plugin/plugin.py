@@ -5,9 +5,9 @@
 #              Auto-discovers all device types (lights, relays, sensors, covers) from
 #              the zigbee2mqtt bridge and creates matching Indigo devices in a
 #              "Zigbee2MQTT" device folder via Plugins > Discover & Create Devices.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8); Claude Fable 5.2 (2.20.3)
-# Date:        07-12-2026 19:16
-# Version:     2.20.8
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9); Claude Fable 5.2 (2.20.3)
+# Date:        07-12-2026 19:42
+# Version:     2.20.9
 #
 # Release history: docs/changelog.md in the repository.
 
@@ -329,6 +329,11 @@ class Plugin(
         self.ieee_map = {}  # type: dict[str, int]
         # Devices already warned about as a duplicate IEEE binding (v2.7.2).
         self._dup_binding_warned = set()  # type: set[int]
+        # Pairs of devices bound to one name or prefix, warned about once
+        # (deep review 07-12-2026, finding 25).
+        self._shared_route_warned = set()  # type: set[frozenset[int]]
+        # IEEE addresses both bridges list, warned about once (finding 10).
+        self._both_bridges_warned = set()  # type: set[str]
 
         # Tracks which non-primary prefixes have produced at least one MQTT message.
         # Used for diagnostic logging — fires once per prefix per session.
@@ -579,7 +584,9 @@ class Plugin(
                     level="WARNING")
                 return
             with self.maps_lock:
+                holder = self.coordinator_map.get(prefix)
                 self.coordinator_map[prefix] = dev.id
+            self._warn_shared_route(dev, holder, f"the bridge '{prefix}'")
             # v2.1.0 added the health and lastEvent states — register them
             # before anything tries to write one.
             dev = self._refresh_state_list_if_missing(
@@ -635,9 +642,12 @@ class Plugin(
 
         ieee = props.get("ieee_address", "")
         with self.maps_lock:
+            holder = self.friendly_name_map.get((self._device_prefix(dev), fname))
             self.friendly_name_map[(self._device_prefix(dev), fname)] = dev.id
             if ieee:
                 self.ieee_map[ieee] = dev.id
+        self._warn_shared_route(
+            dev, holder, f"'{fname}' on '{self._device_prefix(dev)}'")
 
         # Apply Indigo subType — dynamic for lights (Dimmer vs ColorDimmer);
         # static for everything else.  Also backfills devices created before

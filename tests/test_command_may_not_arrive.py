@@ -254,3 +254,54 @@ def test_a_channel_of_an_offline_switch_is_judged_by_its_switch(plugin, make_dev
     _availability(plugin, switch, "offline")
     plugin._publish_cmd(f"{HOUSE}/Landing/set", {"state_l2": "ON"}, channel, "on")
     assert len(_cmd_warnings(logs)) == 2
+
+
+# ── what the P2 audit's surviving mutants got past ──────────────────────────
+
+def test_each_device_on_a_dead_bridge_is_said_once(plugin, make_device, broker, logs):
+    """Once per device, not once per bridge: the second device's commands may
+    not arrive either, and its warning names it."""
+    one = _lamp(plugin, make_device, 5101, "Porch Lamp")
+    two = _lamp(plugin, make_device, 5102, "Path Lamp")
+    plugin._process_bridge_state({"state": "offline"}, HOUSE)
+    logs.event.clear()
+    for _ in range(3):
+        _switch_on(plugin, one)
+        _switch_on(plugin, two)
+    warnings = _cmd_warnings(logs)
+    assert len(warnings) == 2
+    assert len([m for m in warnings if m.startswith("Porch Lamp:")]) == 1
+    assert len([m for m in warnings if m.startswith("Path Lamp:")]) == 1
+
+
+def test_both_are_said_again_at_the_bridges_next_outage(plugin, make_device, broker,
+                                                        logs):
+    one = _lamp(plugin, make_device, 5101, "Porch Lamp")
+    two = _lamp(plugin, make_device, 5102, "Path Lamp")
+    for _ in range(2):
+        plugin._process_bridge_state({"state": "offline"}, HOUSE)
+        _switch_on(plugin, one)
+        _switch_on(plugin, two)
+        plugin._process_bridge_state({"state": "online"}, HOUSE)
+    assert len(_cmd_warnings(logs)) == 4
+
+
+def test_a_device_that_only_shows_the_offline_error_is_still_warned_about(
+        plugin, make_device, broker, logs):
+    """After a plugin restart the offline mark is not in memory yet: all there
+    is to go on is the red 'offline' the device still shows."""
+    dev = _lamp(plugin, make_device)
+    dev.errorState = OFFLINE
+    assert dev.id not in plugin._offline_marked
+    for _ in range(2):
+        assert _switch_on(plugin, dev) is True
+    warnings = _cmd_warnings(logs)
+    assert len(warnings) == 1 and "reports the device offline" in warnings[0]
+
+
+def test_another_error_on_the_device_is_not_called_offline(plugin, make_device, broker,
+                                                           logs):
+    dev = _lamp(plugin, make_device)
+    dev.errorState = "low signal"
+    _switch_on(plugin, dev)
+    assert not _cmd_warnings(logs)

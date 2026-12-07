@@ -24,6 +24,8 @@ Every Zigbee device, whatever its kind, carries these:
 
 **Everything else a device reports comes in too.** Whatever a device sends that is not covered below — a plug's voltage, a sensor's sensitivity setting, a presence sensor's distance reading — appears as its own state on the device the first time the device sends it, named after zigbee2mqtt's own name for it — a plug's power-on setting, for example, appears as **PowerOnBehavior**.
 
+Indigo fixes what kind of value a state holds when the state is first made, so one of these states stays as it began: a number stays a number, a yes or no stays a yes or no, and text stays text. A number is always made as a decimal number, so it can hold 21 and 21.5 alike. If a device later sends something the state cannot hold, the state keeps its last value and the Event Log says so once for that state.
+
 ## Z2M Light
 
 For bulbs, lamps and LED strips.
@@ -97,6 +99,10 @@ For motion sensors and the newer radar presence sensors, which can tell someone 
 | **mmWave Presence** | Presence seen by a radar sensor. |
 | **Illuminance lux**, **Temperature**, **Humidity %** | Light level, temperature and humidity, on sensors that measure them. |
 
+A sensor that sends a separate `pir` reading shows it as a state of its own, **pir**, and it counts towards **Motion** like the others.
+
+The device reads **Detected** while any of its kinds of sensing says so. If a device stops having one of them, for example when a motion sensor is replaced by a radar sensor under the same name, the plugin leaves the lost one out once zigbee2mqtt's own list of the device's readings no longer has it. A reading missing from one message is never taken as lost.
+
 ## Z2M Water Leak Sensor
 
 For water and flood sensors. The device list shows **OK**, or **Leak!** when it finds water.
@@ -121,12 +127,13 @@ For any sensor that does not fit one of the kinds above, such as smoke alarms an
 | Shown as | What it means |
 |---|---|
 | **Smoke** | Ticked while a smoke alarm is sounding. |
+| **gas**, **carbonMonoxide** | Ticked while a gas or carbon monoxide alarm is sounding. These appear the first time the device reports them. |
 | **Water Leak**, **Motion**, **Contact** | As on the sensors above. |
 | **Temperature**, **Humidity %**, **Pressure hPa**, **Illuminance lux** | As on the sensors above. |
 
-The device list shows the most important of these: smoke first, then a water leak, then motion, then a door or window.
+The device list shows the most important of these. An alarm comes first: the device is on, and shows **Smoke!**, **CO!**, **Gas!** or **Leak!**, while any one of them is sounding, and it shows **OK** only when none is. One alarm clearing does not cancel another that is still sounding. With no alarm reading at all, the device follows motion, then a door or window.
 
-Every smoke alarm comes in as a **Z2M Sensor**, even one that also measures temperature and humidity, because this is the kind whose on and off follows the alarm. Versions before 2.11.0 made such an alarm a **Z2M Temperature Sensor**, whose on and off never moves. If you have one, the log shows an error each time it reports smoke. Its **Smoke** reading still works, so a trigger on that still fires. To make it a proper alarm, delete it and run **Discover & Create Devices**, but it gets a new device number, so anything pointing at it must be pointed at the new one.
+Every smoke, gas and carbon monoxide alarm comes in as a **Z2M Sensor**, even one that also measures temperature and humidity, because this is the kind whose on and off follows the alarm. Versions before 2.11.0 made such an alarm a **Z2M Temperature Sensor**, whose on and off never moves. If you have one, the log shows an error each time it reports smoke. Its **Smoke** reading still works, so a trigger on that still fires. To make it a proper alarm, delete it and run **Discover & Create Devices**, but it gets a new device number, so anything pointing at it must be pointed at the new one.
 
 ## Z2M Button / Scene
 
@@ -137,6 +144,10 @@ For wireless buttons, remotes and scene switches. They send a press rather than 
 | **Last Action** | The last press, such as **Single**, **Double**, **Hold** or **Release**, or a remote's own actions such as **Brightness Move Up** or **Arrow Left Click**. Anything the plugin does not have a name for shows as **Other**. This is what the device list shows. |
 | **Last Button** | Which button was pressed, on a remote with several. |
 | **Press Count** | Goes up by one with every press, so you can trigger on a second press that is the same as the first. |
+
+A press is something that happens, not something that stays, so a button's own on and off state is not used and stays off. Before 2.20.9 it turned on at the first press and never turned off again. A button left showing on goes off at its next press. Trigger on **Press Count**, or better, use the **Zigbee Button Pressed** trigger.
+
+Only a press that arrives live counts. The broker can keep a device's last message and hand it back each time the plugin connects, and a press in one of those is old news: it does not move **Press Count**, **Last Action** or **Last Button**, and it runs no trigger.
 
 The [Actions and triggers](actions-and-triggers.md) page shows how to run something on a particular press.
 

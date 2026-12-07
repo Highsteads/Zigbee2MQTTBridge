@@ -145,6 +145,35 @@ class SecondaryDevicesMixin:
         except (TypeError, ValueError):
             return None
 
+    @staticmethod
+    def _owns_secondary(dev, secondary):
+        """True when `secondary` is a split-out device made for `dev`.
+
+        The pointer on the parent (z2msec_<reading>_id) is only a claim. A
+        device made by duplicating a parent carries the original's pointers,
+        and followed blindly they had two parents feeding one secondary, and
+        unticking a reading on the copy retired the original's (deep review
+        07-12-2026, finding 18). The secondary's own primary_device_id, set
+        when it was made, says whose it is.
+        """
+        if not is_secondary(secondary):
+            return False
+        return str(secondary.ownerProps.get("primary_device_id") or "") == str(dev.id)
+
+    def _forget_secondary(self, dev, reading, why=None):
+        """Drop this parent's pointer to a secondary it does not have."""
+        key = self._secondary_key(reading)
+
+        def change(props):
+            props.pop(key + "_id", None)
+            props[key] = False
+
+        self._rewrite_props(dev, change)
+        if why:
+            log(f"{dev.name}: no longer points at a separate {secondary_label(reading)} "
+                f"device, because {why}. Tick it again in this device's settings "
+                f"to give it one of its own")
+
     # ── Creating, grouping, retiring ─────────────────────────────────────────
 
     def _sync_secondaries(self, dev, values):
@@ -156,6 +185,19 @@ class SecondaryDevicesMixin:
             wanted = str(values.get(self._secondary_key(reading)) or "").lower() \
                 in ("true", "1", "yes", "on")
             existing = self._secondary_dev_id(dev, reading)
+            if existing:
+                # Only one of its own counts (finding 18). A pointer copied
+                # from another parent is dropped, never acted on: this device
+                # then gets a secondary of its own, or none.
+                try:
+                    owned = self._owns_secondary(dev, indigo.devices[existing])
+                except KeyError:
+                    owned = True      # gone: _remove_secondary tidies the pointer
+                if not owned:
+                    self._forget_secondary(
+                        dev, reading, "the one it named belongs to another device")
+                    dev = indigo.devices[dev.id]
+                    existing = None
             if wanted and not existing:
                 self._create_secondary(dev, reading)
             elif existing and not wanted:
@@ -226,11 +268,11 @@ class SecondaryDevicesMixin:
                 f"{dev.name}: {e}. It still works; it just will not sit with "
                 f"its parent in the device list.", level="WARNING")
 
-        with self.props_lock:
-            props = dict(dev.pluginProps)
+        def change(props):
             props[self._secondary_key(reading)] = True
             props[self._secondary_key(reading) + "_id"] = str(new_dev.id)
-            dev.replacePluginPropsOnServer(props)
+
+        self._rewrite_props(dev, change)
         log(f"{dev.name}: split {reading} out into '{candidate}'")
 
     def _remove_secondary(self, dev, reading, secondary_id):
@@ -262,11 +304,7 @@ class SecondaryDevicesMixin:
                 f"in case something points at it — delete it yourself once you "
                 f"are sure.", level="WARNING")
 
-        with self.props_lock:
-            props = dict(dev.pluginProps)
-            props[self._secondary_key(reading)] = False
-            props.pop(self._secondary_key(reading) + "_id", None)
-            dev.replacePluginPropsOnServer(props)
+        self._forget_secondary(dev, reading)
 
     # ── Feeding them ─────────────────────────────────────────────────────────
 
@@ -274,20 +312,22 @@ class SecondaryDevicesMixin:
         """The secondary device for this reading, or None.
 
         One deleted behind our back is forgotten rather than warned about for
-        ever.
+        ever. So is one that belongs to another parent (finding 18), with one
+        line saying so: the pointer is gone after that, so it is said once.
         """
         secondary_id = self._secondary_dev_id(dev, reading)
         if not secondary_id:
             return None
         try:
-            return indigo.devices[secondary_id]
+            secondary = indigo.devices[secondary_id]
         except KeyError:
-            with self.props_lock:
-                props = dict(dev.pluginProps)
-                props.pop(self._secondary_key(reading) + "_id", None)
-                props[self._secondary_key(reading)] = False
-                dev.replacePluginPropsOnServer(props)
+            self._forget_secondary(dev, reading)
             return None
+        if not self._owns_secondary(dev, secondary):
+            self._forget_secondary(
+                dev, reading, "the one it named belongs to another device")
+            return None
+        return secondary
 
     def _secondaries_of(self, dev):
         """Every split-out device this parent has, readings and channels.
@@ -308,9 +348,11 @@ class SecondaryDevicesMixin:
             if not secondary_id:
                 continue
             try:
-                found.append(indigo.devices[secondary_id])
+                secondary = indigo.devices[secondary_id]
             except KeyError:
                 continue
+            if self._owns_secondary(dev, secondary):     # finding 18
+                found.append(secondary)
         return found
 
     def _route_to_secondaries(self, dev, payload):
@@ -332,11 +374,14 @@ class SecondaryDevicesMixin:
                 ("lastUpdate", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
             ])
         for reading, (_type_id, label, dp, suffix) in SECONDARY_TYPES.items():
-            if reading not in payload:
-                continue
             raw = payload.get(reading)
+            if reading == "illuminance" and payload.get("illuminance_lux") is not None:
+                # The parent prefers illuminance_lux, so its secondary must
+                # too: on zigbee2mqtt 1.x a device could send a raw figure as
+                # `illuminance` beside the lux one (finding 72).
+                raw = payload["illuminance_lux"]
             if raw is None:
-                continue          # null is no reading, not a zero
+                continue          # absent or null is no reading, not a zero
             secondary = self._live_secondary(dev, reading)
             if secondary is None:
                 continue

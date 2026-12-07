@@ -92,6 +92,7 @@ def test_reclassify_derives_has_battery(plugin, make_device, monkeypatch):
                                    "ieee_address": "0xbb1"})
     plugin.bridge_devices = {"0xbb1": {
         "ieee_address": "0xbb1", "friendly_name": "Batt Button",
+        "_mqtt_prefix": "zigbee2mqtt",
         "definition": {"exposes": [
             {"name": "action",  "type": "enum", "access": 1, "values": ["single"]},
             {"name": "battery", "type": "numeric", "access": 1}]},

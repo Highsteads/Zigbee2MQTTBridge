@@ -162,6 +162,8 @@ def test_reclassify_gate_still_allows_pure_button(plugin, make_device):
         {"name": "action", "type": "enum", "access": 1, "values": ["single"]},
         {"name": "battery", "type": "numeric", "access": 1},
     ])
+    plugin.bridge_devices["0xb1"]["_mqtt_prefix"] = "zigbee2mqtt"
+    plugin._device_baseline.add("zigbee2mqtt")     # its device list has arrived
     assert plugin._should_reclassify_as_button(dev) is True
 
 
@@ -221,6 +223,8 @@ def test_bridge_devices_prefix_migration(plugin, make_device):
                                    "ieee_address": "0xp1",
                                    "mqtt_prefix": "zigbee2mqtt"})
     plugin.ieee_map["0xp1"] = dev.id
+    # The bridge it is bound to has sent its list, and no longer has it.
+    plugin._device_baseline.add("zigbee2mqtt")
 
     plugin._process_bridge_devices([_z2m_dev("0xp1", "Garage Sensor")],
                                    prefix="garage")
