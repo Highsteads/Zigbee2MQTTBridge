@@ -1468,7 +1468,9 @@
 
             <!-- Health, from the bridge/health topic (v2.1.0).  zigbee2mqtt
                  publishes this every 10 minutes by default, so treat every
-                 value here as up to that old — healthLastUpdate says how old. -->
+                 value here as up to that old.  healthLastUpdate is the age of
+                 healthOsMemoryPercent and moves only with it (deep review
+                 07-12-2026, findings 58 and 115). -->
             <State id="healthOsMemoryPercent">
                 <ValueType>Float</ValueType>
                 <TriggerLabel>Host Memory Use Changed</TriggerLabel>

@@ -27,6 +27,10 @@ STATE_REQUEST_DELAY  = 2    # seconds after deviceStartComm before requesting st
 # v2.18.0 link health (z2m_link_health.py):
 LINK_DOWN_GRACE      = 180  # seconds a bridge may be unreachable before its devices are marked "bridge down"
 LINK_CHECK_EVERY     = 5    # seconds between link-health checks in runConcurrentThread
+# Live evidence per bridge (deep review 07-12-2026, z2m_link_health.py):
+PROBE_ANSWER_WAIT    = 30   # seconds a bridge has to answer its own health check before it is "not answering"
+PROBE_ECHO_WAIT      = 10   # seconds for the watchdog probe's broker echo before the connection counts as wedged
+BRIDGE_REFRESH_DELAY = 30   # seconds after a bridge comes back before its mains devices are asked, if no device list came
 # v2.19.0 (z2m_availability_config.py):
 AVAILABILITY_WAIT    = 600  # seconds after connecting with no availability message before warning it is off
 DEVICE_FOLDER_NAME   = "Zigbee2MQTT"

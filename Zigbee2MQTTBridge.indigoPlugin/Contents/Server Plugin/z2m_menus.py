@@ -32,6 +32,7 @@ except ImportError:
 
 from z2m_constants import DEVICE_FOLDER_NAME
 from z2m_groups import is_group
+from z2m_link_health import NOT_ANSWERING
 from z2m_detection import (
     _build_capabilities_display, _detect_contact_sensor_capabilities,
     _detect_device_type, _detect_light_capabilities, _interview_unfinished,
@@ -440,8 +441,15 @@ class MenusMixin:
                             f"(limit {self._silence_limit()}s)")
         for prefix in (p for p in (self._topic_prefix(), self._garage_prefix()) if p):
             state = self._bridge_state_cache.get(prefix)
-            if state and state != "online":
+            if state == NOT_ANSWERING:
+                problems.append(f"bridge '{prefix}' does not answer a health check")
+            elif state and state != "online":
                 problems.append(f"bridge '{prefix}' reports {state}")
+            elif prefix in self._unconfirmed_online:
+                # Only the broker's retained "online" so far, which outlives a
+                # dead zigbee2mqtt (deep review 07-12-2026).
+                problems.append(f"bridge '{prefix}' has not been heard since "
+                                f"the plugin connected")
             elif state is None:
                 problems.append(f"no bridge/state seen yet from '{prefix}'")
             avail_problem = self._availability_problem(prefix)   # v2.19.0

@@ -15,7 +15,11 @@
 #                  zigbee2mqtt 1.x, or an object (with "enabled" in 2.x, and
 #                  "passive": {"timeout": minutes} for battery devices).
 #                  Anything else reads as UNKNOWN, never as a guess.
-#                * Any availability message at all proves it is working.
+#                * Any availability message at all proves it is working -
+#                  except where the settings say off: then only a live one
+#                  does, because a retained message may be left over from
+#                  when it was on (deep review 07-12-2026, finding U1). A live
+#                  one there means zigbee2mqtt tracks some devices itself.
 #              When the settings say off, warn at once. When they say nothing,
 #              warn if no availability message has arrived AVAILABILITY_WAIT
 #              seconds after connecting, while the bridge is online and has
@@ -100,7 +104,8 @@ class AvailabilityConfigMixin:
         """Called from Plugin.__init__."""
         self._avail_config    = {}     # type: dict[str, bool | None]
         self._avail_battery   = {}     # type: dict[str, int | None]
-        self._avail_seen      = set()  # type: set[str]
+        self._avail_seen      = set()  # type: set[str]  any availability message
+        self._avail_seen_live = set()  # type: set[str]  a live (non-retained) one
         self._avail_wait_from = {}     # type: dict[str, float]
         self._avail_warned    = set()  # type: set[str]
         self._avail_shown     = {}     # type: dict[str, tuple]
@@ -117,7 +122,7 @@ class AvailabilityConfigMixin:
         if not changed:
             self._show_availability_on_coordinator(prefix)
             return
-        if enabled is False and prefix not in self._avail_seen \
+        if enabled is False and not self._avail_evidence(prefix) \
                 and prefix not in self._avail_warned:
             self._avail_warned.add(prefix)
             log(f"zigbee2mqtt on '{prefix}' has availability turned off, so a "
@@ -132,12 +137,26 @@ class AvailabilityConfigMixin:
                             f"{after} without a message" if after else ""))
         self._show_availability_on_coordinator(prefix)
 
-    def _note_availability_seen(self, prefix):
-        """From the availability route in _process_message — any device."""
-        if prefix in self._avail_seen:
+    def _avail_evidence(self, prefix):
+        """True when the availability messages heard prove tracking is on.
+
+        With the settings saying off, a retained message is no proof: it may
+        be left on the broker from when tracking was on (finding U1). Only a
+        live one counts there, and it means some devices are tracked anyway.
+        """
+        if self._avail_config.get(prefix) is False:
+            return prefix in self._avail_seen_live
+        return prefix in self._avail_seen
+
+    def _note_availability_seen(self, prefix, retained=False):
+        """From the availability route in _process_message — any device, and
+        only a message that carried a verdict."""
+        if prefix in self._avail_seen and (retained or prefix in self._avail_seen_live):
             return
         self._avail_seen.add(prefix)
-        if prefix in self._avail_warned:
+        if not retained:
+            self._avail_seen_live.add(prefix)
+        if prefix in self._avail_warned and self._avail_evidence(prefix):
             self._avail_warned.discard(prefix)
             log(f"Availability reports are arriving from zigbee2mqtt on "
                 f"'{prefix}' after all — dead devices will be reported")
@@ -156,7 +175,7 @@ class AvailabilityConfigMixin:
         with self.maps_lock:
             routed = {p for (p, _f) in self.friendly_name_map}
         for prefix, since in list(self._avail_wait_from.items()):
-            if prefix in self._avail_seen or prefix in self._avail_warned:
+            if self._avail_evidence(prefix) or prefix in self._avail_warned:
                 continue
             if self._avail_config.get(prefix) is not None:
                 continue   # the settings already answered (off was warned)
@@ -179,7 +198,7 @@ class AvailabilityConfigMixin:
     def _availability_verdict(self, prefix):
         """'enabled', 'some devices', 'disabled', 'probably off' or 'unknown'."""
         config = self._avail_config.get(prefix)
-        seen   = prefix in self._avail_seen
+        seen   = self._avail_evidence(prefix)
         if seen and config is False:
             return "some devices"   # off globally, on per device in zigbee2mqtt
         if seen or config is True:

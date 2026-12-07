@@ -462,16 +462,22 @@ class BridgeToolsMixin:
 
         A group is not a device: zigbee2mqtt calls it offline only when every
         member is, and those members are already counted.
+
+        The sets are shared with Indigo's callback thread (deviceStopComm), so
+        every touch holds maps_lock; the coordinator write and the trigger run
+        after it is let go (deep review 07-12-2026, findings 63 and 157).
         """
         if dev.deviceTypeId in ("z2mGroupLight", "z2mGroupRelay"):
             return
-        offline = self._offline_by_prefix.setdefault(prefix, set())
-        before = len(offline)
-        if online:
-            offline.discard(dev.id)
-        else:
-            offline.add(dev.id)
-        if len(offline) != before:
+        with self.maps_lock:
+            offline = self._offline_by_prefix.setdefault(prefix, set())
+            before  = len(offline)
+            if online:
+                offline.discard(dev.id)
+            else:
+                offline.add(dev.id)
+            changed = len(offline) != before
+        if changed:
             self._publish_offline_count(prefix)
             # A retained message, or a cached verdict replayed at device start
             # (v2.20.1), is not news.
@@ -480,14 +486,20 @@ class BridgeToolsMixin:
 
     def _forget_offline(self, dev):
         """A device that has stopped (disabled, deleted) no longer counts."""
-        for prefix, offline in self._offline_by_prefix.items():
-            if dev.id in offline:
-                offline.discard(dev.id)
-                self._publish_offline_count(prefix)
+        changed = []
+        with self.maps_lock:
+            for prefix, offline in self._offline_by_prefix.items():
+                if dev.id in offline:
+                    offline.discard(dev.id)
+                    changed.append(prefix)
+        for prefix in changed:
+            self._publish_offline_count(prefix)
 
     def _publish_offline_count(self, prefix):
+        with self.maps_lock:
+            dev_ids = sorted(self._offline_by_prefix.get(prefix, ()))
         names = []
-        for dev_id in sorted(self._offline_by_prefix.get(prefix, ())):
+        for dev_id in dev_ids:
             try:
                 names.append(indigo.devices[dev_id].name)
             except KeyError:

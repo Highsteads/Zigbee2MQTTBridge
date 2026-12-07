@@ -15,7 +15,7 @@ Every Zigbee device, whatever its kind, carries these:
 
 | Shown as | What it means |
 |---|---|
-| **Availability** | **Online** or **Offline**, as zigbee2mqtt reports it. When zigbee2mqtt says a device is offline, the device also turns red in Indigo's device list, and the Event Log says so. It clears by itself when the device is heard from again. If the plugin cannot hear zigbee2mqtt at all for more than 3 minutes, the device shows **bridge down** instead, until the bridge returns. |
+| **Availability** | **Online** or **Offline**, as zigbee2mqtt reports it. When zigbee2mqtt says a device is offline, the device also turns red in Indigo's device list, and the Event Log says so. It clears by itself when zigbee2mqtt says the device is back. If the plugin cannot hear zigbee2mqtt at all for more than 3 minutes, the device shows **bridge down** instead, until the plugin hears from that zigbee2mqtt again. |
 | **Link Quality** | How well the device's radio signal is coming through, from 0 to 255. Higher is better. |
 | **LastSeen** | The date and time zigbee2mqtt last heard from the device, if zigbee2mqtt is set to report it. |
 | **Messages / sec**, **Leave Count**, **Network Address Changes** | Figures from zigbee2mqtt's health report, which it sends every ten minutes. Leave Count goes up when a device drops off the network and joins again, and Network Address Changes when it takes a new place in the network. Both count from when zigbee2mqtt last started. |
@@ -166,7 +166,7 @@ One for each zigbee2mqtt you run, made with **Plugins → Zigbee2MQTT Bridge →
 
 | Shown as | What it means |
 |---|---|
-| **Status** | Whether zigbee2mqtt is online. |
+| **Status** | Whether zigbee2mqtt is **online** or **offline**. **not answering** means the plugin asked zigbee2mqtt for a health check and had no reply within 30 seconds, which is how a zigbee2mqtt that has stopped is found after the broker restarts. |
 | **MQTT Connected** | Whether the plugin is connected to the MQTT broker. While it is false, everything else here is the last value heard. |
 | **Availability Tracking** | Whether zigbee2mqtt reports devices going offline: **enabled**, **some devices**, **disabled**, **probably off** or **unknown**. Without it a dead device never turns red. |
 | **Battery Device Offline After** | How long zigbee2mqtt lets a battery device stay silent before it calls it offline, for example **25 h**. Empty when zigbee2mqtt does not say. |
@@ -180,7 +180,7 @@ One for each zigbee2mqtt you run, made with **Plugins → Zigbee2MQTT Bridge →
 | **Host Memory %**, **Host Load (1 min)** | How hard the computer running zigbee2mqtt is working. |
 | **Z2M Memory MB**, **Z2M Uptime** | How much memory zigbee2mqtt is using, and how long it has been running. |
 | **MQTT Queued**, **MQTT Published**, **MQTT Received** | How many messages zigbee2mqtt has waiting, has sent and has received. |
-| **Health Reported** | When zigbee2mqtt last sent its health report, which it does every ten minutes. |
+| **Health Reported** | When zigbee2mqtt last sent a health report with its host's memory use in it, which it does every ten minutes. It says how old **Host Memory %** is, so it does not move for a report that left the figure out. |
 | **Last Event**, **Last Event Device**, **Last Event Time** | The last network event on this zigbee2mqtt — a device joining or leaving, say — which device it was about, and when. |
 | **Offline Devices**, **Offline Device Names** | How many of your devices on this zigbee2mqtt are offline right now, and which. One place to watch the whole network from, on a control page or in a trigger. |
 | **Missing Routers**, **Missing Router Names** | What **Check for Missing Routers** last found. |
@@ -195,5 +195,7 @@ A presence sensor that also measures temperature, humidity and light keeps all o
 Double-click the device, and if it measures anything that can be split out, a **Separate Devices** section at the bottom lists it: **Temperature**, **Humidity**, **Illuminance** or **Pressure**. Tick one and click **Save**.
 
 The plugin makes a new device with the original's name and the reading added, such as **Hall Sensor [Temperature]**, grouped with the original in the device list. The original device keeps everything it had, so every trigger, script and control page pointing at it carries on as before.
+
+A split-out device turns red with the original. When zigbee2mqtt says the original is offline, or the plugin marks it **bridge down**, the split-out device shows the same, so its last reading never passes for a live one. It clears when the original does.
 
 If you untick the box later, the plugin does not delete the new device, in case something points at it. It takes it out of the group and adds **[UNUSED** and the date to its name, so you can delete it yourself when you are sure.

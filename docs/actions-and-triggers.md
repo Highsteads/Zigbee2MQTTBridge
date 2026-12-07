@@ -35,7 +35,7 @@ These are under **Device Actions** when you add an action.
 | **Store Zigbee Scene** | For a group or a light. Saves what the lights are doing right now — on or off, brightness and colour — as a scene, in each light's own memory. Choose **A new scene** and give it a name, or choose an existing scene to replace it. |
 | **Recall Zigbee Scene** | Puts every light in the group back as the scene stored it, all at the same moment. |
 | **Remove Zigbee Scene** | Deletes a stored scene from the lights. |
-| **Fade Light to Brightness** | Changes a light to the brightness you set, gradually, over the number of seconds you set. 0% fades it off. The bulb does the fading itself; one that cannot fade simply changes at once. |
+| **Fade Light to Brightness** | Changes a light to the brightness you set, gradually, over the number of seconds you set. 0% fades it off. The bulb does the fading itself. One that cannot fade simply changes at once. |
 | **Set Up Zigbee Device Again** | Asks zigbee2mqtt to run the device's setup again, as it does when a device first pairs. It is the usual cure for a device that has stopped reporting. A battery device must be awake: press its button or set off its sensor first. |
 
 These are under the plugin's own name, not **Device Actions**, because they act on zigbee2mqtt itself:
@@ -92,9 +92,9 @@ These are under **Zigbee2MQTT Bridge** when you create a new trigger. Apart from
 | **Zigbee Device Firmware Update Available** | A device has a firmware update waiting. It runs once when the update appears, not again while it waits. |
 | **Zigbee Device Firmware Update Finished** | A firmware update has finished and the device is running the new version. |
 | **Zigbee Device Firmware Update Failed** | A firmware update ended with the device still on the old version. |
-| **Zigbee2MQTT Bridge Went Offline** | zigbee2mqtt itself stops. |
-| **Zigbee2MQTT Bridge Came Online** | zigbee2mqtt comes back after going offline. |
-| **Zigbee2MQTT Bridge Needs a Restart** | zigbee2mqtt says it needs restarting for a setting to take effect. |
+| **Zigbee2MQTT Bridge Went Offline** | zigbee2mqtt itself stops, or stops answering the plugin's health check. |
+| **Zigbee2MQTT Bridge Came Online** | zigbee2mqtt comes back after going offline or not answering. It runs when the plugin hears from zigbee2mqtt itself, not when the broker hands back a message it kept from before. |
+| **Zigbee2MQTT Bridge Needs a Restart** | zigbee2mqtt says it needs restarting for a setting to take effect. It runs when zigbee2mqtt says so while the plugin is listening, not each time the plugin starts or reconnects while the request stands. The coordinator device's **Restart Required** shows a request that stands. |
 | **Number of Offline Zigbee Devices Changed** | A device has gone offline, or come back. The coordinator device's **Offline Devices** says how many are offline now, and **Offline Device Names** which ones. |
 | **Zigbee Button Pressed** | A button press — see above. Unlike the others, this one asks which device and which press. |
 

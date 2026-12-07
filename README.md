@@ -2,7 +2,7 @@
 
 **Bring your Zigbee lights, plugs, sensors, blinds, locks and radiator valves into Indigo, through zigbee2mqtt.**
 
-**Version:** 2.20.6 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
+**Version:** 2.20.7 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
 
 **[Read the full guide](https://highsteads.github.io/Zigbee2MQTTBridge/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -58,6 +58,8 @@ The [full guide](https://highsteads.github.io/Zigbee2MQTTBridge/) goes through e
 
 ## What's new
 
+**v2.20.7** — The first batch of fixes from a full review, all about knowing when a zigbee2mqtt bridge can really be heard. After a broker restart, bridge down now stays until each bridge is heard from again, and a zigbee2mqtt that has stopped behind a stale "online" is caught by a health check, so its coordinator reads not answering. Empty availability messages no longer turn devices red, split-out devices follow the errors of the device they come from, and Zigbee2MQTT Bridge Needs a Restart no longer fires at every start. The full list is in the changelog.
+
 **v2.20.6** — Two fixes to the firmware update menu. With nothing waiting, the device list used a blank entry, which Indigo refuses: it logged "UI dynamic list function returned illegal ID string". And a device that reports no firmware version at all, which cannot take an update, is no longer offered in that list or announced in the Event Log as having an update available.
 
 **v2.20.5** — Housekeeping only: nothing changes in how the plugin works. The long version history at the top of plugin.py now lives only in the changelog.
@@ -66,21 +68,7 @@ The [full guide](https://highsteads.github.io/Zigbee2MQTTBridge/) goes through e
 
 **v2.20.3** — A new device whose first set-up attempt fails is no longer created as a repeater; the plugin waits until zigbee2mqtt has finished.
 
-**v2.20.2** — A **bridge down** error no longer stays on a device after the plugin restarts.
-
-**v2.20.1** — A device zigbee2mqtt already reports offline when Indigo or the plugin restarts now shows its error straight away, instead of staying green.
-
-**v2.20.0** — Battery readings sent with a decimal point are no longer lost, and an empty leak or smoke report can no longer cancel an alarm.
-
-**v2.19.0** — Warns you if availability is turned off in zigbee2mqtt. Without it a device that stops responding, such as a leak sensor with a flat battery, is never reported offline. The coordinator device shows whether it is on, and how long a battery device can be silent before it counts as offline.
-
-**v2.18.0** — If the plugin loses its connection to the MQTT broker, or zigbee2mqtt goes offline, for more than 3 minutes, every device on that bridge now shows the error **bridge down** instead of looking healthy. After a reconnect, mains devices are asked for their current state. The coordinator device has a new **MQTT Connected** state.
-
-**v2.17.1** — Fixes switching a Zigbee group light from Indigo, which failed with an error every time.
-
-**v2.17.0** — **Report Network Map** shows which router each device talks through and how good the link is, and points out devices with no route or a weak one.
-
-**v2.16.0** — Firmware updates can wait until a battery device next asks for them, so a sleeping sensor no longer misses its update. A new **Cancel Firmware Update** stops one, and the maker's release notes appear in the log.
+Earlier versions, and the full notes for each, are in the [version history](docs/changelog.md).
 
 ## Authors & licence
 

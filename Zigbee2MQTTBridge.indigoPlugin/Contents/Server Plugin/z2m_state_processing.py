@@ -22,9 +22,10 @@ except ImportError:
 
 from z2m_constants import DEVICE_FOLDER_NAME
 from z2m_helpers import (
-    _brightness_255_to_100, _hs_to_rgb, _iter_features, _mireds_to_kelvin,
-    _alarm_bool, _payload_bool, _xy_to_rgb,
+    _availability_state, _brightness_255_to_100, _hs_to_rgb, _iter_features,
+    _mireds_to_kelvin, _alarm_bool, _payload_bool, _xy_to_rgb,
 )
+from z2m_link_health import LINK_ERROR, OFFLINE_ERROR
 
 
 # `log` is a LATE-BOUND delegate, deliberately not `from z2m_helpers import log`.
@@ -58,71 +59,125 @@ class StateProcessingMixin:
         yet — used to be dropped here, so a sensor already dead at restart
         stayed green until zigbee2mqtt's verdict next CHANGED, which for a
         dead sensor is never. `replayed` keeps that replay from firing the
-        offline-count trigger, as a retained message would not."""
+        offline-count trigger, as a retained message would not.
+
+        Deep review 07-12-2026:
+          * Only "online" and "offline" are verdicts (findings 56, 61, 99, 128
+            and 137). An empty payload is zigbee2mqtt clearing a retained
+            topic, for example when a device is removed or renamed; that, null
+            or any other word is no information: nothing is marked, fired or
+            written. A cleared topic also forgets the kept verdict, so a device
+            later started under that name is not handed a dead one's "offline".
+          * A retained "online" is history (findings 1, 2 and 43): per-device
+            availability stays "online" on the broker after zigbee2mqtt dies,
+            since its last will covers bridge/state only. So it never lifts a
+            "bridge down", and never lifts an "offline" set this session until
+            that bridge has been heard live since (the link check then applies
+            it). A live "online" lifts "offline" at once; "bridge down" is the
+            link check's, which lifts it for the whole bridge in one line.
+          * A value that has not changed is not written again: Indigo counts
+            any write as the device being heard.
+        """
         if prefix is None:
             prefix = self._topic_prefix()
-        state = payload.get("state", "offline") if isinstance(payload, dict) else str(payload)
-        self._availability_cache[(prefix, friendly_name)] = state
-        dev_id = self.friendly_name_map.get((prefix, friendly_name))
+        key   = (prefix, friendly_name)
+        state = _availability_state(payload)
+        if state is None:
+            if payload in ("", None):
+                self._availability_cache.pop(key, None)
+            if self.debug:
+                log(f"{friendly_name}: availability message with no verdict "
+                    f"({payload!r}) ignored")
+            return
+        hearsay = replayed or self._current_retained
+        self._availability_cache[key] = state
+        with self.maps_lock:
+            dev_id = self.friendly_name_map.get(key)
         if dev_id is None:
             return
         try:
-            dev   = indigo.devices[dev_id]
-            dev.updateStateOnServer("availability", state, uiValue=state.capitalize(),
-                                    clearErrorState=False)
-
-            is_online = (state == "online")
-
-            # For z2mRepeater devices mirror availability into onOffState so the
-            # device list shows Online/Offline instead of the relay default On/Off.
-            if dev.deviceTypeId == "z2mRepeater":
-                dev.updateStateOnServer(
-                    "onOffState", is_online,
-                    uiValue="Online" if is_online else "Offline",
-                    clearErrorState=False,
-                )
-
-            # Mirror offline into Indigo's own error state (v2.1.0), which turns
-            # the device red in the UI and is what DeviceHealthMonitor judges
-            # health by.  Until now an offline Zigbee device looked perfectly
-            # healthy to every other plugin on the server.
-            #
-            # This is zigbee2mqtt's own verdict after its configured timeout,
-            # not our guess, so it is a real fault and not a quiet battery
-            # device.
-            #
-            # v2.10.0: THIS IS THE ONLY PLACE THE ERROR IS SET OR CLEARED.
-            # Indigo's state writes clear a device's error by default, and the
-            # old comment here called that right because "a device that
-            # publishes anything is not offline".  But plenty of writes do not
-            # come from the device: bridge/health rewrites every device's
-            # counters every ten minutes, zigbee2mqtt republishes its cached
-            # state on startup, and a retained "offline" replayed on reconnect
-            # wrote `availability` (wiping the error) and then skipped the set
-            # because the local copy still read "offline".  So every routine
-            # write passes clearErrorState=False, and only zigbee2mqtt saying
-            # "online" ends the fault — which it does the moment it hears the
-            # device again.
-            try:
-                if is_online:
-                    if dev.errorState:
-                        dev.setErrorStateOnServer(None)
-                        log(f"{dev.name}: back online")
-                elif dev.errorState != "offline":
-                    dev.setErrorStateOnServer("offline")
-                    log(f"{dev.name}: zigbee2mqtt reports this device offline",
-                        level="WARNING")
-            except Exception as e:
-                self.exception_handler(e, log_failing_statement=True,
-                                       context=f"error state for '{dev.name}'")
-
-            self._note_availability(dev, prefix, is_online, replayed=replayed)
-
+            dev = indigo.devices[dev_id]
+        except KeyError:
+            return
+        try:
+            self._apply_availability(dev, prefix, friendly_name, state, hearsay,
+                                     replayed)
             if self.debug:
                 log(f"{dev.name}: availability = {state}")
         except Exception as e:
             self.exception_handler(e, log_failing_statement=True,
                                    context=f"availability update for '{friendly_name}'")
+
+    def _apply_availability(self, dev, prefix, friendly_name, state, hearsay, replayed):
+        """The verdict for one routed device. See _process_availability."""
+        is_online = (state == "online")
+        error     = getattr(dev, "errorState", "") or ""
+        if is_online and hearsay:
+            if error == LINK_ERROR:
+                return   # the link check lifts it once zigbee2mqtt is heard
+            if error == OFFLINE_ERROR:
+                with self.maps_lock:
+                    entry = self._offline_marked.get(dev.id)
+                if entry is not None and not self._heard_since(prefix, entry[2]):
+                    return   # kept in the cache; _settle_offline_marks applies it
+
+        if dev.states.get("availability") != state:
+            dev.updateStateOnServer("availability", state, uiValue=state.capitalize(),
+                                    clearErrorState=False)
+
+        # For z2mRepeater devices mirror availability into onOffState so the
+        # device list shows Online/Offline instead of the relay default On/Off.
+        if dev.deviceTypeId == "z2mRepeater" and dev.states.get("onOffState") != is_online:
+            dev.updateStateOnServer(
+                "onOffState", is_online,
+                uiValue="Online" if is_online else "Offline",
+                clearErrorState=False,
+            )
+
+        # Mirror offline into Indigo's own error state (v2.1.0), which turns
+        # the device red in the UI and is what DeviceHealthMonitor judges
+        # health by.  Until now an offline Zigbee device looked perfectly
+        # healthy to every other plugin on the server.
+        #
+        # This is zigbee2mqtt's own verdict after its configured timeout,
+        # not our guess, so it is a real fault and not a quiet battery
+        # device.
+        #
+        # v2.10.0: THIS IS THE ONLY PLACE THE "offline" ERROR IS SET OR
+        # CLEARED.  Indigo's state writes clear a device's error by default,
+        # and plenty of writes do not come from the device: bridge/health
+        # rewrites counters every ten minutes, zigbee2mqtt republishes its
+        # cached state on startup, and a retained "offline" replayed on
+        # reconnect wrote `availability` (wiping the error) and then skipped
+        # the set because the local copy still read "offline".  So every
+        # routine write passes clearErrorState=False, and only zigbee2mqtt
+        # saying "online" ends the fault.  A parent's split-out devices
+        # follow it (findings 11 and 17).
+        try:
+            if is_online:
+                if error == OFFLINE_ERROR:
+                    dev.setErrorStateOnServer(None)
+                    log(f"{dev.name}: back online")
+                    self._follow_parent(dev, None)
+                with self.maps_lock:
+                    self._offline_marked.pop(dev.id, None)
+            else:
+                if error != OFFLINE_ERROR:
+                    with self.maps_lock:
+                        self._link_marked.pop(dev.id, None)
+                        self._leftover_marks.pop(dev.id, None)
+                    dev.setErrorStateOnServer(OFFLINE_ERROR)
+                    log(f"{dev.name}: zigbee2mqtt reports this device offline",
+                        level="WARNING")
+                    self._follow_parent(dev, OFFLINE_ERROR)
+                with self.maps_lock:
+                    self._offline_marked.setdefault(
+                        dev.id, (prefix, friendly_name, self._heard_seq))
+        except Exception as e:
+            self.exception_handler(e, log_failing_statement=True,
+                                   context=f"error state for '{dev.name}'")
+
+        self._note_availability(dev, prefix, is_online, replayed=replayed)
 
     def _replay_cached_availability(self, dev, prefix, fname):
         """deviceStartComm: apply the last availability heard for this device,

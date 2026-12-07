@@ -5,9 +5,9 @@
 #              Auto-discovers all device types (lights, relays, sensors, covers) from
 #              the zigbee2mqtt bridge and creates matching Indigo devices in a
 #              "Zigbee2MQTT" device folder via Plugins > Discover & Create Devices.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2); Claude Fable 5.2 (2.20.3)
-# Date:        03-12-2026 08:55
-# Version:     2.20.6
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7); Claude Fable 5.2 (2.20.3)
+# Date:        07-12-2026 17:59
+# Version:     2.20.7
 #
 # Release history: docs/changelog.md in the repository.
 
@@ -384,6 +384,11 @@ class Plugin(
     # ── reconnect; retained messages will reseed device state.
     def prepare_to_sleep(self):
         log("Mac going to sleep — disconnecting from Mosquitto cleanly")
+        # The link check stands down until wake_up has restarted its clocks:
+        # on waking, the thread can run a check before wake_up does, and the
+        # hours asleep then read as an outage (deep review 07-12-2026,
+        # finding 55).
+        self._asleep = True
         self._stop_mqtt()
         super().prepare_to_sleep()
     prepareToSleep = prepare_to_sleep
@@ -396,6 +401,7 @@ class Plugin(
         self.last_rx_ts = time.time()
         # Likewise the outage clocks: time asleep is not an outage (v2.18.0).
         self._restart_link_clocks()
+        self._asleep = False
         # MQTT FIRST, then super() (which restarts device comm): the settle-delay
         # /get requests deviceStartComm schedules used to race the reconnect and
         # die on a not-yet-connected client (v1.9.23).

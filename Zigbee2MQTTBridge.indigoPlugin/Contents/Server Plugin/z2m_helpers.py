@@ -214,6 +214,22 @@ def _payload_bool(val):
     return None
 
 
+def _availability_state(payload):
+    """'online', 'offline' or None from an availability payload.
+
+    zigbee2mqtt sends {"state": "online"}, and older versions a bare
+    "online". Anything else is no information, never a verdict:
+    an empty payload is zigbee2mqtt clearing a retained topic (a device
+    removed or renamed), and reading that as "offline" turned a healthy
+    device red and fired the offline-count trigger (deep review 07-12-2026).
+    """
+    raw = payload.get("state") if isinstance(payload, dict) else payload
+    if not isinstance(raw, str):
+        return None
+    token = raw.strip().strip('"').strip().lower()
+    return token if token in ("online", "offline") else None
+
+
 def _alarm_bool(val):
     """_payload_bool for life-safety readings (water_leak, smoke) — v2.20.0.
 

@@ -42,13 +42,25 @@ zigbee2mqtt has not heard from it for longer than it allows, and has marked it o
 - Check it has power, and is not too far from the nearest mains-powered Zigbee device, which passes messages on.
 - A device that drops off and comes back often shows up in **Plugins → Zigbee2MQTT Bridge → Report Network Health**.
 - If several go offline together, run **Check for Missing Routers...**. A router switched off at the wall leaves the devices that relied on it cut off until they find another way.
-- **Report Network Map...** shows which router each device talks through and how good the link is. A device on a weak link (below 50 out of 255) drops out more often; moving it, or putting a plug-in repeater between it and its router, usually cures it.
+- **Report Network Map...** shows which router each device talks through and how good the link is. A device on a weak link (below 50 out of 255) drops out more often. Moving it, or putting a plug-in repeater between it and its router, usually cures it.
 
 The red clears by itself when the device is heard from again. The coordinator device's **Offline Devices** shows how many are offline at once.
 
+## Devices show "bridge down" in red
+
+The plugin has not heard from that zigbee2mqtt for more than 3 minutes, so what the devices show is only the last thing heard.
+
+- Run **Test MQTT Connection**. It says whether the plugin is connected to the broker, and whether each zigbee2mqtt reports itself offline, does not answer a health check, or has not been heard since the plugin connected.
+- If zigbee2mqtt has stopped, start it again. The red lifts by itself once the plugin hears from it, and the plugin asks the mains-powered devices for their current state.
+- If you have changed or cleared a **Topic Prefix** in **Configure**, the devices still on the old prefix show **bridge down** after 3 minutes, because the plugin no longer listens there. Put the prefix back, or move the devices to a zigbee2mqtt the plugin listens to.
+
+## The coordinator says "not answering"
+
+The plugin asked zigbee2mqtt for a health check and had no reply within 30 seconds. Usually zigbee2mqtt has stopped, or did not connect again after the broker restarted, which the broker cannot tell the plugin. Look at zigbee2mqtt's own web page or log, and restart it if need be. The status goes back to **online** as soon as zigbee2mqtt answers.
+
 ## A device has stopped reporting, but is not offline
 
-First check the coordinator device's **Availability Tracking**. If it says **disabled** or **probably off**, zigbee2mqtt is not reporting dead devices at all, so none will ever turn red. Turn it on in zigbee2mqtt (**Settings → Availability**, or `availability: enabled: true` in `configuration.yaml`) and restart zigbee2mqtt. Even when it is on, a battery device is only called offline after it has been silent for a long time; **Battery Device Offline After** says how long.
+First check the coordinator device's **Availability Tracking**. If it says **disabled** or **probably off**, zigbee2mqtt is not reporting dead devices at all, so none will ever turn red. Turn it on in zigbee2mqtt (**Settings → Availability**, or `availability: enabled: true` in `configuration.yaml`) and restart zigbee2mqtt. Even when it is on, a battery device is only called offline after it has been silent for a long time. **Battery Device Offline After** says how long.
 
 Choose **Plugins → Zigbee2MQTT Bridge → Set Up a Device Again...**. It asks zigbee2mqtt to run the device's setup again, which often brings back the readings after a firmware update or a change of Zigbee radio. A battery device must be awake: press its button or set off its sensor first. The log says whether it worked.
 

@@ -7,6 +7,23 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.20.7 — 7 December 2026
+
+The first batch of fixes from a full review of the plugin. They are all about knowing when a zigbee2mqtt bridge can really be heard.
+
+- After the MQTT broker restarts, **bridge down** now stays on each device until its zigbee2mqtt is heard from again, which usually takes seconds. Before, the broker's stored "online" messages lifted it at once, even for a bridge that had not come back. One line per bridge now says how many devices it really lifted.
+- A zigbee2mqtt that has stopped while the broker still holds its "online" message is now caught. The plugin asks it for a health check, and if no answer comes within 30 seconds its coordinator shows **not answering** and the Zigbee2MQTT Bridge Went Offline trigger fires. After 3 minutes its devices show **bridge down**.
+- An empty availability message no longer turns a device red or fires the device offline triggers.
+- Devices split out from another device now show **offline** and **bridge down** along with the device they come from.
+- Devices on a topic prefix that has been taken out of the settings show **bridge down** after 3 minutes.
+- When one zigbee2mqtt comes back, the plugin asks its mains devices for their current state.
+- The bridge's health report no longer keeps a dead device's last-heard time fresh, and one bad entry in it no longer stops the rest. Its figures are written only when they change, and healthLastUpdate moves only with the memory figure.
+- Zigbee2MQTT Bridge Needs a Restart no longer fires every time the plugin starts.
+- A connection that goes silent now marks devices **bridge down** after 3 minutes, and waking the Mac from sleep no longer logs a false outage.
+- Test MQTT Connection now names a bridge that does not answer, or that has not been heard from since connecting.
+
+If a trigger or script of yours reads the coordinator's status, it can now read **not answering** as well as online and offline.
+
 ## 2.20.6 — 3 December 2026
 
 Two fixes to the firmware update menu. With nothing waiting, the device list used a blank entry, which Indigo refuses: it logged "UI dynamic list function returned illegal ID string". And a device that reports no firmware version at all, which cannot take an update, is no longer offered in that list or announced in the Event Log as having an update available.

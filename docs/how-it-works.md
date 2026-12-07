@@ -49,15 +49,29 @@ The plugin checks every 30 seconds that messages are still arriving. If nothing 
 
 On a very small or quiet Zigbee network, where five minutes can pass without a single message, you can raise that limit with **Watchdog Silence Limit** on the [Settings](settings.md) page.
 
-When the Mac goes to sleep, the plugin disconnects from the broker cleanly, and it reconnects when the Mac wakes.
+When the Mac goes to sleep, the plugin disconnects from the broker cleanly, and it reconnects when the Mac wakes. The time asleep does not count as zigbee2mqtt being away.
+
+## When zigbee2mqtt cannot be heard
+
+The MQTT broker keeps the last message zigbee2mqtt sent on many topics, and hands them to the plugin each time it connects. Those are a record of the past, not news. After the broker restarts it can still hold **online** for a zigbee2mqtt that has stopped, because zigbee2mqtt was not there to change it. So the plugin believes a zigbee2mqtt is running only when it hears something from it as it happens. The plugin's own requests, which the broker also passes back, do not count, and if you run two zigbee2mqtts, news from one says nothing about the other.
+
+When the plugin connects and has nothing but the broker's stored **online** for a zigbee2mqtt, it asks that zigbee2mqtt for a health check, and it asks again whenever one has been quiet for the **Watchdog Silence Limit**. If no answer comes within 30 seconds, the coordinator device's **Status** reads **not answering**, the Event Log says so, and any **Zigbee2MQTT Bridge Went Offline** trigger runs.
+
+If the plugin loses the broker, or a zigbee2mqtt reports itself offline or does not answer, for more than 3 minutes, every device on that zigbee2mqtt shows the error **bridge down**, and the Event Log says so in one line. A device's split-out devices show it too. The plugin looks again every few seconds, so if anything else clears the error while that zigbee2mqtt is still silent, the plugin puts it back. The error lifts, again with one line in the Event Log, once the plugin hears from that zigbee2mqtt. A device zigbee2mqtt had called offline goes back to **offline** rather than looking healthy, and the plugin asks the mains-powered devices on that zigbee2mqtt for their current state, so anything that changed while it was away shows up. **Mark Devices When the Bridge Is Down** on the [Settings](settings.md) page turns the marking off.
+
+A **bridge down** left from before the plugin restarted stays until the plugin hears from that zigbee2mqtt. If it does not come back, the error simply carries on, rather than clearing and coming back 3 minutes later.
 
 ## Offline devices
 
 zigbee2mqtt decides for itself when a device has gone quiet for too long and reports it offline. When it does, the plugin sets the Indigo device's **Availability** to **Offline**, turns the device red in the device list, and writes one warning to the Event Log. Any plugin that watches for failed devices sees it too. It stays red until zigbee2mqtt hears from the device again, even while the plugin carries on updating the device's other readings. Then the red clears and the log says it is back online.
 
+Only **online** and **offline** count. zigbee2mqtt sends an empty message when it removes or renames a device, and that changes nothing. Nor does an **online** the broker kept from earlier clear the red, until the plugin has heard from that zigbee2mqtt since the device went offline.
+
 ## Network health
 
 Every ten minutes, zigbee2mqtt sends a health report. The plugin copies the figures about the computer running zigbee2mqtt onto the **Z2M Coordinator** device, and each device's own figures onto that device. When a device's **Leave Count** goes up — it dropped off the network and joined again — the plugin writes a warning to the Event Log and runs any **Zigbee Device Rejoined** trigger. **Plugins → Zigbee2MQTT Bridge → Report Network Health** lists the devices that have done this most.
+
+A health report is zigbee2mqtt talking about a device, not the device talking, and Indigo counts any change to a device as hearing from it. So the plugin writes a device's figures only when they have changed, and leaves its **Messages / sec** alone if the device has sent nothing since the last report, or is offline or **bridge down**. A dead device then does not look as if it was heard from every ten minutes. One device's figures that cannot be read do not stop the rest.
 
 ## Settings kept on the device
 

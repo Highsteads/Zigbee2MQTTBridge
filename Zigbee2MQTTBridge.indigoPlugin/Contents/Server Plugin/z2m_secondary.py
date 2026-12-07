@@ -288,6 +288,30 @@ class SecondaryDevicesMixin:
                 dev.replacePluginPropsOnServer(props)
             return None
 
+    def _secondaries_of(self, dev):
+        """Every split-out device this parent has, readings and channels.
+
+        For the error marks (deep review 07-12-2026, findings 11 and 17). A
+        secondary deleted behind our back is skipped here, not forgotten: that
+        would rewrite the parent's props, and Indigo restarts a device whose
+        props change. The routing path forgets it on the next reading.
+        """
+        found = []
+        for key in list(dev.ownerProps.keys()):
+            if not (key.startswith(SECONDARY_PREFIX) and key.endswith("_id")):
+                continue
+            try:
+                secondary_id = int(dev.ownerProps.get(key) or 0)
+            except (TypeError, ValueError):
+                continue
+            if not secondary_id:
+                continue
+            try:
+                found.append(indigo.devices[secondary_id])
+            except KeyError:
+                continue
+        return found
+
     def _route_to_secondaries(self, dev, payload):
         """Copy a parent's readings out to whichever secondaries exist."""
         if not isinstance(payload, dict):

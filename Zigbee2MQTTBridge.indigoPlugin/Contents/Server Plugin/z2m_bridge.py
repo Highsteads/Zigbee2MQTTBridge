@@ -20,10 +20,13 @@ try:
 except ImportError:
     indigo = None
 
+import math
 from datetime import datetime
 
-from z2m_constants import DEVICE_FOLDER_NAME
+from z2m_constants import DEVICE_FOLDER_NAME, PROBE_ANSWER_WAIT
 from z2m_detection import _interview_unfinished
+from z2m_helpers import _availability_state
+from z2m_link_health import LINK_ERROR, NOT_ANSWERING, OFFLINE_ERROR
 from z2m_secondary import is_secondary
 
 
@@ -48,6 +51,33 @@ def log_activity(*args, **kwargs):
     return z2m_helpers.log_activity(*args, **kwargs)
 
 
+def _number(val):
+    """A finite float from a report field, or None. A bool, a list or junk
+    text is no number, and one bad field must not stop the rest of a report
+    (deep review 07-12-2026, finding 60)."""
+    if isinstance(val, bool) or not isinstance(val, (int, float, str)):
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
+def _whole(val):
+    """A whole number from a report field, or None."""
+    num = _number(val)
+    if num is None or num != int(num):
+        return None
+    return int(num)
+
+
+def _section(payload, key):
+    """One part of a bridge/health report, or {} when it is not an object."""
+    section = payload.get(key)
+    return section if isinstance(section, dict) else {}
+
+
 class BridgeMixin:
     """See the file header above."""
 
@@ -57,6 +87,9 @@ class BridgeMixin:
         """Route an MQTT message to the appropriate handler."""
         # Internal control messages
         if topic == "__connected__":
+            # A new connection: nothing heard before it is evidence for
+            # anything after it (deep review 07-12-2026).
+            self._note_link_up()
             # The connect sequence is activity, not news: it emitted six Event
             # Log lines on every restart while saying only that the ordinary
             # thing happened. A connect that FAILS is reported separately and
@@ -86,6 +119,8 @@ class BridgeMixin:
                                    f"current state after connecting")
             return
         if topic == "__disconnected__":
+            if not self._connection_up():
+                self._note_link_down()
             rc = payload.get("rc", "?")
             if rc == 0:
                 # A clean disconnect is us shutting down or sleeping on
@@ -127,12 +162,22 @@ class BridgeMixin:
                          f"First MQTT message received from prefix "
                          f"'{effective_prefix}' — topic: {topic}")
 
+        # Live evidence that zigbee2mqtt on this prefix is up (deep review
+        # 07-12-2026). A retained message is the broker replaying history, and
+        # an echo of a request or command proves only the broker.
+        if not self._current_retained and self._is_zigbee2mqtt_talking(parts):
+            self._note_heard(effective_prefix)
+
         # Bridge topics: prefix/bridge/...
         if parts[1] == "bridge":
             if len(parts) >= 3:
                 bt = parts[2]
                 if bt == "devices":
                     self._process_bridge_devices(payload, effective_prefix)
+                    # A bridge just back online has settled once it sends its
+                    # device list: ask its mains devices now (finding 136).
+                    if not self._current_retained:
+                        self._refresh_bridge_devices(effective_prefix)
                 elif bt == "groups":
                     self._process_bridge_groups(payload, effective_prefix)
                 elif bt == "state":
@@ -158,7 +203,11 @@ class BridgeMixin:
         # Handles friendly names with embedded slashes correctly
         if parts[-1] == "availability":
             fname = "/".join(parts[1:-1])
-            self._note_availability_seen(effective_prefix)   # v2.19.0
+            # Only a real verdict shows availability tracking is on (v2.19.0).
+            # An empty payload is zigbee2mqtt clearing a retained topic.
+            if _availability_state(payload) is not None:
+                self._note_availability_seen(effective_prefix,
+                                             retained=self._current_retained)
             self._process_availability(fname, payload, prefix=effective_prefix)
             return
 
@@ -457,36 +506,85 @@ class BridgeMixin:
 
     def _process_bridge_state(self, payload, prefix):
         """Handle prefix/bridge/state.  Payload is either a JSON dict
-        {"state": "online"} (newer Z2M) or a bare string "online" (older)."""
+        {"state": "online"} (newer Z2M) or a bare string "online" (older).
+
+        A retained "online" is history (deep review 07-12-2026, findings 45
+        and 57). zigbee2mqtt's last will covers this topic, but a broker
+        restart while zigbee2mqtt is dead leaves its old "online" standing,
+        and the broker replays it on every subscribe. So until something live
+        backs it, it changes nothing: the link check asks for a health check,
+        and an answer (or any live message) confirms it. "offline" is taken
+        as given, retained or not, since it is the safer reading."""
         if isinstance(payload, dict):
-            state = payload.get("state", "")
+            raw = payload.get("state", "")
         elif isinstance(payload, str):
-            state = payload.strip().strip('"')
+            raw = payload
         else:
             return
+        state = str(raw or "").strip().strip('"').strip()
         if not state:
             return
+        if state == "online":
+            if self._current_retained and not self._retained_online_agrees(prefix):
+                self._unconfirmed_online.add(prefix)
+                if self.debug:
+                    log(f"Bridge '{prefix}': the broker still holds 'online', "
+                        f"not yet heard live")
+                return
+            self._unconfirmed_online.discard(prefix)
+            if not self._current_retained:
+                self._note_heard(prefix, resolve=False)
+        else:
+            self._unconfirmed_online.discard(prefix)
+        self._set_bridge_state(prefix, state)
+
+    def _retained_online_agrees(self, prefix):
+        """A retained "online" may stand only where it changes no verdict: the
+        bridge has been heard live on this connection, and nothing says it is
+        down. It never ends an outage."""
+        if not self._heard_since_connection(prefix):
+            return False
+        if self._bridge_state_cache.get(prefix) not in (None, "online"):
+            return False
+        with self.maps_lock:
+            return prefix not in self._link_down_announced
+
+    def _set_bridge_state(self, prefix, state):
+        """Record where a bridge stands, show it, and say so on a change."""
         self._bridge_state_cache[prefix] = state
         self._update_coordinator(prefix, status=state)
         self._note_bridge_state(prefix, state)   # outage clock (v2.18.0)
-
-        # Raise the bridge events on a CHANGE only (v2.1.0).  bridge/state is
-        # retained, so it replays on every reconnect — firing on each arrival
-        # would announce an outage that never happened.
-        previous = self._bridge_status_announced.get(prefix)
-        if previous != state:
-            self._bridge_status_announced[prefix] = state
-            if previous is not None:
-                if state == "online":
-                    log(f"Zigbee2MQTT bridge '{prefix}' came back online")
-                    self._fire_event("bridgeOnline", prefix, prefix)
-                else:
-                    log(f"Zigbee2MQTT bridge '{prefix}' went {state}",
-                        level="WARNING")
-                    self._fire_event("bridgeOffline", prefix, prefix)
-
+        self._announce_bridge_status(prefix, state)
         if self.debug:
             log(f"Bridge '{prefix}' state: {state}")
+
+    def _announce_bridge_status(self, prefix, state):
+        """Raise the bridge events on a CHANGE only (v2.1.0).
+
+        Where a bridge stands when the plugin first hears of it is a starting
+        point, not a change, so it is recorded silently. "offline" and "not
+        answering" are both down: moving between them says nothing new.
+        """
+        previous = self._bridge_status_announced.get(prefix)
+        if previous == state:
+            return
+        self._bridge_status_announced[prefix] = state
+        if previous is None:
+            return
+        if state == "online":
+            log(f"Zigbee2MQTT bridge '{prefix}' came back online")
+            self._fire_event("bridgeOnline", prefix, prefix)
+            self._book_bridge_refresh(prefix)    # finding 136
+            return
+        if previous != "online" and NOT_ANSWERING in (state, previous):
+            return
+        if state == NOT_ANSWERING:
+            log(f"Zigbee2MQTT bridge '{prefix}' is not answering - no reply to "
+                f"a health check within {PROBE_ANSWER_WAIT} seconds",
+                level="WARNING")
+        else:
+            log(f"Zigbee2MQTT bridge '{prefix}' went {state}", level="WARNING")
+        self._fire_event("bridgeOffline", prefix, prefix)
 
     def _process_bridge_info(self, payload, prefix):
         """Handle prefix/bridge/info — comprehensive bridge metadata."""
@@ -527,15 +625,23 @@ class BridgeMixin:
             if "extended_pan_id" in net:
                 kv["extendedPanId"] = str(net["extended_pan_id"])
 
-        # Fire the restart-required event on the rising edge only — bridge/info
-        # is retained and republished often, and a standing flag is not news.
-        was_required = bool(self._bridge_info_previous.get(prefix, False))
+        # Fire the restart-required event on a rising edge seen LIVE only
+        # (deep review 07-12-2026, finding 59). bridge/info is retained, so a
+        # standing flag replays at every plugin start and every reconnect: the
+        # first sighting is a starting point, and a rise seen only in a replay
+        # happened while the plugin was not listening, worth one line but not
+        # the event.
+        was_required = self._bridge_info_previous.get(prefix)
         now_required = kv["restartRequired"]
         self._bridge_info_previous[prefix] = now_required
-        if now_required and not was_required:
-            log(f"Zigbee2MQTT bridge '{prefix}' is asking to be restarted",
-                level="WARNING")
-            self._fire_event("bridgeRestartRequired", prefix, prefix)
+        if now_required and was_required is False:
+            if self._current_retained:
+                log(f"Zigbee2MQTT bridge '{prefix}' is asking to be restarted "
+                    f"(it asked while the plugin was not connected)")
+            else:
+                log(f"Zigbee2MQTT bridge '{prefix}' is asking to be restarted",
+                    level="WARNING")
+                self._fire_event("bridgeRestartRequired", prefix, prefix)
 
         self._update_coordinator(prefix, **kv)
         # Is availability tracking on? A dead device is invisible without it.
@@ -599,13 +705,14 @@ class BridgeMixin:
                 level="WARNING")
             return
 
-        os_info   = payload.get("os")      or {}
-        proc      = payload.get("process") or {}
-        mqtt_info = payload.get("mqtt")    or {}
-        devices   = payload.get("devices") or {}
+        # A part of the wrong shape is skipped, not fatal (finding 60).
+        os_info   = _section(payload, "os")
+        proc      = _section(payload, "process")
+        mqtt_info = _section(payload, "mqtt")
+        devices   = payload.get("devices")
 
-        load = os_info.get("load_average")
-        load1 = load[0] if isinstance(load, (list, tuple)) and load else None
+        load  = os_info.get("load_average")
+        load1 = _number(load[0]) if isinstance(load, (list, tuple)) and load else None
 
         reported = payload.get("response_time")
         try:
@@ -615,15 +722,24 @@ class BridgeMixin:
             reported_str = ""
 
         coordinator_states = {
-            "healthOsMemoryPercent": os_info.get("memory_percent"),
             "healthOsLoad1":         load1,
-            "healthProcessMemoryMb": proc.get("memory_used_mb"),
-            "healthProcessUptime":   self._format_uptime(proc.get("uptime_sec")),
-            "healthMqttQueued":      mqtt_info.get("queued"),
-            "healthMqttPublished":   mqtt_info.get("published"),
-            "healthMqttReceived":    mqtt_info.get("received"),
-            "healthLastUpdate":      reported_str,
+            "healthProcessMemoryMb": _number(proc.get("memory_used_mb")),
+            "healthProcessUptime":   self._format_uptime(proc.get("uptime_sec")) or None,
+            "healthMqttQueued":      _whole(mqtt_info.get("queued")),
+            "healthMqttPublished":   _whole(mqtt_info.get("published")),
+            "healthMqttReceived":    _whole(mqtt_info.get("received")),
         }
+        # healthLastUpdate is the age of healthOsMemoryPercent, and nothing
+        # else: startup_z2m_check.py reads it that way to judge whether the
+        # memory figure is fresh enough to act on. So the stamp moves only
+        # when this report carried a memory figure, and the two are written
+        # together or not at all (deep review 07-12-2026, findings 58 and
+        # 115). The state name and its "%Y-%m-%d %H:%M:%S" local format stay
+        # as they were, because that script parses them.
+        memory = _number(os_info.get("memory_percent"))
+        if memory is not None and reported_str:
+            coordinator_states["healthOsMemoryPercent"] = memory
+            coordinator_states["healthLastUpdate"]      = reported_str
         self._update_coordinator(
             prefix, **{k: v for k, v in coordinator_states.items() if v is not None})
 
@@ -631,60 +747,85 @@ class BridgeMixin:
             self._process_device_health(devices, prefix)
 
     def _process_device_health(self, devices, prefix):
-        """Write per-device counters and raise events on a genuine rise."""
+        """Write per-device counters and raise events on a genuine rise.
+
+        A health entry is zigbee2mqtt talking about a device, not the device
+        talking (deep review 07-12-2026, finding 141). Indigo moves a device's
+        last-communication time on every state write, so a value is written
+        only when it changed, and the message rate only when the device has
+        sent something since the last report and is not marked offline or
+        'bridge down'. Otherwise a dead device, whose rate decays a little in
+        every report, would look heard from every ten minutes."""
         previous = self._health_cache.setdefault(prefix, {})
         first_report = not previous
 
         for ieee, record in devices.items():
             if not isinstance(record, dict):
                 continue
-            with self.maps_lock:
-                dev_id = self.ieee_map.get(ieee)
-
-            leaves  = record.get("leave_count")
-            changes = record.get("network_address_changes")
-            was     = previous.get(ieee, {})
-            previous[ieee] = {"leave_count": leaves,
-                              "network_address_changes": changes}
-
-            if dev_id is None:
-                continue   # a Zigbee device with no Indigo device — nothing to write
             try:
-                dev = indigo.devices[dev_id]
-            except KeyError:
-                continue
+                self._process_one_device_health(ieee, record, prefix, previous,
+                                                first_report)
+            except Exception as e:
+                # One bad entry must not stop the rest (finding 60).
+                self.exception_handler(e, log_failing_statement=True,
+                                       context=f"health report entry for '{ieee}'")
 
-            updates = []
-            rate = record.get("messages_per_sec")
-            if rate is not None:
-                updates.append(("messagesPerSec", round(float(rate), 4)))
-            if leaves is not None:
-                updates.append(("leaveCount", int(leaves)))
-            if changes is not None:
-                updates.append(("networkAddressChanges", int(changes)))
-            if updates:
-                self._apply_updates(dev, updates)
+    def _process_one_device_health(self, ieee, record, prefix, previous, first_report):
+        with self.maps_lock:
+            dev_id = self.ieee_map.get(ieee)
 
-            # On the first sighting of a device there is nothing to compare
-            # against, so a non-zero counter is history, not news.  Announcing
-            # it would fire every trigger in the house on plugin start.
-            #
-            # This is belt-and-braces: _counter_rose already returns False when
-            # either side is None, which covers the same ground.  Kept because
-            # the two guard different things — this one the absence of a prior
-            # READING, that one the absence of a VALUE — and a mutation test
-            # confirmed each masks the other, so neither alone is pinned.
-            if first_report or not was:
-                continue
-            if self._counter_rose(was.get("leave_count"), leaves):
-                log(f"{dev.name}: rejoined the Zigbee network "
-                    f"(leave count {was.get('leave_count')} -> {leaves})",
-                    level="WARNING")
-                self._fire_event("deviceRejoined", prefix, dev.name)
-            if self._counter_rose(was.get("network_address_changes"), changes):
-                log(f"{dev.name}: changed network address "
-                    f"({was.get('network_address_changes')} -> {changes})")
-                self._fire_event("deviceAddressChanged", prefix, dev.name)
+        leaves   = _whole(record.get("leave_count"))
+        changes  = _whole(record.get("network_address_changes"))
+        messages = _whole(record.get("messages"))
+        rate     = _number(record.get("messages_per_sec"))
+        was      = previous.get(ieee, {})
+        previous[ieee] = {"leave_count": leaves,
+                          "network_address_changes": changes,
+                          "messages": messages}
+
+        if dev_id is None:
+            return   # a Zigbee device with no Indigo device — nothing to write
+        try:
+            dev = indigo.devices[dev_id]
+        except KeyError:
+            return
+
+        dead   = (getattr(dev, "errorState", "") or "") in (OFFLINE_ERROR, LINK_ERROR)
+        talked = messages is None or was.get("messages") is None \
+            or messages != was.get("messages")
+        states = dev.states
+        updates = []
+        if rate is not None and talked and not dead:
+            rate = round(rate, 4)
+            if states.get("messagesPerSec") != rate:
+                updates.append(("messagesPerSec", rate))
+        if leaves is not None and states.get("leaveCount") != leaves:
+            updates.append(("leaveCount", leaves))
+        if changes is not None and states.get("networkAddressChanges") != changes:
+            updates.append(("networkAddressChanges", changes))
+        if updates:
+            self._apply_updates(dev, updates)
+
+        # On the first sighting of a device there is nothing to compare
+        # against, so a non-zero counter is history, not news.  Announcing
+        # it would fire every trigger in the house on plugin start.
+        #
+        # This is belt-and-braces: _counter_rose already returns False when
+        # either side is None, which covers the same ground.  Kept because
+        # the two guard different things — this one the absence of a prior
+        # READING, that one the absence of a VALUE — and a mutation test
+        # confirmed each masks the other, so neither alone is pinned.
+        if first_report or not was:
+            return
+        if self._counter_rose(was.get("leave_count"), leaves):
+            log(f"{dev.name}: rejoined the Zigbee network "
+                f"(leave count {was.get('leave_count')} -> {leaves})",
+                level="WARNING")
+            self._fire_event("deviceRejoined", prefix, dev.name)
+        if self._counter_rose(was.get("network_address_changes"), changes):
+            log(f"{dev.name}: changed network address "
+                f"({was.get('network_address_changes')} -> {changes})")
+            self._fire_event("deviceAddressChanged", prefix, dev.name)
 
     @staticmethod
     def _counter_rose(before, after):

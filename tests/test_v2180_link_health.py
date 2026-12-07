@@ -5,6 +5,8 @@
 #              * A broker connection lost, or a bridge reporting itself offline,
 #                for longer than LINK_DOWN_GRACE marks that bridge's devices
 #                "bridge down"; the link returning lifts only those marks.
+#                Since the deep review of 07-12-2026 the connection coming back
+#                is not enough: each bridge must be heard live again first.
 #              * The coordinator's mqttConnected state follows the broker link.
 #              * A reconnect asks mains devices (not battery ones, not groups)
 #                for their current state.
@@ -56,6 +58,12 @@ def _check(plugin, at):
     plugin._check_link_health(now=at)
 
 
+def _heard_live(plugin):
+    """Each zigbee2mqtt sends something live, as it does once it is back."""
+    plugin._process_message("zigbee2mqtt/Plug", {"state": "ON"})
+    plugin._process_message("garage/Shed", {"contact": True})
+
+
 # ── broker connection lost ──────────────────────────────────────────────────
 
 def test_a_short_blip_marks_nothing(plugin, house):
@@ -95,15 +103,18 @@ def test_an_offline_device_keeps_its_more_specific_error(plugin, house):
     assert house["leak"].errorState == "offline"
 
 
-def test_reconnecting_lifts_the_marks(plugin, house, logs):
+def test_reconnecting_lifts_the_marks_once_each_bridge_is_heard(plugin, house, logs):
     t0 = 1_000_000.0
     _connected(plugin, False)
     _check(plugin, t0)
     _check(plugin, t0 + LINK_DOWN_GRACE)
     _connected(plugin, True)
     _check(plugin, t0 + LINK_DOWN_GRACE + 10)
+    assert house["leak"].errorState == LINK, "the broker back is not zigbee2mqtt back"
+    _heard_live(plugin)
+    _check(plugin, t0 + LINK_DOWN_GRACE + 15)
     assert all(not d.errorState for d in house.values())
-    assert logs.event_has("reachable again")
+    assert len([m for m in logs.event_messages if "reachable again" in m]) == 2
 
 
 def test_a_device_last_known_offline_returns_to_offline_not_healthy(plugin, house):
@@ -113,6 +124,7 @@ def test_a_device_last_known_offline_returns_to_offline_not_healthy(plugin, hous
     _check(plugin, t0 + LINK_DOWN_GRACE)
     house["plug"].states["availability"] = "offline"
     _connected(plugin, True)
+    plugin._process_message("zigbee2mqtt/Leak", {"water_leak": False})
     _check(plugin, t0 + LINK_DOWN_GRACE + 10)
     assert house["plug"].errorState == "offline"
 
