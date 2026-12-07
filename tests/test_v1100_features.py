@@ -249,11 +249,15 @@ def test_permit_join_publishes_to_all_prefixes(plugin_mod, monkeypatch):
     monkeypatch.setattr(plugin, "_publish",
                         lambda t, p: sent.append((t, p)) or True)
     plugin.permit_join_enable()
-    assert ("zigbee2mqtt/bridge/request/permit_join", {"time": 254}) in sent
-    assert ("zigbee2mqtt_garage/bridge/request/permit_join", {"time": 254}) in sent
+    # Each request carries a transaction, so the answer can be matched to it
+    # (finding 100); the time is what zigbee2mqtt reads.
+    assert [(t, p["time"]) for t, p in sent] == [
+        ("zigbee2mqtt/bridge/request/permit_join", 254),
+        ("zigbee2mqtt_garage/bridge/request/permit_join", 254)]
+    assert all(p["transaction"] for _t, p in sent)
     sent.clear()
     plugin.permit_join_disable()
-    assert all(p == {"time": 0} for _t, p in sent) and len(sent) == 2
+    assert all(p["time"] == 0 for _t, p in sent) and len(sent) == 2
 
 
 def test_orphan_report_flags_missing_ieee(plugin, make_device, plugin_mod,
@@ -271,6 +275,7 @@ def test_orphan_report_flags_missing_ieee(plugin, make_device, plugin_mod,
     plugin.bridge_devices = {"0xlive": {"ieee_address": "0xlive",
                                         "friendly_name": "Live Sensor",
                                         "_mqtt_prefix": "zigbee2mqtt"}}
+    plugin._device_baseline.add("zigbee2mqtt")     # its device list has arrived
     plugin.report_orphaned_devices()
     text = " ".join(m for _lv, m in logged)
     assert "Ghost Sensor" in text
@@ -296,6 +301,7 @@ def test_orphan_report_skips_coordinator_radio(plugin, make_device, plugin_mod,
                                          "friendly_name": "Other",
                                          "_mqtt_prefix": "zigbee2mqtt"}}
     plugin._coordinator_ieees = {"0xcoord"}
+    plugin._device_baseline.add("zigbee2mqtt")     # its device list has arrived
     plugin.report_orphaned_devices()
     warnings = " ".join(m for lv, m in logged if lv == "WARNING")
     assert "SLZB Radio" not in warnings

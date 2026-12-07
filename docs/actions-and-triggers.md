@@ -47,6 +47,8 @@ These are under the plugin's own name, not **Device Actions**. Most act on zigbe
 | **Check zigbee2mqtt for Missing Routers** | Asks zigbee2mqtt whether any router it knows about has stopped answering, and writes the answer to the log and the coordinator device. |
 | **Restart zigbee2mqtt** | Restarts the zigbee2mqtt you choose. Every device on it stops answering for about half a minute. With the **Zigbee2MQTT Bridge Needs a Restart** trigger, it can restart zigbee2mqtt in the night after you change one of its settings. |
 
+If one of the actions that act on zigbee2mqtt itself names one the plugin no longer listens to, because a **Topic Prefix** has changed since you saved the action, it does nothing and the Event Log says so. Open the action and choose again.
+
 ### Zigbee scenes
 
 A Zigbee scene is kept in the lights themselves, so recalling one is a single message and every light changes at once, however many are in the group. To make one, set the lights how you want them, then run **Store Zigbee Scene** once — from an action group, say. After that, **Recall Zigbee Scene** brings it back from a schedule, a trigger or a control page.

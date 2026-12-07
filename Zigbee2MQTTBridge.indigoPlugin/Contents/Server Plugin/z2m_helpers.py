@@ -41,15 +41,60 @@ def _lvl(level):
 
     indigo.server.log(level=...) wants an int. A STRING is silently ignored
     and the line logs as plain Info, which hid every WARNING and ERROR raised
-    through log() until this was corrected (21-07-2026).
+    through log() until this was corrected (21-07-2026). A bool is not a
+    level (True would be 1), so it is Info, as in plugin_utils.log_level
+    (finding 160).
     """
+    if isinstance(level, bool):
+        return logging.INFO
     if isinstance(level, int):
         return level
-    return _LOG_LEVELS.get(str(level).upper(), logging.INFO)
+    return _LOG_LEVELS.get(str(level).strip().upper(), logging.INFO)
+
+
+# The running plugin, set once by Plugin.__init__ through bind_plugin(): log()
+# reads its timestamp choice and its own log file from it. Empty outside a
+# plugin host, where log() stamps every line and writes no file.
+_BOUND = {}
+
+
+def bind_plugin(plugin):
+    _BOUND["plugin"] = plugin
+
+
+def _stamp():
+    """The '[HH:MM:SS.mmm] ' that starts a line, or "" when Toggle Timestamps
+    in Log has turned it off (finding 109)."""
+    plugin = _BOUND.get("plugin")
+    if plugin is not None and not getattr(plugin, "timestamp_enabled", True):
+        return ""
+    return f"[{datetime.now().strftime('%H:%M:%S.%f')[:-3]}] "
+
+
+def _to_plugin_file(message, level):
+    """Copy a warning or error to the plugin's own log file
+    (Logs/<bundle id>/plugin.log), beside the routine lines, so someone
+    reading that file about a light that did not answer finds the reason too
+    (finding 108). Written to the file handler alone, so the Event Log does
+    not get the line twice. A host without that handler gets nothing more."""
+    plugin = _BOUND.get("plugin")
+    handler = getattr(plugin, "plugin_file_handler", None)
+    logger = getattr(plugin, "logger", None)
+    if handler is None or not hasattr(logger, "makeRecord"):
+        return
+    try:
+        record = logger.makeRecord(getattr(logger, "name", "Plugin"), level,
+                                   __file__, 0, message, None, None, func="log")
+        handler.handle(record)
+    except Exception:
+        pass      # the Event Log has the line already; never fail a caller here
 
 
 def log(message, level="INFO"):
-    indigo.server.log(f"[{datetime.now().strftime('%H:%M:%S.%f')[:-3]}] {message}", level=_lvl(level))
+    lvl = _lvl(level)
+    indigo.server.log(f"{_stamp()}{message}", level=lvl)
+    if lvl >= logging.WARNING:
+        _to_plugin_file(message, lvl)
 
 
 def log_activity(plugin, message):
@@ -87,16 +132,19 @@ def log_activity(plugin, message):
     Event Log" in the plugin's configuration; it then goes to both. Ticking
     "Show Debug Info in Event Log" has the same effect by a different route --
     PluginBase's `debug` property setter drops indigo_log_handler to DEBUG
-    (plugin_base.py:336), which lets every DEBUG record through as well.
+    (plugin_base.py:336), which lets every DEBUG record through as well. With
+    both ticked the line goes once, by the debug route (finding 107).
 
     Faults never come through here. log(..., level="WARNING") and level="ERROR"
     remain the only logging route for those, and both still reach the Event Log
-    unconditionally, which is what Log_Error_Watch.py reads.
+    unconditionally, which is what Log_Error_Watch.py reads. log() copies them
+    to the plugin's own file as well (finding 108).
     """
     logger = getattr(plugin, "logger", None)
     if logger is not None:
         logger.debug(message)
-    if getattr(plugin, "log_activity_to_event_log", False):
+    if (getattr(plugin, "log_activity_to_event_log", False)
+            and not getattr(plugin, "debug", False)):
         log(message)
 
 
@@ -287,8 +335,8 @@ def _alarm_bool(val):
 
 def _iter_features(exposes):
     """
-    Yield (entry, is_top_level) for every item in exposes, plus recursively
-    yield all nested features from any composite entries.
+    Yield every entry (a dict) in exposes, then, depth first, every feature
+    nested inside a composite entry. Entries that are not dicts are skipped.
     """
     for entry in exposes:
         if not isinstance(entry, dict):

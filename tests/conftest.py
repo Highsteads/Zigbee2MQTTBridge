@@ -60,6 +60,16 @@ def _isolate_device_registry():
 
 
 @pytest.fixture(autouse=True)
+def _unbind_the_plugin():
+    """Each Plugin binds itself to z2m_helpers.log() (its timestamp choice and
+    its own log file, findings 108 and 109). Unbind after every test, so one
+    test's plugin never decides how a later test's lines are written."""
+    import z2m_helpers
+    yield
+    z2m_helpers._BOUND.clear()
+
+
+@pytest.fixture(autouse=True)
 def _batches_are_whole_or_nothing(request, monkeypatch):
     """Every test runs with the stub refusing a batch of state writes that
     holds a value of the wrong type for its state, as real Indigo does (P3

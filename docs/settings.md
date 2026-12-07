@@ -7,7 +7,7 @@ nav_order: 7
 
 ## The plugin's settings
 
-Open these with **Plugins → Zigbee2MQTT Bridge → Configure**. When you click **Save**, the plugin reconnects to the broker with the new settings.
+Open these with **Plugins → Zigbee2MQTT Bridge → Configure**. When you click **Save**, the plugin reconnects to the broker with the new settings, unless all you changed was one or both of the two logging boxes at the bottom, which need no new connection.
 
 ### MQTT Broker
 
@@ -29,8 +29,8 @@ Open these with **Plugins → Zigbee2MQTT Bridge → Configure**. When you click
 
 | Setting | What it does |
 |---|---|
-| **Backup Folder** | Where **Back Up zigbee2mqtt** saves its files. Leave it blank for a folder called **Zigbee2MQTT Backups** in `/Library/Application Support/Perceptive Automation`, beside your Indigo folder, so Time Machine keeps a copy and an Indigo upgrade leaves it alone. A backup holds your Zigbee network's key, so do not choose a shared folder, and it refuses anything under **Web Assets**, which anyone on your network can download from. |
-| **Backups to Keep** | For each zigbee2mqtt, how many backups to keep. It is 10 to start with. The oldest is deleted when a new one is saved, and only files this plugin made are ever deleted. |
+| **Backup Folder** | Where **Back Up zigbee2mqtt** saves its files. Leave it blank for a folder called **Zigbee2MQTT Backups** in `/Library/Application Support/Perceptive Automation`, beside your Indigo folder, so Time Machine keeps a copy and an Indigo upgrade leaves it alone. A backup holds your Zigbee network's key, so do not choose a shared folder, and it refuses anything under **Web Assets**, which anyone on your network can download from. If the setting ever holds something that is not a full path, or is under **Web Assets**, the backup goes to the **Zigbee2MQTT Backups** folder instead, and the Event Log says so. |
+| **Backups to Keep** | For each zigbee2mqtt, how many backups to keep. It is 10 to start with. When a new one is saved, the oldest beyond that number are deleted, going by when each was made rather than by its name, and never the one just saved. Only files this plugin made are ever deleted. A backup the plugin was stopped part way through writing is left with a name ending `.part`. It holds the network key too, so it is deleted an hour later. |
 
 ### Advanced
 
@@ -38,10 +38,10 @@ Open these with **Plugins → Zigbee2MQTT Bridge → Configure**. When you click
 |---|---|
 | **Watchdog Silence Limit (s)** | How many seconds can pass with no message from the broker before the plugin checks the connection, and makes a new one if the check gets no answer. It is 300 — five minutes — to start with, and cannot be less than 60. Raise it on a small or quiet Zigbee network where several minutes can pass with no messages. [How it works](how-it-works.md) explains more. |
 | **Mark Devices When the Bridge Is Down** | If the plugin loses its connection to the MQTT broker, or zigbee2mqtt reports itself offline or does not answer the plugin's health check, for more than 3 minutes, every device on that bridge shows the error **bridge down**, because its states are then only the last ones heard. The error stays until the plugin hears from that zigbee2mqtt itself again. The broker coming back is not enough, because the broker keeps zigbee2mqtt's last messages and hands them out even when zigbee2mqtt is not running. On to start with. |
-| **Log Routine Activity to the Event Log** | Every command the plugin sends, each status request, devices announcing themselves and the steps of connecting to the broker are written to the plugin's own log file. Tick this to see them in the Indigo Event Log as well. It is off to start with. Warnings and errors always appear in the Event Log whatever this is set to. |
+| **Log Routine Activity to the Event Log** | Every command the plugin sends, each status request, devices announcing themselves and the steps of connecting to the broker are written to the plugin's own log file. Tick this to see them in the Indigo Event Log as well. It is off to start with. With this and **Show Debug Info** both ticked, each line still appears once. Warnings and errors always appear in the Event Log whatever this is set to. |
 | **Show Debug Info in Event Log** | Adds a great deal of detail to the Event Log, including the routine activity above. Only useful when chasing a problem. |
 
-The plugin's own log file is in Indigo's **Logs** folder, in a folder named `com.clives.indigoplugin.z2mbridge`, and is called `plugin.log`. It is the place to look if a light did not respond, because it records every command the plugin sent.
+The plugin's own log file is in Indigo's **Logs** folder, in a folder named `com.clives.indigoplugin.z2mbridge`, and is called `plugin.log`. It is the place to look if a light did not respond, because it records every command the plugin sent. It also holds every warning and error the plugin writes to the Event Log, beside the commands that led up to them.
 
 ### Keeping the broker details in one file
 
@@ -62,6 +62,8 @@ Leave the username and password as `""` if your broker has none.
 
 When the file has a value, it is used, whatever the Configure window says. Any value the file leaves blank, or leaves out, is taken from the Configure window instead, and the port is 1883 only when neither gives one. The plugin reads the file when it starts, so after changing it, restart the plugin with **Plugins → Zigbee2MQTT Bridge → Reload**.
 
+If the plugin cannot read the file, because of a half-finished edit, say, it uses the Configure window's settings instead. The Event Log says so once when the plugin starts, naming the file, and the line at fault where it can, but never what the file holds. Correct the file, then reload the plugin.
+
 ## Each device's settings
 
 Open these by double-clicking a Zigbee device in Indigo. The plugin fills most of them in itself.
@@ -78,10 +80,11 @@ Open these by double-clicking a Zigbee device in Indigo. The plugin fills most o
 Some devices have a **Device Settings** section at the bottom. It lists the settings that particular device keeps in its own memory and can report back — sensitivity, delays, how often it reports, and so on — with the allowed range for a number and, where the device has reported it, what it is set to now.
 
 - Choose a value, or type one for a number, and click **Save**. The plugin sends it to the device, unless the device already has it. A number must be in the range shown and, where the device counts in steps, such as **Range 0 to 10 in steps of 0.5**, on one of them.
-- From then on, if the device ever reports something different, after a battery change, say, the plugin writes a warning to the Event Log and sends your value again. It sends it at most once every half hour for each setting. If the device still reports something else after three tries, the plugin stops, says so in the Event Log, and leaves the setting alone until you save the device's window again or the plugin restarts. Only a fresh report from the device counts, not an old one the broker passes on when the plugin connects.
+- From then on, if the device ever reports something different, after a battery change, say, the plugin writes a warning to the Event Log and sends your value again. It sends it at most once every half hour for each setting. If the device still reports something else after three tries, the plugin says so in the Event Log and from then on sends it only once a day, with a warning each time, until the device keeps it, you save the device's window again or the plugin restarts. The count of three starts again only after the device has reported your value, and nothing else, for half an hour. Only a fresh report from the device counts, not an old one the broker passes on when the plugin connects.
 - Leave a setting on **-- not managed --**, or blank, and the plugin leaves it alone. That is how every setting starts. To stop the plugin managing a setting you set before, set it back to **-- not managed --**, or empty the box, and click **Save**.
 - The things you switch from Indigo, such as on and off, brightness, white temperature, a blind's position or a valve's setpoint, are not listed. The plugin would put them back every time you used them.
 - A setting saved under the name an older version of the plugin used, or one of those controls saved before they were left out, is named once in the Event Log, and saving the device's window removes it.
+- A stored value the device cannot take, such as a number that is not on one of its steps, is never sent. The Event Log names it once, and for a number says what the device takes. Set it again in the device's window.
 - A setting that belongs to a group shows the group's name first, such as **Color options: Execute if off**.
 - Some number settings also have named choices, listed under the field. A Hue bulb's **Color temp startup**, for one, takes **warm** or **previous**, and **previous** brings the bulb back at the colour it had before the power went off. Type the name or the number.
 
@@ -95,4 +98,4 @@ Some sensors have a **Separate Devices** section, listing readings such as **Tem
 
 ### Coordinator devices
 
-A **Z2M Coordinator** device has one setting, **MQTT Prefix**, which says which zigbee2mqtt it shows. It must match **Topic Prefix** or **Garage Topic Prefix** in the plugin's settings. **Create Coordinator Devices** fills it in.
+A **Z2M Coordinator** device has one setting, **MQTT Prefix**, which says which zigbee2mqtt it shows. It must match **Topic Prefix** or **Garage Topic Prefix** in the plugin's settings, and the window will not save one that matches neither. **Create Coordinator Devices** fills it in.

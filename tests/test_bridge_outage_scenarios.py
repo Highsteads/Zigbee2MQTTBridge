@@ -248,7 +248,9 @@ def test_a_long_broker_outage_gives_one_line_per_bridge_each_way(world, logs):
     assert len(_lines(logs, "reachable again")) == 2
     assert all("lifted from 2 device(s)" in m for m in _lines(logs, "reachable again"))
     assert not _lines(logs, "back online"), "one line per bridge, not one per device"
-    assert len(logs.event) == 5, logs.event   # disconnect, 2 down, 2 back
+    # The broker connection's own end is said once too (findings 49, 142).
+    assert len(_lines(logs, "working again", "INFO")) == 1
+    assert len(logs.event) == 6, logs.event   # disconnect, 2 down, its end, 2 back
     _no_errors(logs)
 
 

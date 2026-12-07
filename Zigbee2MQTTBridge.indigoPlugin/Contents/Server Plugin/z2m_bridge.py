@@ -147,11 +147,30 @@ class BridgeMixin:
             else:
                 reason = payload.get("reason", "")
                 detail = f"rc={rc}" + (f", {reason}" if reason else "")
-                log(f"MQTT disconnected unexpectedly ({detail}) — will "
-                    f"auto-reconnect", level="WARNING")
+                # Said once per outage, and its end once (findings 49, 142).
+                if self._open_mqtt_outage(seen=payload.get("seen")):
+                    log(f"MQTT disconnected unexpectedly ({detail}). The plugin "
+                        f"keeps trying to connect again, and will say when "
+                        f"messages arrive again.", level="WARNING")
+                else:
+                    log_activity(self, f"MQTT disconnected again ({detail}) "
+                                       f"during the same outage")
             return
         if topic == "__error__":
+            # Each of these is already said once per cause (on the paho side).
+            self._open_mqtt_outage(seen=payload.get("seen"))
             log(payload.get("msg", "MQTT error"), level="ERROR")
+            return
+        if topic == "__subscribe_refused__":
+            prefix = payload.get("prefix", "")
+            # Nothing can come, so a wait for its device list would only end
+            # in a warning that blames zigbee2mqtt (finding 52).
+            self._device_list_wait.pop(prefix, None)
+            log(f"The MQTT broker refused the plugin's subscription to "
+                f"'{prefix}/#' ({payload.get('reason') or 'no reason given'}), so "
+                f"nothing from zigbee2mqtt on '{prefix}' can arrive. Check the "
+                f"broker's access list (ACL) for the user the plugin connects as, "
+                f"then restart the plugin.", level="ERROR")
             return
 
         # Determine which prefix this message belongs to. Match the WHOLE

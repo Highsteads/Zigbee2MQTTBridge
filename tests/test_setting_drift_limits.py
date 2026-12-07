@@ -3,12 +3,13 @@
 # Filename:    test_setting_drift_limits.py
 # Description: A managed setting the device will not hold is not rewritten on
 #              every report. The plugin sends it again at most once in half an
-#              hour, gives up after three sends with one plain warning, and
-#              starts afresh only once the device has held the value, the pin
+#              hour, gives up after three sends with one plain warning, then
+#              tries once a day, and starts afresh only once the device has
+#              held the value for half an hour between two reports, the pin
 #              changes or the dialog is saved. It acts only on a live report,
 #              never on a retained replay from the broker. A number off the
 #              device's step, or one that is not finite (nan, inf), is never
-#              sent and never stops the check.
+#              sent and never stops the check, and a stored one is named once.
 # Author:      CliveS & Claude Opus 5.5
 # Date:        07-12-2026
 
@@ -224,6 +225,125 @@ def test_a_send_the_broker_refused_is_not_counted(plugin, make_device, clock,
     assert not any("stopped" in m for m in _warnings(logs))
 
 
+
+def test_a_slow_reporter_is_still_given_up_on_after_three_sends(
+        plugin, make_device, sent, clock, logs):
+    """zigbee2mqtt echoes the value it was sent at once, and the device's own
+    report comes more than half an hour later. One agreeing report is not
+    agreement that lasted, so it must not start the count again."""
+    dev = _sensor(plugin, make_device, absence_delay_timer="120")
+    for _ in range(12):
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 60})    # the device
+        clock[0] += 2
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 120})   # the echo
+        clock[0] += 31 * 60
+    assert len(sent) == 3
+    warned = _warnings(logs)
+    assert len(warned) == 2
+    assert "after 3 tries" in warned[1]
+
+
+def test_two_agreeing_reports_close_together_do_not_end_the_count(
+        plugin, make_device, sent, clock, logs):
+    """The record goes only once the device has agreed for half an hour, not
+    at its second agreeing report."""
+    dev = _sensor(plugin, make_device, absence_delay_timer="120")
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    clock[0] += 5
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 120})
+    clock[0] += 60
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 120})
+    clock[0] += 30 * 60
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    assert len(sent) == 2
+    assert len(_warnings(logs)) == 1, "a second send, not a new first drift"
+
+
+def test_after_giving_up_it_tries_once_a_day(plugin, make_device, sent, clock,
+                                            logs):
+    """A sensor that reset and missed all three writes is not left drifted
+    for good: one send and one warning a day, on a live report."""
+    dev = _sensor(plugin, make_device, absence_delay_timer="120")
+    for minutes in (0, 30, 60, 90):
+        clock[0] = 5000.0 + minutes * 60
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    assert len(sent) == 3
+    sends_at = []
+    clock[0] = 5000.0 + 60 * 60                      # the third send
+    for _ in range(3 * 24 * 6):                     # a report every ten minutes
+        clock[0] += 600
+        before = len(sent)
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+        if len(sent) > before:
+            sends_at.append(clock[0])
+    assert len(sends_at) == 3, "once a day for three days"
+    assert all(b - a >= 24 * 3600 for a, b in zip(sends_at, sends_at[1:]))
+    assert sends_at[0] - (5000.0 + 60 * 60) >= 24 * 3600
+    assert all(payload == {"absence_delay_timer": 120} for _t, payload in sent)
+    daily = [m for m in _warnings(logs) if "once a day" in m and "once more" in m]
+    assert len(daily) == 3
+    assert all(m.isascii() for m in daily)
+    assert len(_warnings(logs)) == 2 + 3
+
+
+def test_a_day_without_a_report_waits_for_the_next_one(plugin, make_device, sent,
+                                                       clock):
+    dev = _sensor(plugin, make_device, absence_delay_timer="120")
+    for minutes in (0, 30, 60, 90):
+        clock[0] = 5000.0 + minutes * 60
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    clock[0] += 5 * 24 * 3600
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    assert len(sent) == 4, "one try for the day, however long it was quiet"
+
+
+def test_holding_the_value_after_a_daily_try_starts_afresh(plugin, make_device,
+                                                          sent, clock, logs):
+    dev = _sensor(plugin, make_device, absence_delay_timer="120")
+    for minutes in (0, 30, 60, 90):
+        clock[0] = 5000.0 + minutes * 60
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    clock[0] += 24 * 3600
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 60})        # daily try
+    for _ in range(2):
+        clock[0] += 31 * 60
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 120})   # it held
+    clock[0] += 3600
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 60})        # a new drift
+    assert len(sent) == 5
+    assert "sending it again" in _warnings(logs)[-1]
+
+
+def test_a_stored_value_the_device_will_not_take_is_named_once(
+        plugin, make_device, sent, clock, logs):
+    """A pin off the device's step is never sent, and the drift check says so
+    once, naming the setting and what the device takes."""
+    dev = _sensor(plugin, make_device, absence_delay_timer="121")
+    for _ in range(5):
+        clock[0] += 3600
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    assert sent == []
+    warned = _warnings(logs)
+    assert len(warned) == 1
+    assert "'absence_delay_timer'" in warned[0] and "'121'" in warned[0]
+    assert "10 to 300" in warned[0] and "steps of 5" in warned[0]
+    assert warned[0].isascii()
+
+
+def test_a_value_the_device_will_not_take_is_named_again_after_a_save(
+        plugin, make_device, sent, clock, logs):
+    dev = _sensor(plugin, make_device, absence_delay_timer="121")
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    plugin.closedDeviceConfigUi({"z2mset_absence_delay_timer": "121"}, False,
+                                "z2mOccupancySensor", dev.id)
+    clock[0] += 60
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    assert sent == []
+    named = [m for m in _warnings(logs) if "does not send it" in m]
+    assert len(named) == 2
+
+
 # ── 44: a number off the device's step ───────────────────────────────────────
 
 @pytest.mark.parametrize("spec, raw, expected", [
@@ -246,6 +366,17 @@ def test_a_number_must_sit_on_the_devices_step(plugin_mod, spec, raw, expected):
     if expected is not None:
         assert type(got) is type(expected)
 
+
+
+@pytest.mark.parametrize("raw, expected", [
+    ("3", 3),        # on the step counted from the lowest value, 1
+    ("4", 4),        # on the step counted from nought
+    ("3.5", None),   # on neither
+])
+def test_the_step_counts_from_the_lowest_value_and_from_nought(plugin_mod, raw,
+                                                               expected):
+    spec = {"type": "numeric", "value_min": 1, "value_max": 99, "value_step": 2}
+    assert plugin_mod.Plugin._coerce_setting(spec, raw) == expected
 
 def test_a_preset_is_taken_whatever_the_step(plugin_mod):
     spec = {"type": "numeric", "value_min": 153, "value_max": 500, "value_step": 10,

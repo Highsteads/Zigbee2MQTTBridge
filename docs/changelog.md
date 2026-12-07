@@ -7,6 +7,27 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.20.12 — 7 December 2026
+
+The sixth batch of fixes from the full review, about the MQTT connection, the bridge tools, the Configure settings and logging.
+
+- A refused broker login is reported once, not at every retry.
+- A lost broker connection is reported once, however often the plugin starts it again, and once more when messages arrive again, with how long they were gone.
+- A subscription the broker refuses is reported as an error naming the prefix and the broker's access list.
+- A mistake in IndigoSecrets.py no longer stops the plugin loading. It uses the Configure settings and names the file and line once.
+- Refresh Device List no longer gives a false "no device list" warning, and a firmware or bridge reply that comes back at once is no longer dropped.
+- Report Network Map no longer calls a router that answered its neighbour table one that did not answer, shows an unknown link strength as unknown rather than 0, and claims in its all-clear only what it checked.
+- Enable and Disable Pairing report what zigbee2mqtt answered, or that it did not answer.
+- Report Orphaned Devices skips the devices on a zigbee2mqtt whose device list has not arrived yet, and says how many.
+- Backups are named in UTC and pruned by when they were made, so the night the clocks go back cannot delete the backup just saved. A half-written backup is removed after an hour, and a Backup Folder that is not a full path, or is under Web Assets, falls back to the default folder with a warning.
+- Check for Missing Routers and Report Network Map say so when their bridge is no longer set in Configure.
+- A Save that changes only the logging boxes keeps MQTT connected. With both logging boxes ticked, each routine line appears once.
+- Warnings and errors also go to the plugin's own log file, and Toggle Timestamps covers every line and is saved at once.
+- Last Message and the connection test count only messages received.
+- A coordinator's MQTT Prefix must be one set in Configure, and "All bridges" is offered with one bridge too.
+- A device setting that will not stick is tried once a day after three tries, the count starts again only after half an hour of agreement, and a stored value the device cannot take is named once.
+- A firmware request refused because zigbee2mqtt is busy is not a failure, and no longer holds the device for ten minutes.
+
 ## 2.20.11 — 7 December 2026
 
 The fifth batch of fixes from the full review, about groups, scenes, firmware updates and managed device settings.
@@ -15,7 +36,7 @@ The fifth batch of fixes from the full review, about groups, scenes, firmware up
 - A group that zigbee2mqtt no longer lists shows "not in zigbee2mqtt", sends nothing and warns once. It works again if the group comes back, and it never blocks a device rename.
 - A group with the same name as a device can no longer be given that device's radio address.
 - A new scene waits for zigbee2mqtt's scene list, never reuses a number it has just stored, and replaces a scene with the same name.
-- Device Settings sends a setting that has drifted at most once every half hour, gives up after three tries with one warning, and ignores reports replayed by the broker.
+- Device Settings sends a setting that has drifted at most once every half hour, and ignores reports replayed by the broker. It gives up after three tries with one warning, except on a device that reports less often than every half hour, which kept being counted afresh until 2.20.12.
 - Device Settings refuses nan, inf and numbers that are not on the device's step, and no longer offers a device's own controls, such as on/off, brightness or a blind's position, as settings.
 - A pin from before 2.11.0, or a pin on a control, is named once in the log and removed when the device dialog is saved. Clearing a setting in the dialog now clears it.
 - Update Device Firmware has moved out of Indigo's Device Actions and sits under the plugin's own name. It now installs at once on a mains device and the next time a battery device asks, unless you choose otherwise, and saved actions keep the choice they were saved with.

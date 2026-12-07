@@ -137,6 +137,11 @@ class PluginBase:
 
         self.logger = _Logger()
 
+    # The real one writes pluginPrefs to disk (indigo.server.savePluginPrefs);
+    # the stub counts the calls so a test can see a menu saved its choice.
+    def savePluginPrefs(self):
+        self.prefs_saved = getattr(self, "prefs_saved", 0) + 1
+
     # plugin.py overrides most of these; PluginBase shouldn't need to do real work.
     # PluginBase's dynamic-ConfigUI hook. The real one (plugin_base.py:1240)
     # returns the type's static ConfigUIRawXml; the stub returns a minimal

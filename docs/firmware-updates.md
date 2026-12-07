@@ -52,7 +52,7 @@ If an attempt fails, zigbee2mqtt keeps the update scheduled and tries again the 
 
 Choose **Plugins → Zigbee2MQTT Bridge → Cancel Firmware Update...** and pick the device. A scheduled update is cancelled, and one that is installing is stopped, leaving the device on its old firmware. The **Cancel Device Firmware Update** action does the same from a schedule or an action group. Stopping an update you asked to stop does not count as a failed update.
 
-The plugin refuses to start an update on a device that cannot take one, on a device that reports no firmware version, on a device with no update waiting, or on a device that is already updating, and says why in the Event Log. It also refuses to ask again for ten minutes after asking once, while zigbee2mqtt has not started the update, so an action that runs twice does not start a second one. If zigbee2mqtt answers that an update is already in progress, the plugin lets that one carry on and does not count it as a failure.
+The plugin refuses to start an update on a device that cannot take one, on a device that reports no firmware version, on a device with no update waiting, or on a device that is already updating, and says why in the Event Log. It also refuses to ask again for ten minutes after asking once, while zigbee2mqtt has not started the update, so an action that runs twice does not start a second one. If zigbee2mqtt answers that it is busy with the device, checking it for an update or already updating it, nothing has failed and the **Firmware Update Failed** trigger does not run. The Event Log says so, and you can ask again in a few minutes.
 
 ## Knowing when it has finished
 

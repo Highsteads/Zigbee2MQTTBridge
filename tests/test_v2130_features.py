@@ -300,7 +300,7 @@ def test_backup_settings_are_checked(plugin):
         values = {"mqtt_topic_prefix": PREFIX}
         values.update(kv)
         return dict(plugin.validatePrefsConfigUi(values)[2])
-    assert errors(backupFolder="/Users/indigo/Backups", backupKeep="5") == {}
+    assert errors(backupFolder="/Users/Shared/Backups", backupKeep="5") == {}
     assert "backupFolder" in errors(backupFolder="Backups")
     assert "backupFolder" in errors(backupFolder="/Library/x/Web Assets/public/b")
     assert "backupKeep" in errors(backupKeep="0")

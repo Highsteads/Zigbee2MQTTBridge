@@ -55,13 +55,17 @@ PATH_JOIN = "__"
 
 # A setting the device will not hold is sent again at most once in
 # DRIFT_RETRY_SECONDS, and after DRIFT_MAX_TRIES sends the plugin stops and
-# says so once (deep review 07-12-2026, findings 28 and 44). An agreement
-# starts the count afresh only once it has lasted DRIFT_HELD_SECONDS:
+# says so once (deep review 07-12-2026, findings 28 and 44). After that it
+# tries once in DRIFT_DAILY_SECONDS, on a live drifted report, with one
+# warning each time, so a sensor that reset and missed all three writes is
+# not left drifted for good (P5 audit B3). An agreement starts the count
+# afresh only once it has lasted DRIFT_HELD_SECONDS between two reports:
 # zigbee2mqtt echoes a value it was sent before the device reports what it
-# really holds, and that echo is not the device keeping the value.
+# really holds, and that one echo is not the device keeping the value (B1).
 DRIFT_RETRY_SECONDS = 30 * 60
 DRIFT_MAX_TRIES     = 3
 DRIFT_HELD_SECONDS  = 30 * 60
+DRIFT_DAILY_SECONDS = 24 * 3600
 
 # A device's own controls, which zigbee2mqtt lists as settable and readable
 # like a setting but which the house and the user change all the time: on/off,
@@ -430,7 +434,9 @@ class SettingsMixin:
         A retained replay is the broker speaking, not the device, so it is
         never acted on (finding 130). A setting the device will not hold is
         sent again at most once in DRIFT_RETRY_SECONDS and given up after
-        DRIFT_MAX_TRIES sends, with one warning (findings 28 and 44).
+        DRIFT_MAX_TRIES sends, with one warning (findings 28 and 44), then
+        tried once a day (P5 audit B3). A stored value the device will not
+        take is never sent, and is named once (B4).
         """
         if not isinstance(payload, dict):
             return
@@ -445,7 +451,7 @@ class SettingsMixin:
             return
 
         now = time.monotonic()
-        to_send, tries_used = {}, 1
+        to_send, tries_used, daily = {}, 1, False
         for prop, raw_intent in sorted(intended.items()):
             spec = specs.get(prop)
             if spec is None:
@@ -466,7 +472,10 @@ class SettingsMixin:
                 continue
             want = self._coerce_setting(spec, raw_intent)
             if want is None:
-                continue          # unusable stored value — never publish a guess
+                # An unusable stored value: never publish a guess, but say
+                # once that it is not acted on (P5 audit B4).
+                self._note_unusable_pin(dev, prop, spec, raw_intent)
+                continue
             verdict = self._compare_values(spec, want, reported)
             if verdict is True:
                 self._drift_agrees(dev, prop, now)
@@ -483,17 +492,29 @@ class SettingsMixin:
             elif step == "give up":
                 log(f"{dev.name}: '{prop}' still reads {reported!r} after {tries} "
                     f"tries to set it to {want!r}, so the plugin has stopped "
-                    f"sending it. Check the device in zigbee2mqtt, then change "
-                    f"or clear the setting in the device's dialog, which lets "
-                    f"the plugin try again.", level="WARNING")
-            if step in ("first", "again"):
+                    f"sending it on every report and will try once a day "
+                    f"instead. Check the device in zigbee2mqtt, then change or "
+                    f"clear the setting in the device's dialog, which lets the "
+                    f"plugin try again at once.", level="WARNING")
+            elif step == "daily":
+                log(f"{dev.name}: '{prop}' still reads {reported!r} instead of "
+                    f"{want!r}, so the plugin is sending it once more, as it "
+                    f"does once a day after giving up.", level="WARNING")
+            if step in ("first", "again", "daily"):
                 to_send[prop] = want
-                tries_used = max(tries_used, tries)
+                if step == "daily":
+                    daily = True
+                else:
+                    tries_used = max(tries_used, tries)
 
         if not to_send:
             return
-        reason = ("drift" if tries_used <= 1
-                  else f"drift, try {tries_used} of {DRIFT_MAX_TRIES}")
+        if tries_used > 1:
+            reason = f"drift, try {tries_used} of {DRIFT_MAX_TRIES}"
+        elif daily:
+            reason = "drift, the daily try"
+        else:
+            reason = "drift"
         if not self._publish_settings(dev, self._nest(specs, to_send), reason=reason):
             self._drift_unsent(dev, to_send)
 
@@ -506,17 +527,23 @@ class SettingsMixin:
 
     def _drift_step(self, dev, prop, want, now):
         """What to do about one drifted setting now: ("first" | "again" |
-        "wait" | "give up" | "quiet", sends so far)."""
+        "wait" | "give up" | "daily" | "quiet", sends so far)."""
         key = (dev.id, prop)
         with self.maps_lock:
             rec = self._drift_tries.get(key)
-            held = rec.get("held_since") if rec else None
-            if (rec is None or rec["want"] != want
-                    or (held is not None and now - held >= DRIFT_HELD_SECONDS)):
+            if rec is None or rec["want"] != want:
                 rec = {"want": want, "tries": 0, "last": None, "gave_up": False}
                 self._drift_tries[key] = rec
+            # A drift ends any agreement. Only agreement that lasted between
+            # two reports starts the count again, and _drift_agrees drops the
+            # record for that; one agreeing report, such as zigbee2mqtt's echo
+            # of the value it was sent, does not (P5 audit B1).
             rec["held_since"] = None
             if rec["gave_up"]:
+                # Once a day after giving up, on this live report (B3).
+                if rec["last"] is None or now - rec["last"] >= DRIFT_DAILY_SECONDS:
+                    rec["last"] = now
+                    return "daily", rec["tries"]
                 return "quiet", rec["tries"]
             if rec["last"] is not None and now - rec["last"] < DRIFT_RETRY_SECONDS:
                 return "wait", rec["tries"]
@@ -557,6 +584,22 @@ class SettingsMixin:
                 del self._drift_tries[key]
             for key in [k for k in self._setting_notes if k[0] == dev_id]:
                 self._setting_notes.discard(key)
+
+    def _note_unusable_pin(self, dev, prop, spec, raw):
+        """Say once per plugin run that a stored value the device will not
+        take, such as a number off its step, is not sent (P5 audit B4). The
+        same once-only rule as a dead pin; a dialog save lets it be said
+        again."""
+        key = (dev.id, prop)
+        with self.maps_lock:
+            if key in self._setting_notes:
+                return
+            self._setting_notes.add(key)
+        rule = self._setting_rule(spec) if spec.get("type") == "numeric" else ""
+        takes = f" It takes a number {rule}." if rule else ""
+        log(f"{dev.name}: '{prop}' is pinned to {raw!r}, which is not valid for "
+            f"this setting, so the plugin does not send it.{takes} Set it again "
+            f"in the device's dialog.", level="WARNING")
 
     def _dead_pin_kind(self, prop, specs):
         """Why a stored pin with no setting of its name can never work:
@@ -740,7 +783,26 @@ class SettingsMixin:
             errors = indigo.Dict()
             errors["friendly_name"] = problem
             return (False, valuesDict, errors)
+        problem = self._check_coordinator_prefix(valuesDict, typeId)
+        if problem:
+            errors = indigo.Dict()
+            errors["mqtt_prefix"] = problem
+            return (False, valuesDict, errors)
         return (True, valuesDict)
+
+    def _check_coordinator_prefix(self, valuesDict, typeId):
+        """A bridge device's topic prefix must be one set in Configure, or it
+        never hears anything (finding 165). Its dialog fills in "zigbee2mqtt",
+        which is wrong for anyone whose zigbee2mqtt uses another."""
+        if typeId != "z2mCoordinator" or "mqtt_prefix" not in valuesDict:
+            return ""
+        typed = str(valuesDict.get("mqtt_prefix") or "").strip()
+        configured = self._bridge_prefixes()
+        if typed in configured:
+            valuesDict["mqtt_prefix"] = typed
+            return ""
+        return ("Use a topic prefix set in the plugin's Configure window: "
+                + ", ".join(configured) + ".")
 
     def _clear_dead_pins(self, valuesDict, devId):
         """Blank every stored pin the plugin cannot act on (findings 29, 154).

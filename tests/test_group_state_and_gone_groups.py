@@ -5,11 +5,14 @@
 #              The state is worked out from the members when the group list
 #              arrives and whenever a member's on/off state is written, until
 #              zigbee2mqtt publishes the group's own state live on this
-#              connection. A member that is offline or has no on/off state says
+#              connection, and again once zigbee2mqtt comes back online. Only
+#              the enabled groups still in zigbee2mqtt that hold the member are
+#              worked out. A member that is offline or has no on/off state says
 #              nothing, and with no member to go by the state is left as it
 #              was. A group zigbee2mqtt no longer lists lets go of its name, is
-#              marked, sends no commands and never blocks a device renamed onto
-#              its name; it is used again if the group comes back.
+#              marked, sends no commands, never blocks a device renamed onto
+#              its name and is never handed that name back when the device
+#              stops; it is used again if the group comes back.
 # Author:      CliveS & Claude Opus 5.5
 # Date:        07-12-2026
 
@@ -121,6 +124,76 @@ def test_a_new_connection_lets_the_members_decide_again(plugin, make_device):
     assert group.states["onOffState"] is False
 
 
+def test_zigbee2mqtt_back_online_lets_the_members_decide_again(plugin, make_device):
+    """zigbee2mqtt restarting is not a new connection to the broker, but what
+    it published before may be out of date."""
+    _connected(plugin)
+    _a, _b, group = _lounge(plugin, make_device)
+    _say(plugin, "Lounge Lamps", {"state": "ON"})
+    for state in ("online", "offline", "online"):
+        plugin._announce_bridge_status(PREFIX, state)
+    plugin._refresh_bridge_devices(PREFIX)
+    _say(plugin, "Lamp B", {"state": "OFF"})
+    assert group.states["onOffState"] is False
+
+
+def _worked_out(plugin, monkeypatch):
+    """Which group devices a member change works out again."""
+    seen = []
+    real = plugin._seed_group_state
+    monkeypatch.setattr(plugin, "_seed_group_state", lambda dev, **kw:
+                        seen.append(dev.id) or real(dev, **kw))
+    return seen
+
+
+def _two_groups(plugin, make_device):
+    """Lounge Lamps holds A and B; Hall Lamps holds B and a third lamp."""
+    _member(plugin, make_device, IEEE_A, "Lamp A", 2961, on=False)
+    _member(plugin, make_device, IEEE_B, "Lamp B", 2962, on=True)
+    _member(plugin, make_device, "0x00124b00deadb0c3", "Lamp C", 2963, on=True)
+    lounge = _group_dev(plugin, make_device)
+    hall = _group_dev(plugin, make_device, dev_id=2964, gid=11, name="Hall Lamps")
+    return lounge, hall
+
+
+def test_a_member_change_works_out_only_the_groups_that_hold_it(
+        plugin, make_device, monkeypatch):
+    _connected(plugin)
+    lounge, hall = _two_groups(plugin, make_device)
+    plugin._process_bridge_groups([_group(10, "Lounge Lamps", IEEE_A, IEEE_B),
+                                   _group(11, "Hall Lamps", "0x00124b00deadb0c3")],
+                                  PREFIX)
+    seen = _worked_out(plugin, monkeypatch)
+    _say(plugin, "Lamp A", {"state": "ON"})
+    assert seen == [lounge.id]
+
+
+def test_a_member_change_leaves_a_disabled_group_alone(plugin, make_device,
+                                                       monkeypatch):
+    _connected(plugin)
+    lounge, hall = _two_groups(plugin, make_device)
+    hall.enabled = False
+    plugin._process_bridge_groups([_group(10, "Lounge Lamps", IEEE_A, IEEE_B),
+                                   _group(11, "Hall Lamps", IEEE_B)], PREFIX)
+    seen = _worked_out(plugin, monkeypatch)
+    _say(plugin, "Lamp B", {"state": "OFF"})
+    assert seen == [lounge.id]
+
+
+def test_a_member_change_leaves_a_group_marked_gone_alone(plugin, make_device,
+                                                          monkeypatch):
+    """The gone mark stands in for the moment before the list that brings a
+    group back has been read: until then it is not used."""
+    _connected(plugin)
+    lounge, hall = _two_groups(plugin, make_device)
+    plugin._process_bridge_groups([_group(10, "Lounge Lamps", IEEE_A, IEEE_B),
+                                   _group(11, "Hall Lamps", IEEE_B)], PREFIX)
+    plugin._groups_gone[hall.id] = PREFIX
+    seen = _worked_out(plugin, monkeypatch)
+    _say(plugin, "Lamp B", {"state": "OFF"})
+    assert seen == [lounge.id]
+
+
 def test_a_retained_group_state_does_not_stop_it(plugin, make_device):
     _connected(plugin)
     _a, _b, group = _lounge(plugin, make_device)
@@ -223,6 +296,16 @@ def test_a_group_holding_a_name_never_blocks_a_device_rename(plugin, make_device
     assert plugin.friendly_name_map[(PREFIX, "Lounge Lamps")] == lamp.id
     assert not indigo.devices[group.id].pluginProps.get("ieee_address")
     assert not any("already the Indigo device" in m for m in logs.at("WARNING"))
+
+
+def test_a_gone_group_is_not_handed_its_name_back(plugin, make_device):
+    """A device took the gone group's name and then stops: the name is not
+    handed back to the group, which zigbee2mqtt no longer has."""
+    group = _gone(plugin, make_device)
+    lamp = _member(plugin, make_device, IEEE_A, "Lounge Lamps", 2963)
+    plugin.deviceStopComm(lamp)
+    assert plugin.friendly_name_map.get((PREFIX, "Lounge Lamps")) != group.id
+    assert (PREFIX, "Lounge Lamps") not in plugin.friendly_name_map
 
 
 def test_a_gone_group_sends_no_commands(plugin, make_device, make_action, monkeypatch,

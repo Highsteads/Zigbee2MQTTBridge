@@ -30,6 +30,10 @@ def log(*args, **kwargs):
     return z2m_helpers.log(*args, **kwargs)
 
 
+def log_activity(*args, **kwargs):
+    return z2m_helpers.log_activity(*args, **kwargs)
+
+
 # zigbee2mqtt publishes an `update` object inside the device's own state topic:
 #   {"update": {"state": "idle"|"available"|"updating",
 #               "installed_version": N, "latest_version": N,
@@ -360,11 +364,15 @@ class OtaMixin:
                 log(f"{dev.name}: asked zigbee2mqtt to cancel the scheduled "
                     f"firmware update.")
             return
+        # Marked before it is sent, so a reply handled at once finds it, and
+        # unmarked if it is not sent (finding 156).
+        self._ota_aborting[dev.id] = time.monotonic()
         if self._publish(f"{prefix}/bridge/request/device/ota_update/update/abort",
                          {"id": ieee, "transaction": ieee}):
-            self._ota_aborting[dev.id] = time.monotonic()
             log(f"{dev.name}: asked zigbee2mqtt to stop the firmware update. The "
                 f"device stays on its old firmware.")
+        else:
+            self._ota_aborting.pop(dev.id, None)
 
     def action_cancel_firmware(self, action, dev=None, callerWaitingForResult=None):
         if dev is None:
@@ -445,22 +453,28 @@ class OtaMixin:
         self._ota_aborting.pop(dev.id, None)
         when, why = self._when_to_install(dev, when)
         prefix = self._device_prefix(dev)
+        # The hold is set before the request is sent, so a reply handled at
+        # once (a refusal lifts it) finds it, and lifted if nothing was sent
+        # (finding 156).
+        self._ota_requested[dev.id] = time.monotonic()
         if when == WHEN_NEXT:
             if self._publish(f"{prefix}/bridge/request/device/ota_update/schedule",
                              {"id": ieee, "transaction": ieee}):
-                self._ota_requested[dev.id] = time.monotonic()
                 log(f"{dev.name}: asked zigbee2mqtt to install the firmware update "
                     f"the next time the device asks for one.{why}")
+            else:
+                self._ota_requested.pop(dev.id, None)
             return
         # The transaction comes back on the reply, including an error reply,
         # whose data is otherwise empty — it is how the failure is tied back
         # to this device (2.11.0).
         if self._publish(f"{prefix}/bridge/request/device/ota_update/update",
                          {"id": ieee, "transaction": ieee}):
-            self._ota_requested[dev.id] = time.monotonic()
             log(f"{dev.name}: firmware update started. It can take several "
                 f"minutes and the device will be unresponsive meanwhile, so do "
                 f"not power it off. Watch its Update Progress state.{why}")
+        else:
+            self._ota_requested.pop(dev.id, None)
 
     @staticmethod
     def _update_waiting(dev):
@@ -625,10 +639,20 @@ class OtaMixin:
             prefix_text = f"{name}: " if name else ""
             if (action in ("update", "schedule")
                     and "already in progress" in str(reason).lower()):
-                # A repeat refused while the first request is still going:
-                # that one carries on, so nothing has failed (finding 91).
-                log(f"{prefix_text}zigbee2mqtt says a firmware update is already "
-                    f"in progress, so it carries on with that one.")
+                # zigbee2mqtt refuses while it is checking OR updating the
+                # device ("Update or check for update already in progress").
+                # This request started nothing, so nothing has failed and no
+                # event fires, but the hold is lifted so it can be asked again
+                # (finding 91, P5 audit B2). A reply the plugin cannot tie to
+                # one of its devices is someone else's request.
+                if dev_id is None:
+                    log_activity(self, f"zigbee2mqtt on '{prefix}' refused a firmware "
+                                       f"request because it is busy: {reason}")
+                    return
+                self._ota_requested.pop(dev_id, None)
+                log(f"{name}: zigbee2mqtt is busy with this device, checking it "
+                    f"for an update or already updating it, so it did not start "
+                    f"this request. Try again in a few minutes.")
                 return
             # The demotion applies to a CHECK only. Asking a sleeping sensor
             # whether it has an update and getting no answer is routine; an

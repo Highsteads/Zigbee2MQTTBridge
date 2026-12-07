@@ -17,9 +17,17 @@ The plugin cannot reach the broker at the address it has.
 
 - Check **Broker Host** is the right address, and that the broker is running.
 - If your broker uses a port other than 1883, check **Broker Port** in **Configure**, and the `MQTT_PORT` line if you keep the broker's details in the shared settings file — see [Settings](settings.md).
-- The plugin keeps trying by itself, and connects as soon as the broker answers.
+- The plugin keeps trying by itself, quietly, and connects as soon as the broker answers. Once messages arrive again, the log says the connection is working again, and how long it was out.
 
-If the broker turns away the username or password, the log says **MQTT connect failed** with the broker's reason instead. Check them in **Configure**, or in `IndigoSecrets.py` if you use it, because the file wins over the Configure window.
+If the broker turns away the username or password, the log says **MQTT connect failed** with the broker's reason instead, once, not at every try. Check them in **Configure**, or in `IndigoSecrets.py` if you use it, because the file wins over the Configure window.
+
+## The log says the broker refused the plugin's subscription
+
+The broker let the plugin connect, but will not pass on zigbee2mqtt's messages, so nothing from that zigbee2mqtt can arrive. A broker does this through its access list, often called an ACL, which says which topics each user may use. Allow the user the plugin connects as to read and write everything under the topic prefix, such as `zigbee2mqtt/#`, then restart the plugin with **Plugins → Zigbee2MQTT Bridge → Reload**.
+
+## The log says it could not read IndigoSecrets.py
+
+The shared settings file has a mistake in it, often a quote mark or bracket lost in an edit. The plugin carries on with the broker settings in its own Configure window, which may be blank, so it may not connect. The log names the line at fault where it can. Correct the file in a text editor, then restart the plugin with **Plugins → Zigbee2MQTT Bridge → Reload**.
 
 ## Discover & Create Devices says "No bridge device data yet"
 
@@ -94,11 +102,17 @@ A **Device State Changed** trigger on **Button Action** runs when the kind of pr
 
 ## A setting sent to a battery device does not take
 
-Battery devices only listen while they are awake. Press the device's button or set off its sensor, then send the setting again. If you set it in the device's **Device Settings** section instead, the plugin sends it again by itself when the device reports something different, at most once every half hour, and stops after three tries. If it stops, check the device in zigbee2mqtt, then save the device's window to let it try again.
+Battery devices only listen while they are awake. Press the device's button or set off its sensor, then send the setting again. If you set it in the device's **Device Settings** section instead, the plugin sends it again by itself when the device reports something different, at most once every half hour. After three tries it sends it only once a day, and says so. If it has come to that, check the device in zigbee2mqtt, then save the device's window to let it try again at once.
 
-## The log keeps saying "MQTT silent" and "rebuilding connection"
+## The log says "MQTT silent"
 
-On a small or quiet Zigbee network, five minutes can pass with no messages at all, and the plugin takes the quiet for a lost connection. Raise **Watchdog Silence Limit (s)** in **Configure** — 900, fifteen minutes, is a reasonable start.
+No message has come from the broker for longer than **Watchdog Silence Limit (s)**, and the connection looks stuck, so the plugin starts it again. It keeps trying quietly until the connection works. The log says so once, then once more when messages arrive again, with how long they were gone. If this happens often, check that the broker is running and that the Mac's network connection is steady.
+
+On a small or quiet Zigbee network, five minutes can pass with no messages at all. If the log says this when nothing else is wrong, raise **Watchdog Silence Limit (s)** in **Configure** — 900, fifteen minutes, is a reasonable start.
+
+## Test MQTT Connection says no message has arrived since it connected
+
+The plugin reached the broker, but nothing has come in on that connection. A zigbee2mqtt that is running always leaves a few messages with the broker, so check that **Topic Prefix** in **Configure** matches zigbee2mqtt's base topic exactly, and look in the log for a line saying the broker refused the plugin's subscription, described above.
 
 ## Report Network Health says "No health data yet"
 

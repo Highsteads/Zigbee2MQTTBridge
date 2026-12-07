@@ -11,9 +11,11 @@
 #
 #              Facts it rests on, from zigbee2mqtt 2.14.2 networkMap.ts and two
 #              live scans here on 02-10-2026:
-#              * bridge/request/networkmap {"type": "raw", "routes": true} is
+#              * bridge/request/networkmap {"type": "raw", "routes": false} is
 #                answered on bridge/response/networkmap, transaction echoed,
-#                with data.value = {nodes, links}. It is not retained.
+#                with data.value = {nodes, links}. It is not retained. Routing
+#                tables (routes true) are not asked for: nothing here reads
+#                them, and asking makes the scan longer (finding 98).
 #              * Each router (and the coordinator) is asked for its neighbour
 #                table. Every entry becomes a link whose TARGET is the router
 #                that was asked and whose SOURCE is the neighbour, so `lqi` is
@@ -23,8 +25,10 @@
 #              * A device that does not pass messages on (an "EndDevice" —
 #                mostly battery sensors) is never asked: its place shows as a
 #                link where it is a router's CHILD.
-#              * A router that does not answer has `failed` on its node and
-#                none of its links.
+#              * `failed` on a router's node lists what it did not send:
+#                "lqi" for its neighbour table, "routingTable" for its routes.
+#                Only "lqi" means its links are missing; an empty list means
+#                it answered (finding 98).
 #              * zigbee2mqtt waits a second between routers: the house network
 #                (17 routers) took 130 s, the garage (2) took 4 s.
 # Author:      CliveS & Claude Opus 5.5
@@ -45,10 +49,27 @@ def log(*args, **kwargs):
 
 WEAK_LQI = 50      # out of 255; below this a link is worth knowing about
 CHILD = 1
+# The coordinator hears a router, but the map gives no readable strength.
+UNKNOWN = "unknown"
 
 
 def _plural(n, one, many=None):
     return f"{n} {one if n == 1 else (many or one + 's')}"
+
+
+def _scan_failed(node):
+    """True when a router's neighbour table did not arrive, so its links are
+    missing. A router whose routing table alone failed still sent them
+    (finding 98). A `failed` of a shape not known here counts as failed, so
+    its links are never taken as complete."""
+    failed = node.get("failed")
+    if not failed:
+        return False
+    if isinstance(failed, str):
+        failed = [failed]
+    if isinstance(failed, (list, tuple, set)):
+        return any(str(item).strip().lower() == "lqi" for item in failed)
+    return True
 
 
 def summarise_network_map(value, name_of, is_light=lambda ieee: False):
@@ -63,9 +84,11 @@ def summarise_network_map(value, name_of, is_light=lambda ieee: False):
       no_route:     [name]                 devices no router lists as a child
       not_scanned:  [name]                 routers that did not answer
       weak:         [(name, via, lqi)]     devices on a link below WEAK_LQI
-      devices:      [(name, via, lqi)]     every end device, weakest first
-      routers:      [(name, dependants, coordinator hears it or None, is light,
-                      answered the scan)]
+      devices:      [(name, via, lqi)]     every end device, weakest first; lqi
+                                           None when the map gives no figure
+      routers:      [(name, dependants, how well the coordinator hears it (None
+                      when it does not, UNKNOWN when the map gives no figure),
+                      is light, answered the scan)]
     """
     nodes = {}
     for node in (value or {}).get("nodes") or []:
@@ -77,10 +100,18 @@ def summarise_network_map(value, name_of, is_light=lambda ieee: False):
         return name_of(ieee, (nodes.get(ieee) or {}).get("friendlyName") or ieee)
 
     def lqi(link):
+        """0-255, or None when the map gives no readable figure: an unknown
+        strength is never shown as 0 (finding 104)."""
+        raw = link.get("lqi", link.get("linkquality"))
+        if isinstance(raw, bool):
+            return None
         try:
-            return int(link.get("lqi", link.get("linkquality")))
+            return int(raw)
         except (TypeError, ValueError):
-            return 0
+            return None
+
+    def rank(quality):
+        return -1 if quality is None else quality
 
     counts = {"Coordinator": 0, "Router": 0, "EndDevice": 0}
     for node in nodes.values():
@@ -98,8 +129,9 @@ def summarise_network_map(value, name_of, is_light=lambda ieee: False):
             continue
         if nodes[src].get("type") != "EndDevice":
             continue
-        if src not in parent or lqi(link) > parent[src][1]:
-            parent[src] = (dst, lqi(link))
+        quality = lqi(link)
+        if src not in parent or rank(quality) > rank(parent[src][1]):
+            parent[src] = (dst, quality)
     for child, (via, _q) in parent.items():
         dependants[via] = dependants.get(via, 0) + 1
 
@@ -112,21 +144,23 @@ def summarise_network_map(value, name_of, is_light=lambda ieee: False):
             devices.append((name(ieee), name(via), quality))
         else:
             no_route.append(name(ieee))
-    devices.sort(key=lambda r: (r[2], r[0].lower()))
-    weak = [row for row in devices if row[2] < WEAK_LQI]
+    devices.sort(key=lambda r: (r[2] is None, rank(r[2]), r[0].lower()))
+    weak = [row for row in devices if row[2] is not None and row[2] < WEAK_LQI]
 
     routers, not_scanned = [], []
     for ieee, node in nodes.items():
         if node.get("type") != "Router":
             continue
-        if node.get("failed"):
+        failed = _scan_failed(node)
+        if failed:
             not_scanned.append(name(ieee))
         heard = [lqi(l) for l in links
                  if (l.get("target") or {}).get("ieeeAddr") == coordinator
                  and (l.get("source") or {}).get("ieeeAddr") == ieee]
-        routers.append((name(ieee), dependants.get(ieee, 0),
-                        max(heard) if heard else None, bool(is_light(ieee)),
-                        not node.get("failed")))
+        known = [q for q in heard if q is not None]
+        hears = max(known) if known else (UNKNOWN if heard else None)
+        routers.append((name(ieee), dependants.get(ieee, 0), hears,
+                        bool(is_light(ieee)), not failed))
     routers.sort(key=lambda r: (-r[1], r[0].lower()))
 
     return {"counts": counts, "no_route": sorted(no_route, key=str.lower),
@@ -139,7 +173,7 @@ class NetworkMapMixin:
 
     def _start_network_maps(self, prefixes):
         asked = [p for p in prefixes
-                 if self._bridge_request(p, "networkmap", {"type": "raw", "routes": True})]
+                 if self._bridge_request(p, "networkmap", {"type": "raw", "routes": False})]
         if asked:
             log(f"Asked zigbee2mqtt on {', '.join(repr(p) for p in asked)} to map the "
                 f"Zigbee network. It asks every router in turn, a second apart, so it "
@@ -154,7 +188,13 @@ class NetworkMapMixin:
         return True
 
     def action_network_map(self, action):
-        self._start_network_maps(self._chosen_prefixes(action.props.get("bridge")))
+        prefixes = self._chosen_prefixes(action.props.get("bridge"))
+        if not prefixes:
+            # Not silently, after a topic prefix changes (finding 103).
+            log("Report Network Map: the chosen bridge is no longer configured.",
+                level="WARNING")
+            return
+        self._start_network_maps(prefixes)
 
     def _map_name(self, ieee, fallback):
         with self.maps_lock:
@@ -191,9 +231,15 @@ class NetworkMapMixin:
         trouble = 0
         for name in summary["no_route"]:
             trouble += 1
-            log(f"  {name}: no router lists it, so it has no route at the moment. "
-                f"It may be offline, or have lost its place in the network.",
-                level="WARNING")
+            if summary["not_scanned"]:
+                # Its router may be the one whose links are missing (finding 98).
+                log(f"  {name}: no router that answered the scan lists it. It may "
+                    f"have lost its route, or its router may be one that did not "
+                    f"answer.", level="WARNING")
+            else:
+                log(f"  {name}: no router lists it, so it has no route at the "
+                    f"moment. It may be offline, or have lost its place in the "
+                    f"network.", level="WARNING")
         for name, via, quality in summary["weak"]:
             trouble += 1
             log(f"  {name}: talks through {via}, and the link is weak "
@@ -204,8 +250,10 @@ class NetworkMapMixin:
             log(f"  {name} did not answer the scan, so its links are missing from "
                 f"this map.", level="WARNING")
         if not trouble:
-            log("  Nothing needs attention: every device has a route and every "
-                "link is reasonable.")
+            # Only what was checked: devices' routes and their links to their
+            # routers. A router's own link is listed below (finding 104).
+            log("  Nothing needs attention: every device has a route, and no "
+                "device's link to its router is weak.")
 
         log("  Routers, busiest first:")
         for name, count, heard, light, answered in summary["routers"]:
@@ -217,8 +265,13 @@ class NetworkMapMixin:
                 continue
             parts = [f"{_plural(count, 'device')} {'relies' if count == 1 else 'rely'} on it"
                      if count else "no devices rely on it"]
-            parts.append(f"the coordinator hears it at {heard} out of 255"
-                         if heard else "it is out of the coordinator's direct reach")
+            if heard is None:
+                parts.append("it is out of the coordinator's direct reach")
+            elif heard == UNKNOWN:
+                parts.append("the coordinator hears it, at a strength the map "
+                             "does not give")
+            else:
+                parts.append(f"the coordinator hears it at {heard} out of 255")
             line = f"    {name}: " + ", and ".join(parts) + "."
             if light and count:
                 line += (" It is a light — switch it off at the wall and those "
@@ -227,4 +280,7 @@ class NetworkMapMixin:
 
         log("  Devices, weakest link first:")
         for name, via, quality in summary["devices"]:
-            log(f"    {name}: through {via}, at {quality} out of 255.")
+            if quality is None:
+                log(f"    {name}: through {via}, at a strength the map does not give.")
+            else:
+                log(f"    {name}: through {via}, at {quality} out of 255.")

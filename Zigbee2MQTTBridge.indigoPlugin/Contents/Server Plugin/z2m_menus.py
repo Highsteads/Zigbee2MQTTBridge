@@ -43,6 +43,9 @@ from z2m_detection import (
     _detect_water_leak_sensor_capabilities,
 )
 
+# zigbee2mqtt's longest pairing window, in seconds.
+PERMIT_JOIN_SECONDS = 254
+
 
 # `log` is a LATE-BOUND delegate, deliberately not `from z2m_helpers import log`.
 # A direct import binds the function object once at import time, so patching it
@@ -286,12 +289,19 @@ class MenusMixin:
         this re-subscribes, which makes the broker send it again. A list that
         never comes is reported by _check_device_list_wait.
         """
+        # The wait starts before the re-subscribe, so a list that comes back
+        # at once cannot arrive before it and leave a false warning (finding
+        # 149). A prefix that was not re-subscribed waits for nothing.
+        wanted = list(self._subscribed_prefixes or ())
+        self._await_device_list(wanted)
         prefixes = self._replay_retained()
+        for prefix in wanted:
+            if prefix not in prefixes:
+                self._device_list_wait.pop(prefix, None)
         if not prefixes:
             log("Cannot refresh the device list: the plugin is not connected "
                 "to the MQTT broker.", level="WARNING")
             return
-        self._await_device_list(prefixes)
         log(f"Asked the MQTT broker to send the device list again for "
             f"{' and '.join(prefixes)}.")
 
@@ -480,7 +490,10 @@ class MenusMixin:
         """One source of truth for the diagnostic banner lines — used by both
         showPluginInfo and Test MQTT Connection (estate convention)."""
         z2m_count = sum(1 for _ in indigo.devices.iter(self.pluginId))
-        rx_age = time.time() - self.last_rx_ts
+        # A message received, never a connect or a rebuild (finding 110).
+        last_msg = self.last_msg_ts
+        last_msg_text = ("none yet" if last_msg is None
+                         else f"{time.time() - last_msg:.0f}s ago")
         extras = [
             ("MQTT Broker:", f"{self._effective_broker()}:{self._effective_port()}"),
             ("Topic Prefix:", self._topic_prefix()),
@@ -490,7 +503,7 @@ class MenusMixin:
             extras.append(("Garage Prefix:", garage))
         extras += [
             ("MQTT Status:", "connected" if self.mqtt_connected else "disconnected"),
-            ("Last Message:", f"{rx_age:.0f}s ago"),
+            ("Last Message:", last_msg_text),
             ("Queue Depth:", str(self.msg_queue.qsize())),
             ("Silence Limit:", f"{self._silence_limit()}s"),
             ("Bridge Devices Cached:", str(len(self.bridge_devices))),
@@ -521,10 +534,17 @@ class MenusMixin:
             problems.append("MQTT client not started")
         if not self.mqtt_connected:
             problems.append("not connected to the broker")
-        rx_age = time.time() - self.last_rx_ts
-        if self.mqtt_connected and rx_age > self._silence_limit():
-            problems.append(f"connected but silent for {rx_age:.0f}s "
-                            f"(limit {self._silence_limit()}s)")
+        # Traffic means a message received on this connection, not the
+        # connect itself, which also restarts the watchdog's clock (110).
+        if self.mqtt_connected:
+            if self.last_msg_ts is None or self._msg_count <= self._msg_count_at_connect:
+                problems.append("connected, but no message has arrived since it "
+                                "connected")
+            else:
+                rx_age = time.time() - self.last_msg_ts
+                if rx_age > self._silence_limit():
+                    problems.append(f"connected but silent for {rx_age:.0f}s "
+                                    f"(limit {self._silence_limit()}s)")
         for prefix in (p for p in (self._topic_prefix(), self._garage_prefix()) if p):
             state = self._bridge_state_cache.get(prefix)
             if state == NOT_ANSWERING:
@@ -553,15 +573,17 @@ class MenusMixin:
         longer exists in the bridge cache (removed/re-paired in z2m). Report
         only — never deletes (v1.10.0)."""
         if not self.bridge_devices:
-            log("No bridge device data yet — wait for MQTT or run "
+            log("No bridge device data yet: wait for MQTT or run "
                 "'Refresh Device List from MQTT' first.", level="WARNING")
             return
         known_ieee  = {ieee for ieee in self.bridge_devices}
         known_fname = {(d.get("_mqtt_prefix", self._topic_prefix()),
                         (d.get("friendly_name") or "").strip())
                        for d in self.bridge_devices.values()}
+        configured = set(self._bridge_prefixes())
         orphans  = []
         disabled = []
+        waiting  = {}       # prefix -> devices not judged, its list not here yet
         for dev in indigo.devices.iter(self.pluginId):
             if dev.deviceTypeId == "z2mCoordinator":
                 continue
@@ -580,6 +602,11 @@ class MenusMixin:
                     continue
                 orphans.append((dev.name, f"group {gid}", fname or "-"))
                 continue
+            if key[0] in configured and key[0] not in self._device_baseline:
+                # That bridge's device list has not arrived since the plugin
+                # started, so nothing on it can be judged yet (finding 101).
+                waiting[key[0]] = waiting.get(key[0], 0) + 1
+                continue
             if ieee and ieee in known_ieee:
                 continue
             if ieee and ieee in self._coordinator_ieees:
@@ -593,6 +620,12 @@ class MenusMixin:
                 disabled.append((dev.name, ieee or "-", fname or "-"))
                 continue
             orphans.append((dev.name, ieee or "-", fname or "-"))
+        for prefix in sorted(waiting):
+            count = waiting[prefix]
+            those = "1 device on it was" if count == 1 else f"{count} devices on it were"
+            log(f"zigbee2mqtt on '{prefix}' has not sent its device list since the "
+                f"plugin started, so {those} not checked. Run 'Refresh Device "
+                f"List from MQTT', then try again.", level="WARNING")
         if disabled:
             log(f"{len(disabled)} device(s) disabled in zigbee2mqtt - still "
                 f"paired, so not orphaned. Nothing to delete:")
@@ -600,15 +633,19 @@ class MenusMixin:
                 log(f"  {name}  (ieee={ieee}, friendly_name={fname})")
         if not orphans:
             total = sum(1 for _ in indigo.devices.iter(self.pluginId))
-            if disabled:
+            unchecked = sum(waiting.values())
+            if unchecked:
+                log(f"No orphaned devices among the plugin devices checked "
+                    f"({total - unchecked} of {total})")
+            elif disabled:
                 log(f"No orphaned devices among the {total} plugin devices")
             else:
-                log(f"No orphaned devices — all {total} "
+                log(f"No orphaned devices: all {total} "
                     f"plugin devices match the bridge cache")
             return
-        log(f"{len(orphans)} orphaned device(s) — in Indigo but no longer known "
-            f"to zigbee2mqtt (removed/re-paired?). Review and delete manually "
-            f"if genuinely gone:", level="WARNING")
+        log(f"{len(orphans)} orphaned device(s), in Indigo but no longer known "
+            f"to zigbee2mqtt (removed or re-paired?). Review them, and delete by "
+            f"hand any that are really gone:", level="WARNING")
         for name, ieee, fname in sorted(orphans):
             log(f"  {name}  (ieee={ieee}, friendly_name={fname})", level="WARNING")
 
@@ -667,21 +704,32 @@ class MenusMixin:
 
     def permit_join_enable(self, valuesDict=None, typeId=None):
         """Menu: open both bridges for pairing (254s, z2m's maximum window).
-        The coordinator tile's permitJoin state confirms it took (v1.10.0)."""
-        for prefix in (p for p in (self._topic_prefix(), self._garage_prefix()) if p):
-            if self._publish(f"{prefix}/bridge/request/permit_join", {"time": 254}):
-                log(f"Permit join ENABLED on '{prefix}' for 254s — new devices "
-                    f"can now pair")
+        The log says pairing is open only once zigbee2mqtt answers that it is
+        (finding 100); the coordinator tile's permitJoin state follows too."""
+        self._permit_join(PERMIT_JOIN_SECONDS)
 
     def permit_join_disable(self, valuesDict=None, typeId=None):
         """Menu: close both bridges to pairing immediately (v1.10.0)."""
-        for prefix in (p for p in (self._topic_prefix(), self._garage_prefix()) if p):
-            if self._publish(f"{prefix}/bridge/request/permit_join", {"time": 0}):
-                log(f"Permit join DISABLED on '{prefix}'")
+        self._permit_join(0)
+
+    def _permit_join(self, seconds):
+        """Ask every bridge to open (seconds > 0) or close pairing. The answer
+        comes back on bridge/response/permit_join with our transaction."""
+        for prefix in self._bridge_prefixes():
+            if self._bridge_request(prefix, "permit_join", {"time": seconds},
+                                    seconds=seconds):
+                what = (f"open pairing for {seconds} seconds" if seconds
+                        else "close pairing")
+                log(f"Asked zigbee2mqtt on '{prefix}' to {what}.")
 
     def menuToggleTimestamps(self):
+        """The stamp on this plugin's own lines (self.logger) and on log()'s,
+        which carry nearly every Event Log line it writes (finding 109)."""
         self.timestamp_enabled = not self.timestamp_enabled
         self.pluginPrefs["timestampEnabled"] = self.timestamp_enabled
+        # A pref written from a menu reaches disk only on a clean shutdown
+        # otherwise (finding 125).
+        self.savePluginPrefs()
         if self._ts_filter:
             self._ts_filter.enabled = self.timestamp_enabled
         state = "ON" if self.timestamp_enabled else "OFF"

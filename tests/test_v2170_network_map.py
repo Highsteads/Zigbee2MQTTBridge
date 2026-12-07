@@ -89,7 +89,9 @@ def test_the_report_names_the_trouble_in_plain_words(plugin, logs, monkeypatch):
     monkeypatch.setattr(plugin, "_map_is_light", lambda ieee: ieee == LAMP)
     plugin._report_network_map(PREFIX, {"value": MAP}, True, None, seconds=130.4)
     warned = logs.at("WARNING")
-    assert any("Boiler Leak: no router lists it" in m for m in warned)
+    # Loft Repeater did not answer, so Boiler Leak's router may be that one.
+    assert any("Boiler Leak: no router that answered the scan lists it" in m
+               for m in warned)
     assert any("Landing Motion: talks through Landing Lamp, and the link is weak "
                "(12 out of 255)" in m for m in warned)
     assert any("Loft Repeater did not answer the scan" in m for m in warned)
@@ -123,13 +125,14 @@ def test_a_refused_map_says_why(plugin, logs):
 
 # ── asking for it ────────────────────────────────────────────────────────────
 
-def test_the_menu_asks_for_a_raw_map_with_routes(plugin, monkeypatch):
+def test_the_menu_asks_for_a_raw_map_without_routes(plugin, monkeypatch):
+    """Routing tables are never read, and asking for them slows the scan."""
     out = []
     monkeypatch.setattr(plugin, "_publish", lambda t, p: out.append((t, p)) or True)
     plugin.menu_network_map({"bridge": PREFIX})
     topic, body = out[0]
     assert topic == f"{PREFIX}/bridge/request/networkmap"
-    assert body["type"] == "raw" and body["routes"] is True and body["transaction"]
+    assert body["type"] == "raw" and body["routes"] is False and body["transaction"]
 
 
 def test_the_reply_is_reported_and_timed(plugin, monkeypatch, logs):

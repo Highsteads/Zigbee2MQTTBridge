@@ -66,6 +66,31 @@ def log_activity(*args, **kwargs):
     return z2m_helpers.log_activity(*args, **kwargs)
 
 
+def _how_long(seconds):
+    """A span as a person says it: '40 seconds', '12 minutes', '2 hours and
+    5 minutes'."""
+    seconds = max(0, int(seconds))
+    if seconds < 60:
+        return f"{seconds} second{'' if seconds == 1 else 's'}"
+    if seconds < 3600:
+        minutes = seconds // 60
+        return f"{minutes} minute{'' if minutes == 1 else 's'}"
+    hours, minutes = seconds // 3600, (seconds % 3600) // 60
+    text = f"{hours} hour{'' if hours == 1 else 's'}"
+    if minutes:
+        text += f" and {minutes} minute{'' if minutes == 1 else 's'}"
+    return text
+
+
+def _subscribe_mid(result):
+    """The message id paho gave a subscription it sent, or None."""
+    try:
+        rc, mid = result
+    except (TypeError, ValueError):
+        return None
+    return mid if rc == 0 else None
+
+
 class MqttMixin:
     """See the file header above."""
 
@@ -158,6 +183,9 @@ class MqttMixin:
             client.on_connect      = self._on_mqtt_connect
             client.on_disconnect   = self._on_mqtt_disconnect
             client.on_message      = self._on_mqtt_message
+            # The broker's answer to each subscription (finding 52).
+            client.on_subscribe    = self._on_mqtt_subscribe
+            self._sub_mids         = {}
             # v1.10.0: an unreachable broker used to be completely silent —
             # paho retries connect_async forever without ever reporting.
             client.on_connect_fail = self._on_mqtt_connect_fail
@@ -232,25 +260,78 @@ class MqttMixin:
         # 2.11.0 the probe was bridge/request/devices, which zigbee2mqtt does
         # not support and silently ignores — it only ever worked through the
         # echo.
+        #
+        # Each outage is said once, however many rebuilds it takes, and once
+        # more when a message arrives again (_check_mqtt_outage_over). The
+        # rebuilds themselves go on as before, as activity (findings 49, 142).
         if self._probe_sent_ts and self.last_rx_ts < self._probe_sent_ts:
-            log(f"MQTT silent for {silent:.0f}s (limit {limit}s) and liveness "
-                f"probe unanswered — rebuilding connection (paho loop assumed "
-                f"wedged)", level="WARNING")
             self._probe_sent_ts = 0.0
+            if self._open_mqtt_outage(now):
+                log(f"MQTT silent for over {_how_long(limit)} and the liveness "
+                    f"probe unanswered, so the connection looks stuck. The plugin "
+                    f"is starting it again, keeps trying quietly, and will say "
+                    f"when messages arrive again.", level="WARNING")
+            else:
+                log_activity(self, f"MQTT still silent after {silent:.0f}s: "
+                                   f"starting the connection again")
             self._rebuild_mqtt()
+            return
+        if not self.mqtt_connected:
+            # No point probing: paho is still trying to connect. Starting the
+            # client afresh is kept as a backstop, but it is not news.
+            self._restart_unconnected(now, silent, limit)
             return
         prefix = self._topic_prefix()
         if self._publish(f"{prefix}/bridge/request/health_check", {}):
             self._probe_sent_ts = now
             if self.debug:
-                log(f"MQTT silent for {silent:.0f}s — sent liveness probe "
+                log(f"MQTT silent for {silent:.0f}s - sent liveness probe "
                     f"(bridge/request/health_check), will rebuild if unanswered")
         else:
-            # Client says it isn't even connected — no point probing.
-            log(f"MQTT silent for {silent:.0f}s (limit {limit}s) and client "
-                f"reports not connected — rebuilding", level="WARNING")
-            self._probe_sent_ts = 0.0
-            self._rebuild_mqtt()
+            # The connection went in the moment since the check above, or the
+            # client refused the probe: the same as not connected.
+            self._restart_unconnected(now, silent, limit)
+
+    def _restart_unconnected(self, now, silent, limit):
+        """The watchdog found the client silent and not connected: start it
+        afresh, saying so once per outage (findings 49, 142)."""
+        self._probe_sent_ts = 0.0
+        if self._open_mqtt_outage(now):
+            log(f"MQTT silent for over {_how_long(limit)} and the plugin is not "
+                f"connected to the broker, so it is starting the connection again. "
+                f"It keeps trying quietly and will say when messages arrive "
+                f"again.", level="WARNING")
+        else:
+            log_activity(self, f"MQTT still not connected after {silent:.0f}s: "
+                               f"starting the connection again")
+        self._rebuild_mqtt()
+
+    def _open_mqtt_outage(self, now=None, seen=None):
+        """Note that the broker connection is not working, unless that is
+        already noted. True when this outage is new, so the caller says it;
+        every later sign of the same outage is activity (findings 8, 49, 142).
+
+        `seen` is how many messages had arrived when the sign was given, from
+        the paho thread; a message counted after it ends the outage."""
+        if self._mqtt_outage_since is not None:
+            return False
+        self._mqtt_outage_since = time.time() if now is None else now
+        self._mqtt_outage_mark  = self._msg_count if seen is None else seen
+        return True
+
+    def _check_mqtt_outage_over(self, now=None):
+        """Say once that the connection works again. That takes a message
+        received since the outage began, not a connect alone: a broker can let
+        the plugin in and still deliver nothing."""
+        since = self._mqtt_outage_since
+        if since is None or not self._connection_up():
+            return
+        if self._msg_count <= self._mqtt_outage_mark:
+            return
+        now = time.time() if now is None else now
+        self._mqtt_outage_since = None
+        log(f"The connection to the MQTT broker is working again, after "
+            f"{_how_long(now - since)}.")
 
     def _replay_retained(self):
         """Ask the broker to send every retained message under our prefixes again.
@@ -286,9 +367,13 @@ class MqttMixin:
             return done
 
     def _await_device_list(self, prefixes):
-        """Note that a device list should now arrive for each prefix."""
+        """Note that a device list should now arrive for each prefix. Not for
+        one whose subscription the broker refused: that has been said, and
+        nothing can arrive there (finding 52)."""
         now = time.time()
         for prefix in prefixes:
+            if prefix in self._sub_refused:
+                continue
             self._device_list_wait[prefix] = now
 
     def _check_device_list_wait(self):
@@ -300,6 +385,10 @@ class MqttMixin:
             if now - asked < DEVICE_LIST_WAIT:
                 continue
             self._device_list_wait.pop(prefix, None)
+            if self._mqtt_outage_since is not None:
+                # Nothing at all is arriving, and the outage has been said.
+                # The missing list is part of it, not zigbee2mqtt's doing.
+                continue
             log(f"No device list has arrived from zigbee2mqtt on '{prefix}'. "
                 f"zigbee2mqtt publishes it when it starts and leaves it on the "
                 f"broker; if the broker has restarted since, restarting "
@@ -571,6 +660,8 @@ class MqttMixin:
         if not reason_code.is_failure:
             self.mqtt_connected = True
             self.last_rx_ts     = time.time()   # fresh connection — reset the liveness clock
+            # The messages counted from here on are this connection's (110).
+            self._msg_count_at_connect = self._msg_count
             # A successful connect re-arms the once-per-outage failure reporting.
             self._connect_fail_reported = False
             self._last_connect_fail_msg = None
@@ -578,7 +669,11 @@ class MqttMixin:
             # no self.pluginPrefs (indigo.Dict) reads on the paho thread.
             subscribed = []
             for prefix in getattr(self, "_subscribed_prefixes", ()) or ("zigbee2mqtt",):
-                client.subscribe(f"{prefix}/#", qos=1)
+                mid = _subscribe_mid(client.subscribe(f"{prefix}/#", qos=1))
+                if mid is not None:
+                    # The broker's answer comes to _on_mqtt_subscribe, on
+                    # this same thread, once this callback has returned.
+                    self._sub_mids[mid] = prefix
                 subscribed.append(f"{prefix}/#")
             # No log() here — this runs on the paho thread ("queue only, no
             # Indigo calls"); the __connected__ handler logs it on the main thread.
@@ -595,7 +690,9 @@ class MqttMixin:
             if msg != self._last_connect_fail_msg:
                 self._last_connect_fail_msg = msg
                 self.msg_queue.put(("__error__", {
-                    "msg": f"{msg} — will keep retrying quietly"}))
+                    "msg": f"{msg}. The plugin keeps trying quietly, and will "
+                           f"say when messages arrive again.",
+                    "seen": self._msg_count}))
 
     def _on_mqtt_connect_fail(self, client, userdata):
         """paho callback (paho thread): the async connect attempt failed at the
@@ -605,24 +702,59 @@ class MqttMixin:
         if not self._connect_fail_reported:
             self._connect_fail_reported = True
             self.msg_queue.put(("__error__", {
-                "msg": "MQTT broker unreachable — check host/port and that the "
-                       "broker is running (will keep retrying quietly)"}))
+                "msg": "MQTT broker unreachable: check the host and port, and that "
+                       "the broker is running. The plugin keeps trying quietly, "
+                       "and will say when messages arrive again.",
+                "seen": self._msg_count}))
 
     def _on_mqtt_disconnect(self, client, userdata, disconnect_flags,
                             reason_code, properties=None):
         # paho 2.x VERSION2 signature (v2.0.0). Normalise at the boundary so
         # the main-thread __disconnected__ route keeps its int semantics
         # (0 = clean); carry the readable reason for the log line.
+        #
+        # Only the end of a connection that was up is news. paho also calls
+        # this after every refused login and every socket that closes before
+        # the broker answers, once per retry, and the refusal itself is
+        # reported once by _on_mqtt_connect (finding 8).
+        was_up = self.mqtt_connected
         self.mqtt_connected = False
+        if not was_up:
+            return
         try:
             rc_val = int(reason_code.value)
         except (AttributeError, TypeError, ValueError):
             rc_val = 0 if reason_code in (0, None) else 1
         self.msg_queue.put(("__disconnected__",
-                            {"rc": rc_val, "reason": str(reason_code)}))
+                            {"rc": rc_val, "reason": str(reason_code),
+                             "seen": self._msg_count}))
+
+    def _on_mqtt_subscribe(self, client, userdata, mid, reason_code_list,
+                           properties=None):
+        """paho callback (paho thread): the broker's answer to a subscription
+        made at connect. A refusal is the broker's access list at work, and
+        nothing under that prefix can then arrive. Reported once per prefix
+        until a later subscription to it is granted (finding 52)."""
+        prefix = self._sub_mids.pop(mid, None)
+        if prefix is None:
+            return   # not one of ours, or a re-subscribe from _replay_retained
+        refused = [rc for rc in (reason_code_list or [])
+                   if getattr(rc, "is_failure", False)]
+        if not refused:
+            self._sub_refused.discard(prefix)
+            return
+        if prefix in self._sub_refused:
+            return
+        self._sub_refused.add(prefix)
+        self.msg_queue.put(("__subscribe_refused__",
+                            {"prefix": prefix, "reason": str(refused[0])}))
 
     def _on_mqtt_message(self, client, userdata, msg):
         self.last_rx_ts = time.time()   # liveness: any inbound message proves the link is alive
+        # What the banner and the connection test call the last message (110):
+        # only a message received, never a connect or a rebuild.
+        self.last_msg_ts = self.last_rx_ts
+        self._msg_count += 1
         try:
             raw = msg.payload.decode("utf-8")
         except UnicodeDecodeError:

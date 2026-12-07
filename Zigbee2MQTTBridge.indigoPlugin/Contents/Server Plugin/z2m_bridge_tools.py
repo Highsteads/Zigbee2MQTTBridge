@@ -26,7 +26,7 @@ import os
 import re
 import time
 import zipfile
-from datetime import datetime
+from datetime import datetime, timezone
 
 import z2m_helpers
 from z2m_secondary import is_secondary
@@ -48,13 +48,21 @@ def log_activity(*args, **kwargs):
 # How long to wait for zigbee2mqtt to answer before saying so. A backup of the
 # house bridge took 21 s when measured (02-10-2026); give it room.
 REPLY_WAIT = {"backup": 180, "coordinator_check": 180, "restart": 60,
-              "device/configure": 120,
+              "device/configure": 120, "permit_join": 60,
               # The house network map took 130 s on 02-10-2026 (17 routers,
               # a second apart); allow for a much larger network.
               "networkmap": 900}
 
 BACKUP_KEEP_DEFAULT = 10
 BACKUP_NAME = "zigbee2mqtt-backup-{prefix}-{stamp}.zip"
+# The stamp is UTC, marked Z, so names sort in the order the backups were
+# made, the night the clocks go back included. Older names carry the Mac's
+# local time and no Z, and still count (finding 102).
+BACKUP_STAMP = "%Y-%m-%d-%H%M%S"
+# A backup still named .part this long after it was last written was cut off
+# mid-write (the plugin stopped between writing and renaming it). It holds the
+# network key, so it is removed (finding 158).
+BACKUP_PART_STALE = 3600
 ANY_PRESS = "any"
 
 
@@ -65,6 +73,18 @@ def _safe(text):
 
 def _plural(n, one, many=None):
     return f"{n} {one if n == 1 else (many or one + 's')}"
+
+
+def _backup_time(stamp, utc):
+    """When a backup was made, as seconds since 1970, read from its name, or
+    None when the name holds no real date."""
+    try:
+        made = datetime.strptime(stamp, BACKUP_STAMP)
+    except ValueError:
+        return None
+    if utc:
+        return made.replace(tzinfo=timezone.utc).timestamp()
+    return made.timestamp()      # an older name: the Mac's local time
 
 
 def _join(names):
@@ -91,9 +111,11 @@ class BridgeToolsMixin:
         return [value] if value in configured else []
 
     def list_bridge_prefixes(self, filter="", valuesDict=None, typeId="", targetId=0):
-        """Dynamic list of configured bridges. filter="all" adds "All bridges"."""
+        """Dynamic list of configured bridges. filter="all" adds "All bridges",
+        with one bridge too, so the dialogs' default "all" is always a row
+        (finding 165)."""
         rows = [(p, p) for p in self._bridge_prefixes()]
-        if filter == "all" and len(rows) > 1:
+        if filter == "all" and rows:
             rows.insert(0, ("all", "All bridges"))
         return rows or [("none", "-- no bridge configured --")]
 
@@ -108,15 +130,19 @@ class BridgeToolsMixin:
     # ── Requests and their replies ───────────────────────────────────────────
 
     def _bridge_request(self, prefix, kind, payload=None, **remember):
-        """Publish bridge/request/<kind> with a transaction of ours."""
+        """Publish bridge/request/<kind> with a transaction of ours.
+
+        Recorded before it is published, so a reply handled at once is still
+        known as ours; dropped again if the publish fails (finding 156)."""
         self._request_seq += 1
         transaction = f"indigo-{_safe(kind)}-{self._request_seq}-{int(time.time())}"
         body = dict(payload or {})
         body["transaction"] = transaction
-        if not self._publish(f"{prefix}/bridge/request/{kind}", body):
-            return None
         self._bridge_requests[transaction] = dict(remember, kind=kind, prefix=prefix,
                                                   sent=time.time())
+        if not self._publish(f"{prefix}/bridge/request/{kind}", body):
+            self._bridge_requests.pop(transaction, None)
+            return None
         return transaction
 
     def _process_bridge_response(self, kind, payload, prefix):
@@ -143,6 +169,8 @@ class BridgeToolsMixin:
             else:
                 log(f"zigbee2mqtt on '{prefix}' refused to restart: {error}",
                     level="WARNING")
+        elif kind == "permit_join":
+            self._report_permit_join(prefix, request, data, ok, error)
         elif kind == "device/configure":
             name = request.get("name", "The device")
             if ok:
@@ -171,20 +199,50 @@ class BridgeToolsMixin:
                     "restart": "the restart",
                     "device/configure": f"setting up {request.get('name', 'the device')} again",
                     "networkmap": "the network map",
+                    "permit_join": ("the request to open pairing"
+                                    if request.get("seconds") else
+                                    "the request to close pairing"),
                     }.get(kind, kind)
             log(f"zigbee2mqtt on '{request['prefix']}' did not answer {what}. "
                 f"Check it is running, then try again.", level="WARNING")
 
+    def _report_permit_join(self, prefix, request, data, ok, error):
+        """Say what zigbee2mqtt did with a pairing request (finding 100)."""
+        asked = request.get("seconds", 0)
+        if not ok:
+            what = "open" if asked else "close"
+            log(f"zigbee2mqtt on '{prefix}' refused to {what} pairing: {error}",
+                level="WARNING")
+            return
+        granted = data.get("time") if isinstance(data, dict) else None
+        if isinstance(granted, bool) or not isinstance(granted, int):
+            granted = asked       # zigbee2mqtt echoes the time; if not, ours
+        if granted > 0:
+            log(f"zigbee2mqtt on '{prefix}' is open for pairing for "
+                f"{granted} seconds. New devices can join now.")
+        else:
+            log(f"zigbee2mqtt on '{prefix}' has closed pairing.")
+
     # ── Backup ───────────────────────────────────────────────────────────────
 
     def _backup_folder(self):
-        folder = str(self.pluginPrefs.get("backupFolder", "") or "").strip()
-        if folder:
-            return os.path.expanduser(folder)
         # Beside the versioned Indigo folder, so it survives an Indigo upgrade
         # and is not under Web Assets, which is served to anyone.
-        return os.path.join(os.path.dirname(indigo.server.getInstallFolderPath()),
-                            "Zigbee2MQTT Backups")
+        default = os.path.join(os.path.dirname(indigo.server.getInstallFolderPath()),
+                               "Zigbee2MQTT Backups")
+        folder = str(self.pluginPrefs.get("backupFolder", "") or "").strip()
+        if not folder:
+            return default
+        path = os.path.expanduser(folder)
+        if not os.path.isabs(path) or "web assets" in path.lower():
+            # The Configure window refuses both, but a value that reached the
+            # settings some other way is not trusted with the network key
+            # (finding 158).
+            log(f"The Backup Folder setting ({folder}) is not a full path, or is "
+                f"under Web Assets, so the backup goes to {default} instead. "
+                f"Change it in Configure.", level="WARNING")
+            return default
+        return path
 
     def _backup_keep(self):
         try:
@@ -237,7 +295,7 @@ class BridgeToolsMixin:
                 f"zip file ({e}), so nothing was saved.", level="ERROR")
             return
         folder = self._backup_folder()
-        stamp = datetime.now().strftime("%Y-%m-%d-%H%M%S")
+        stamp = datetime.now(timezone.utc).strftime(BACKUP_STAMP) + "Z"
         path = os.path.join(folder, BACKUP_NAME.format(prefix=_safe(prefix), stamp=stamp))
         temp = path + ".part"
         try:
@@ -255,30 +313,59 @@ class BridgeToolsMixin:
             log(f"Could not save the zigbee2mqtt backup for '{prefix}' in "
                 f"{folder}: {e}", level="ERROR")
             return
-        removed = self._prune_backups(folder, prefix)
+        removed = self._prune_backups(folder, prefix, keep_name=os.path.basename(path))
         size = max(1, round(len(raw) / 1024))
         tail = f", and removed {_plural(removed, 'older one')}" if removed else ""
         log(f"Saved a backup of zigbee2mqtt '{prefix}' ({size} KB) to {path}{tail}.")
         self._update_coordinator(prefix, lastBackup=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 
-    def _prune_backups(self, folder, prefix):
+    def _prune_backups(self, folder, prefix, keep_name=None):
         """Delete this bridge's oldest backups beyond the number to keep.
 
-        Only files named exactly as this plugin names them are touched.
+        Only files named exactly as this plugin names them are touched. They
+        are ordered by the time in the name, never by the name itself, and
+        the one just saved (keep_name) is never deleted (finding 102). A
+        backup of this bridge left half-written for over an hour goes too
+        (finding 158).
         """
-        pattern = re.compile(r"^zigbee2mqtt-backup-" + re.escape(_safe(prefix))
-                             + r"-\d{4}-\d{2}-\d{2}-\d{6}\.zip$")
+        head = r"^zigbee2mqtt-backup-" + re.escape(_safe(prefix)) + r"-"
+        pattern = re.compile(head + r"(\d{4}-\d{2}-\d{2}-\d{6})(Z?)\.zip$")
+        partial = re.compile(head + r"\d{4}-\d{2}-\d{2}-\d{6}Z?\.zip\.part$")
         try:
-            mine = sorted(n for n in os.listdir(folder) if pattern.match(n))
+            names = os.listdir(folder)
         except OSError:
             return 0
+        dated = []
+        for name in names:
+            found = pattern.match(name)
+            if not found:
+                continue
+            when = _backup_time(found.group(1), found.group(2) == "Z")
+            if when is not None:          # a name with no real date is left alone
+                dated.append((when, name))
+        dated.sort()
         removed = 0
-        for name in mine[:-self._backup_keep()]:
+        for _when, name in dated[:-self._backup_keep()]:
+            if name == keep_name:
+                continue
             try:
                 os.remove(os.path.join(folder, name))
                 removed += 1
             except OSError as e:
                 log(f"Could not remove the old backup {name}: {e}", level="WARNING")
+        now = time.time()
+        for name in names:
+            if not partial.match(name):
+                continue
+            full = os.path.join(folder, name)
+            try:
+                if now - os.path.getmtime(full) < BACKUP_PART_STALE:
+                    continue      # perhaps still being written
+                os.remove(full)
+                log_activity(self, f"Removed {name}, a backup left half-written")
+            except OSError as e:
+                log(f"Could not remove the half-written backup {name}: {e}",
+                    level="WARNING")
         return removed
 
     # ── Restart ──────────────────────────────────────────────────────────────
@@ -328,7 +415,14 @@ class BridgeToolsMixin:
         return True
 
     def action_check_routers(self, action):
-        self._check_routers(self._chosen_prefixes(action.props.get("bridge")))
+        prefixes = self._chosen_prefixes(action.props.get("bridge"))
+        if not prefixes:
+            # As Back Up does: a scheduled check must not stop silently
+            # after a topic prefix changes (finding 103).
+            log("Check for Missing Routers: the chosen bridge is no longer "
+                "configured.", level="WARNING")
+            return
+        self._check_routers(prefixes)
 
     def _report_routers(self, prefix, data, ok, error):
         """A router the coordinator remembers but cannot reach — usually a mains

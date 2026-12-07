@@ -3,12 +3,15 @@
 # Filename:    test_firmware_update_guards.py
 # Description: The guards around starting a firmware update and reading what
 #              comes back. A request is not repeated while zigbee2mqtt has not
-#              yet started the first, and "already in progress" is not a
-#              failure. A stop that was asked for does not turn a finished
+#              yet started the first, and only a change in the device's own
+#              firmware state lifts that hold. "Already in progress" means
+#              zigbee2mqtt is busy with the device: not a failure, and the
+#              request can be asked again. A stop that was asked for does not turn a finished
 #              update into "stopped", and it lapses. A device that reports no
 #              firmware version has no update waiting anywhere: not in its
 #              states, the status report, the picker or the action. A reply is
-#              tied to a device only by an address or name the plugin knows.
+#              tied to a device only by an address or name the plugin knows,
+#              and its own error reply by the transaction it sent.
 #              "Install" defaults to the next time a battery device asks, and
 #              now for a mains one. Update Device Firmware is not filed with the
 #              everyday device actions.
@@ -132,20 +135,71 @@ def test_a_change_of_firmware_state_lets_it_be_asked_again(plugin, make_device,
     assert len(sent) == 2
 
 
+@pytest.mark.parametrize("when, action", [("now", "update"), ("next", "schedule")])
 def test_already_in_progress_is_not_a_failure(plugin, make_device, sent, clock,
-                                             events, logs):
-    """zigbee2mqtt refuses a repeat while the first is still starting; the
-    first carries on, so nothing has failed."""
+                                             events, logs, when, action):
+    """zigbee2mqtt refuses while it is checking or updating the device. This
+    request started nothing, so nothing has failed, no event fires, and it
+    can be asked again at once."""
     dev = _dev(plugin, make_device)
-    plugin._start_firmware_update(dev, when="now")
-    _reply(plugin, "update", "error", transaction=IEEE,
+    plugin._start_firmware_update(dev, when=when)
+    _reply(plugin, action, "error", transaction=IEEE,
            error="Update or check for update already in progress for 'Porch'")
     assert events() == []
-    assert logs.at("ERROR") == []
-    said = [m for m in logs.at("INFO") if "already in progress" in m]
+    assert logs.at("ERROR") == [] and logs.at("WARNING") == []
+    said = [m for m in logs.at("INFO") if "busy" in m]
     assert len(said) == 1 and said[0].startswith("Porch Light")
+    assert "try again" in said[0].lower() and said[0].isascii()
+    plugin._start_firmware_update(dev, when=when)
+    assert len(sent) == 2, "the refusal lifted the hold"
+
+
+def test_a_busy_reply_the_plugin_cannot_place_says_nothing(plugin, make_device,
+                                                          events, logs):
+    """Someone else's request, from zigbee2mqtt's own page: not ours to report."""
+    _dev(plugin, make_device)
+    _reply(plugin, "update", "error", transaction="frontend-7",
+           error="Update or check for update already in progress for 'Shed'")
+    assert events() == []
+    assert not any("busy" in m or "in progress" in m for m in logs.event_messages)
+
+
+def test_a_report_with_the_same_firmware_state_keeps_the_hold(plugin, make_device,
+                                                             sent, clock):
+    """A routine report that still says "available" is not the device moving
+    on from the request."""
+    dev = _dev(plugin, make_device)
     plugin._start_firmware_update(dev, when="now")
-    assert len(sent) == 1, "the first request is still going"
+    plugin._process_update_object(dev, _update("available"))
+    plugin._start_firmware_update(dev, when="now")
+    assert len(sent) == 1
+
+
+def test_another_devices_report_keeps_this_ones_hold(plugin, make_device, sent,
+                                                    clock):
+    dev = _dev(plugin, make_device)
+    other = make_device(2911, "Shed Light", "z2mLight",
+                        pluginProps={"friendly_name": "Shed",
+                                     "ieee_address": "0x00124b00deadbe0b",
+                                     "mqtt_prefix": PREFIX},
+                        states={"updateState": "available"})
+    plugin._start_firmware_update(dev, when="now")
+    plugin._process_update_object(other, _update("updating", progress=3))
+    plugin._start_firmware_update(dev, when="now")
+    assert len(sent) == 1
+
+
+def test_our_own_failed_reply_is_tied_by_its_transaction(plugin, make_device,
+                                                        sent, clock, events, logs):
+    """An error reply carries no id, and this one's text names no device: the
+    transaction the plugin sent is what ties it back."""
+    dev = _dev(plugin, make_device)
+    plugin._start_firmware_update(dev, when="now")
+    _reply(plugin, "update", "error", transaction=IEEE, error="Timeout")
+    assert events() == ["otaUpdateFailed"]
+    assert any(m.startswith("Porch Light") for m in logs.at("ERROR"))
+    plugin._start_firmware_update(dev, when="now")
+    assert len(sent) == 2, "the refusal lifted the hold"
 
 
 # ── 92: a stop that was asked for ────────────────────────────────────────────

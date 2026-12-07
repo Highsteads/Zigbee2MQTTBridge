@@ -5,9 +5,9 @@
 #              Auto-discovers all device types (lights, relays, sensors, covers) from
 #              the zigbee2mqtt bridge and creates matching Indigo devices in a
 #              "Zigbee2MQTT" device folder via Plugins > Discover & Create Devices.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11); Claude Fable 5.2 (2.20.3)
-# Date:        07-12-2026 21:10
-# Version:     2.20.11
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11, 2.20.12); Claude Fable 5.2 (2.20.3)
+# Date:        07-12-2026 22:31
+# Version:     2.20.12
 #
 # Release history: docs/changelog.md in the repository.
 
@@ -31,9 +31,21 @@ try:
     from plugin_utils import as_bool
 except ImportError:
     # Per-key try/except so a plugin_utils older than v1.3 loses only this
-    # helper rather than blanking the two above it.
+    # helper rather than blanking the two above it. Reads "false" as False,
+    # as plugin_utils' own does (finding 160).
     def as_bool(value, default=False):
-        return default if value in (None, "") else bool(value)
+        if isinstance(value, bool):
+            return value
+        if value is None or value == "":
+            return default
+        if isinstance(value, (int, float)):
+            return bool(value)
+        text = str(value).strip().lower()
+        if text in ("true", "1", "yes", "on", "t"):
+            return True
+        if text in ("false", "0", "no", "off", "f"):
+            return False
+        return default
 
 # Credentials live in z2m_secrets.py from v2.2.0 so the MQTT mixin can read them
 # without importing this file, which would be circular. Re-exported here because
@@ -42,6 +54,7 @@ except ImportError:
 from z2m_secrets import (            # noqa: F401
     MQTT_BROKER, MQTT_PASSWORD, MQTT_PORT, MQTT_USERNAME,
 )
+import z2m_secrets                    # noqa: E402  (LOAD_PROBLEM, read at start-up)
 
 import indigo  # noqa: E402  (Indigo injects this at runtime)
 
@@ -136,6 +149,33 @@ from z2m_state_processing import StateProcessingMixin
 # ── Plugin ────────────────────────────────────────────────────────────────────
 
 
+# Configure settings that change only what is logged. A Save that changes
+# these and nothing else leaves the MQTT connection alone (finding 106); any
+# other change, a broker change above all, reconnects at once.
+LOGGING_PREFS = frozenset({"showDebugInfo", "logActivityToEventLog",
+                           "timestampEnabled"})
+
+
+def _only_logging_changed(before, after):
+    """True when a Save changed at least one logging setting and nothing
+    else. With no copy of the old values, or no change at all, False, so the
+    Save reconnects as it always has.
+
+    Only the keys the dialog sent back are compared. Every broker setting is
+    a field of the window, so it is always among them; a pref the plugin keeps
+    for itself (the new-device folder, the timestamp choice) may not be, and
+    a host that leaves it out has not changed it."""
+    if before is None:
+        return False
+
+    def text(values, key):
+        value = values.get(key)
+        return "" if value is None else str(value).strip()
+
+    changed = {k for k in after.keys() if text(before, k) != text(after, k)}
+    return bool(changed) and changed <= LOGGING_PREFS
+
+
 # v2.8.3: per-message housekeeping states with no history worth keeping. SQL
 # Logger reads the comma-separated `sqlLoggerIgnoreStates` shared prop,
 # case-insensitively.
@@ -189,7 +229,10 @@ class Plugin(
         self.pluginDisplayName = pluginDisplayName
         self.pluginVersion     = pluginVersion
 
-        self.timestamp_enabled = bool(pluginPrefs.get("timestampEnabled", True))
+        self.timestamp_enabled = as_bool(pluginPrefs.get("timestampEnabled", True), True)
+        # log() reads this plugin's timestamp choice and copies warnings and
+        # errors to its own log file (findings 108 and 109).
+        z2m_helpers.bind_plugin(self)
         if install_timestamp_filter:
             self._ts_filter = install_timestamp_filter(self, enabled=self.timestamp_enabled)
         else:
@@ -247,6 +290,24 @@ class Plugin(
         # MQTT liveness backstop — stamp of last inbound message + last watchdog check.
         self.last_rx_ts       = time.time()
         self._last_mqtt_check = 0.0
+        # Messages received, and when the latest came (paho thread). Unlike
+        # last_rx_ts, which a connect or a rebuild also resets to give the
+        # watchdog a fresh window, these move only when a message arrives:
+        # the banner and the connection test read them (finding 110).
+        self._msg_count            = 0
+        self._msg_count_at_connect = 0
+        self.last_msg_ts           = None   # type: float | None
+        # An outage of the broker connection, said once when it starts and
+        # once when a message arrives again (findings 8, 49 and 142). None
+        # while the connection works; the mark is _msg_count when it began.
+        # Only the message thread touches these.
+        self._mqtt_outage_since = None   # type: float | None
+        self._mqtt_outage_mark  = 0
+        # Subscriptions sent at connect, by paho message id, until the broker
+        # answers; and the prefixes it refused, said once each (finding 52).
+        # Only paho's thread changes them.
+        self._sub_mids    = {}       # type: dict[int, str]
+        self._sub_refused = set()    # type: set[str]
         # Outstanding liveness probe: ts of the bridge/request/health_check
         # probe the watchdog sent to distinguish a wedged socket from a QUIET
         # network. 0.0 = no probe outstanding.
@@ -429,6 +490,14 @@ class Plugin(
         # Event Log, so this line only ever doubled it -- two Event Log lines
         # per restart for no new fact.
         log_activity(self, f"{PLUGIN_NAME} starting up")
+        # A secrets file that would not load no longer stops the plugin
+        # loading (finding 53). Say so once, naming the file and the kind of
+        # fault, never what the file holds.
+        if z2m_secrets.LOAD_PROBLEM:
+            log(f"Could not read {z2m_secrets.SECRETS_FILE} "
+                f"({z2m_secrets.LOAD_PROBLEM}), so the plugin is using the broker "
+                f"settings in its Configure window instead. Correct the file, "
+                f"then restart the plugin.", level="WARNING")
         self._start_mqtt()
 
     def shutdown(self):
@@ -460,6 +529,8 @@ class Plugin(
         self.last_rx_ts = time.time()
         # Likewise the outage clocks: time asleep is not an outage (v2.18.0).
         self._restart_link_clocks()
+        if self._mqtt_outage_since is not None:
+            self._mqtt_outage_since = self.last_rx_ts
         self._asleep = False
         # MQTT FIRST, then super() (which restarts device comm): the settle-delay
         # /get requests deviceStartComm schedules used to race the reconnect and
@@ -496,6 +567,10 @@ class Plugin(
             finally:
                 self._current_retained = False
         try:
+            self._check_mqtt_outage_over()
+        except Exception as e:
+            log(f"MQTT outage check error: {e}", level="ERROR")
+        try:
             self._mqtt_liveness_check()
         except Exception as e:
             log(f"liveness check error: {e}", level="ERROR")
@@ -524,6 +599,10 @@ class Plugin(
     # ── Plugin preferences ────────────────────────────────────────────────────
 
     def validatePrefsConfigUi(self, valuesDict):
+        # self.pluginPrefs holds the old values here and the new ones by
+        # closedPrefsConfigUi, so keep a copy to see what a Save changed
+        # (finding 106).
+        self._prefs_before_save = dict(self.pluginPrefs)
         errors = indigo.Dict()
         prefix = valuesDict.get("mqtt_topic_prefix", "").strip()
         garage = valuesDict.get("mqtt_garage_topic_prefix", "").strip()
@@ -581,11 +660,20 @@ class Plugin(
         return (len(errors) == 0), valuesDict, errors
 
     def closedPrefsConfigUi(self, valuesDict, userCancelled):
+        before = getattr(self, "_prefs_before_save", None)
+        self._prefs_before_save = None
         if not userCancelled:
             self.debug = valuesDict.get("showDebugInfo", False)
             self.log_activity_to_event_log = as_bool(
                 valuesDict.get("logActivityToEventLog", False), False)
-            log("Preferences saved — reconnecting MQTT")
+            if _only_logging_changed(before, valuesDict):
+                # Reconnecting would drop any command sent meanwhile and ask
+                # every mains device for its state again, for nothing
+                # (finding 106).
+                log_activity(self, "Preferences saved: only the logging "
+                                   "settings changed, so MQTT stays connected")
+                return
+            log("Preferences saved: reconnecting MQTT")
             # Atomic rebuild under one lock — a config save must not race the
             # liveness watchdog into leaking a second paho client.
             self._rebuild_mqtt()
