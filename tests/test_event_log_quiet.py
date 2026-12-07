@@ -255,10 +255,12 @@ def _literal_text(node):
 def test_no_command_echo_is_left_on_the_event_log():
     """Catches the sites a behavioural test would have to reach one at a time.
 
-    There are four 'sent "X" status request' lines (lock, relay, sensor,
+    There were four 'sent "X" status request' lines (lock, relay, sensor,
     thermostat) and one 'sent "X" <verb>'; a mutation sweep found the lock
-    branch had no test of its own. Structural, so a sixth added later is
-    covered on the day it is written.
+    branch had no test of its own. Since the deep review of 07-12-2026 every
+    status request goes through _status_request, so two sites are left: its
+    'sent "X" status request' and _publish_cmd's 'sent "X" <verb>'.
+    Structural, so a third added later is covered on the day it is written.
     """
     offenders, echoes = [], 0
     for path, tree in _bundle_sources():
@@ -272,7 +274,7 @@ def test_no_command_echo_is_left_on_the_event_log():
             elif node.func.id == "log":
                 offenders.append(f"{path.name}:{node.lineno}")
     assert not offenders, f"command echoes still on the Event Log: {offenders}"
-    assert echoes >= 5, f"expected the five command-echo sites, found {echoes}"
+    assert echoes >= 2, f"expected the two command-echo sites, found {echoes}"
 
 
 def test_every_warning_and_error_still_goes_through_log():

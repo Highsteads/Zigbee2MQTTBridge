@@ -39,7 +39,10 @@
 #                * A bridge that has not been heard since the connection came
 #                  up is asked for a health check; so is one quiet for the
 #                  watchdog's silence limit. No answer in PROBE_ANSWER_WAIT
-#                  seconds makes it "not answering".
+#                  seconds makes it "not answering", though the first check
+#                  after a connect is asked once more before that: after a
+#                  broker restart zigbee2mqtt can reconnect later than the
+#                  plugin does.
 #                * A "bridge down" left by an earlier run is held until the
 #                  bridge has been heard, then lifted; one whose bridge is still
 #                  down is adopted, never cleared and set again.
@@ -113,6 +116,7 @@ class LinkHealthMixin:
         self._last_probe          = {}     # type: dict[str, float]  prefix -> last health check sent
         self._last_probe_sent     = 0.0    # the latest health check of any prefix
         self._prompt_probed       = set()  # type: set[str]  asked once since this connection
+        self._prompt_asked_again  = set()  # type: set[str]  ...and asked a second time
         self._unconfigured_since  = {}     # type: dict[str, float]  prefix -> left the settings
         self._leftover_marks      = {}     # type: dict[int, str]    dev id -> prefix, from an earlier run
         self._offline_marked      = {}     # type: dict[int, tuple]  dev id -> (prefix, name, seq)
@@ -133,6 +137,7 @@ class LinkHealthMixin:
         self._conn_at    = now
         self._probe_at.clear()
         self._prompt_probed.clear()
+        self._prompt_asked_again.clear()
         self._unconfirmed_online.clear()
 
     def _note_link_down(self):
@@ -202,6 +207,12 @@ class LinkHealthMixin:
         if state == "online":
             self._bridge_down_since.pop(prefix, None)
             self._not_answering.pop(prefix, None)
+            # A command in this bridge's next outage is warned about again
+            # (findings 54 and 135).
+            with self.maps_lock:
+                for key in list(self._offline_cmd_warned):
+                    if key[0] == "bridge" and key[1] == prefix:
+                        self._offline_cmd_warned.discard(key)
         elif state != NOT_ANSWERING:
             # zigbee2mqtt has now said it is down. A bridge that already was not
             # answering keeps its clock, so the grace is not started again.
@@ -362,6 +373,17 @@ class LinkHealthMixin:
             self._probe_at.pop(prefix, None)
             if self._bridge_state_cache.get(prefix) not in (None, "online", NOT_ANSWERING):
                 continue   # zigbee2mqtt has said where it stands meanwhile
+            if prefix in self._prompt_probed and prefix not in self._prompt_asked_again \
+                    and not self._heard_since_connection(prefix):
+                # The first check since the connection came up went unanswered.
+                # After a broker restart zigbee2mqtt can take longer than the
+                # plugin to reconnect, so ask once more before saying it is not
+                # answering (deep review 07-12-2026, P1-N1). The grace still
+                # counts from the connection, so a dead bridge's devices are
+                # marked no later than before.
+                self._prompt_asked_again.add(prefix)
+                self._send_probe(prefix, now, prompt=True)
+                continue
             self._mark_not_answering(prefix, now)
         for prefix in sorted(candidates):
             if prefix in self._probe_at:
@@ -395,6 +417,13 @@ class LinkHealthMixin:
     def _mark_link_down(self, prefix, reason, dev_ids):
         """Put "bridge down" on this prefix's devices. Judged afresh on every
         pass, so a mark lifted by anything else is put back."""
+        if not dev_ids:
+            # Nothing is routed there, so there is nothing to mark and nothing
+            # to say: a coordinator for a prefix no longer in the settings gave
+            # "0 device(s) marked" as a WARNING at every start (P1-N8). The
+            # coordinator's own status still says where the bridge stands, and
+            # the first device routed there while it is down is announced.
+            return
         with self.maps_lock:
             first = prefix not in self._link_down_announced
             if first:
@@ -496,6 +525,9 @@ class LinkHealthMixin:
         if error:
             with self.maps_lock:
                 self._offline_marked.setdefault(dev_id, (prefix, fname, self._heard_seq))
+        else:
+            with self.maps_lock:
+                self._error_lifted_at[dev_id] = time.time()   # see _on_before_announce
         self._follow_parent(dev, error)
         if leftover:
             log_activity(self, f"{dev.name}: cleared a '{LINK_ERROR}' left over "

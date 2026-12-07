@@ -5,9 +5,9 @@
 #              Auto-discovers all device types (lights, relays, sensors, covers) from
 #              the zigbee2mqtt bridge and creates matching Indigo devices in a
 #              "Zigbee2MQTT" device folder via Plugins > Discover & Create Devices.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7); Claude Fable 5.2 (2.20.3)
-# Date:        07-12-2026 17:59
-# Version:     2.20.7
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8); Claude Fable 5.2 (2.20.3)
+# Date:        07-12-2026 19:16
+# Version:     2.20.8
 #
 # Release history: docs/changelog.md in the repository.
 
@@ -210,6 +210,23 @@ class Plugin(
         self.mqtt_client    = None
         self.mqtt_connected = False
         self.mqtt_lock      = threading.Lock()
+        # The rc of the latest _publish on this thread, so _publish_cmd can word
+        # a refusal truthfully (deep review 07-12-2026, finding 50). Per thread:
+        # two commands can be published at once from different threads.
+        self._publish_result = threading.local()
+        # Outages a "may not arrive" warning has been given for (findings 54
+        # and 135): ("device", radio id) until zigbee2mqtt reports it online,
+        # ("bridge", prefix, dev id) until that bridge is online again.
+        self._offline_cmd_warned = set()  # type: set[tuple]
+
+        # The coordinator's recentAnnounces, per prefix, newest first (deep
+        # review 07-12-2026, findings 9, 42 and 97). Seeded from the stored
+        # state at the first announce, so a restart keeps the list. Only the
+        # message thread touches it.
+        self._recent_announces = {}  # type: dict[str, list]
+        # dev id -> when an offline or bridge-down error was last lifted. An
+        # announce just after it finds an on/off from before the outage.
+        self._error_lifted_at = {}  # type: dict[int, float]
 
         # Guards the device-lookup maps below (friendly_name_map / ieee_map /
         # coordinator_map). They are mutated by BOTH the Indigo lifecycle thread
@@ -270,6 +287,10 @@ class Plugin(
         # (dev.id, state_key) pairs whose write already failed once — the first
         # failure logs a WARNING, repeats stay at debug (see _apply_updates).
         self._state_write_warned = set()
+
+        # Valves already warned that + or - has no reported setpoint to step
+        # from (deep review 07-12-2026, 75); cleared by the next step that has one.
+        self._setpoint_step_warned = set()  # type: set[int]
 
         # Once-per-outage connect-failure reporting (v1.10.0): paho retries
         # forever, so unreachable-broker / bad-credential errors are reported
@@ -563,7 +584,8 @@ class Plugin(
             # before anything tries to write one.
             dev = self._refresh_state_list_if_missing(
                 dev, self._V210_COORDINATOR_STATES + self._V213_COORDINATOR_STATES
-                + self._V218_COORDINATOR_STATES + self._V219_COORDINATOR_STATES)
+                + self._V218_COORDINATOR_STATES + self._V219_COORDINATOR_STATES
+                + self._ANNOUNCE_COORDINATOR_STATES)
             # Write mqttConnected afresh on the next link check (v2.18.0).
             self._coord_mqtt_shown.pop(prefix, None)
             # And the availability verdict, now (v2.19.0).
@@ -625,6 +647,17 @@ class Plugin(
         # Apply stored color/capability flags to Indigo device
         if dev.deviceTypeId == "z2mLight":
             self._apply_light_capabilities(dev)
+
+        # A lock made before the prop was set at creation gets it once here,
+        # so Indigo offers Lock and Unlock. Written only while it is missing,
+        # and not a change that restarts the device (design point 27).
+        if dev.deviceTypeId == "z2mLock":
+            self._enable_native_prop(dev, "IsLockSubType")
+        elif dev.deviceTypeId == "z2mThermostat":
+            # A valve made before the deep review of 07-12-2026 was given
+            # ShowCoolHeatEquipmentStateUI False, so it has no hvacHeaterIsOn
+            # to write to (69).
+            self._enable_native_prop(dev, "ShowCoolHeatEquipmentStateUI")
 
         # Backfill the native attributes from what the device already holds, so
         # an existing install populates at restart rather than waiting hours for
@@ -809,6 +842,9 @@ class Plugin(
             names = {feat.get("name") for feat in _iter_features(exposes)}
             caps  = {"has_battery": "battery" in names}
             props.update(caps)
+            # Indigo offers Lock and Unlock, and accepts indigo.device.lock()
+            # and unlock(), only on a relay carrying this prop.
+            props["IsLockSubType"] = True
 
         elif device_type_id == "z2mThermostat":
             names = {feat.get("name") for feat in _iter_features(exposes)}
@@ -828,7 +864,9 @@ class Plugin(
                 "SupportsCoolSetpoint":       False,
                 "SupportsHvacOperationMode":  "system_mode" in names,
                 "SupportsHvacFanMode":        False,
-                "ShowCoolHeatEquipmentStateUI": False,
+                # Gives the device Indigo's own hvacHeaterIsOn (heatIsOn),
+                # written from running_state (deep review 07-12-2026, 69).
+                "ShowCoolHeatEquipmentStateUI": True,
             })
 
         else:

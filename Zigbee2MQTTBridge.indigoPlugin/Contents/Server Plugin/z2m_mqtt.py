@@ -31,7 +31,13 @@ except ImportError:
 from z2m_constants import (
     DEVICE_LIST_WAIT, MQTT_SILENCE_LIMIT, MQTT_WATCHDOG_EVERY, RECONNECT_DELAY,
 )
+from z2m_link_health import NOT_ANSWERING, OFFLINE_ERROR
 import z2m_secrets
+
+# paho's MQTTErrorCode.MQTT_ERR_NO_CONN, written out because CI has no paho.
+# A QoS 1 publish refused with it stays in paho's outgoing queue and is sent
+# again when the same client reconnects (paho 2.1.0, finding 50).
+MQTT_ERR_NO_CONN = 4
 
 # The credentials are read through the MODULE, not imported by name, for the
 # same late-binding reason as log(): `from z2m_secrets import MQTT_PORT` would
@@ -317,6 +323,7 @@ class MqttMixin:
         exception. Callers that report 'sent ...' to the user MUST check this
         (v1.9.22): before, a command dropped on a disconnected/wedged client
         still logged as sent."""
+        result = getattr(self, "_publish_result", None)
         with self.mqtt_lock:
             if not self.mqtt_connected or not self.mqtt_client:
                 log(f"MQTT not connected — cannot publish to {topic}", level="WARNING")
@@ -324,6 +331,14 @@ class MqttMixin:
             try:
                 info = self.mqtt_client.publish(topic, json.dumps(payload), qos=1)
                 rc = getattr(info, "rc", 0)
+                if result is not None:
+                    result.rc = rc
+                if rc == MQTT_ERR_NO_CONN:
+                    # Kept in paho's queue, not refused (finding 50).
+                    log(f"MQTT publish to {topic} not sent yet - the link to the "
+                        f"broker has just dropped, and it may still go when the "
+                        f"link returns", level="WARNING")
+                    return False
                 if rc != 0:
                     log(f"MQTT publish rc={rc} on {topic} — message not queued",
                         level="WARNING")
@@ -356,17 +371,86 @@ class MqttMixin:
         anyone who wants it there.
 
         The failure half stays an ERROR in the Event Log: a command that never
-        reached the network is exactly what someone needs to be told."""
+        reached the network is exactly what someone needs to be told. When paho
+        kept it to send after a reconnect, the ERROR says it may still go (50).
+
+        A command to a device, or through a bridge, that zigbee2mqtt reports
+        offline is still passed on, since zigbee2mqtt may yet reach it, but the
+        Event Log says once per device per outage that it may not arrive, and
+        each 'sent' line says why (deep review 07-12-2026, findings 54, 135)."""
+        result = getattr(self, "_publish_result", None)
+        if result is not None:
+            result.rc = None   # a refusal left from an earlier publish is not this one's
         if self._publish(topic, payload):
-            log_activity(self, f'sent "{dev.name}" {verb}')
+            outage = self._command_may_not_arrive(topic, dev)
+            if outage is None:
+                log_activity(self, f'sent "{dev.name}" {verb}')
+                return True
+            key, reason, until = outage
+            log_activity(self, f'sent "{dev.name}" {verb} - but {reason}')
+            with self.maps_lock:
+                first = key not in self._offline_cmd_warned
+                self._offline_cmd_warned.add(key)
+            if first:
+                log(f"{dev.name}: {reason}, so commands to it may not arrive "
+                    f"until {until} (this one: {verb})", level="WARNING")
             return True
-        log(f'FAILED to send "{dev.name}" {verb} — command not delivered',
-            level="ERROR")
+        if getattr(result, "rc", None) == MQTT_ERR_NO_CONN:
+            log(f"{dev.name}: {verb} not sent yet - the link to the MQTT broker has "
+                f"just dropped. It may still go when the link returns.", level="ERROR")
+        else:
+            log(f'FAILED to send "{dev.name}" {verb} — command not delivered',
+                level="ERROR")
         return False
+
+    def _command_route(self, topic, dev):
+        """(prefix, friendly_name) a /set topic goes to, or (None, None).
+
+        The longest known prefix wins, so a command for 'zigbee2mqtt/garage'
+        is never read as one for 'zigbee2mqtt'. A channel's command carries its
+        switch's name, so the route names the radio either way."""
+        prefixes = set(self._configured_prefixes()) | set(self._bridge_state_cache)
+        prefixes |= set(self._seen_prefixes)
+        prefixes.add(self._device_prefix(dev))
+        for prefix in sorted((p for p in prefixes if p), key=len, reverse=True):
+            head = prefix + "/"
+            if topic.startswith(head) and topic.endswith("/set") \
+                    and len(topic) > len(head) + len("/set"):
+                return prefix, topic[len(head):-len("/set")]
+        return None, None
+
+    def _command_may_not_arrive(self, topic, dev):
+        """Why a command just handed to the broker may not reach its device:
+        (outage key, reason, until), or None when nothing says so.
+
+        The key is cleared when the outage ends (_apply_availability for a
+        device, _note_bridge_state for a bridge), so the warning is given once
+        per device per outage. A bridge whose state is not known says nothing:
+        no information is not an outage."""
+        prefix, fname = self._command_route(topic, dev)
+        if prefix is None:
+            return None
+        state = self._bridge_state_cache.get(prefix)
+        if state not in (None, "online"):
+            key = ("bridge", prefix, dev.id)
+            if state == NOT_ANSWERING:
+                return (key, f"zigbee2mqtt on '{prefix}' is not answering",
+                        "it answers again")
+            words = "offline" if state == "offline" else f"'{state}'"
+            return (key, f"zigbee2mqtt on '{prefix}' reports itself {words}",
+                    "it is back")
+        with self.maps_lock:
+            radio = self.friendly_name_map.get((prefix, fname))
+            marked = radio is not None and radio in self._offline_marked
+        if not marked and (getattr(dev, "errorState", "") or "") != OFFLINE_ERROR:
+            return None
+        return (("device", dev.id if radio is None else radio),
+                "zigbee2mqtt reports the device offline", "it is back online")
 
     def _request_state(self, friendly_name, device_type_id="z2mSensor", prefix=None,
                        dev_props=None):
-        """Ask zigbee2mqtt to publish the current state for a device.
+        """Ask zigbee2mqtt to publish the current state for a device: the
+        automatic refresh, after deviceStartComm and after a reconnect.
 
         When dev_props is supplied, the z2mLight /get payload only asks for the
         colour fields the bulb actually supports — requesting color/color_temp
@@ -375,19 +459,35 @@ class MqttMixin:
         Quietly a no-op while disconnected (v2.0.0): these are best-effort
         refreshes — retained payloads reseed every device on reconnect, and a
         broker outage at startup used to spray one WARNING per device from the
-        settle-delay timers."""
+        settle-delay timers.
+
+        Returns True when the /get was handed to the broker, False when it was
+        not (not connected, or refused), and None when there was nothing to
+        ask (deep review 07-12-2026, finding 78)."""
         if not self.mqtt_connected:
             if self.debug:
                 log(f"skipping state request for '{friendly_name}' — MQTT not connected")
-            return
+            return False
         if prefix is None:
             prefix = self._topic_prefix()
+        payload = self._get_payload(device_type_id, dev_props)
+        if not payload:
+            return None
+        return bool(self._publish(f"{prefix}/{friendly_name}/get", payload))
+
+    def _get_payload(self, device_type_id, dev_props=None):
+        """What the automatic refresh asks for (see _request_state), or None.
+
+        A radiator valve is asked for its own setpoint key (finding 77). A
+        sensor, repeater or button is asked for "state" only when its expose
+        shows one zigbee2mqtt can read, so a plugin start reads nothing new
+        from a sensor and no longer asks one for a 'state' it does not have
+        (finding 74). Before the device list arrives, the payloads are as
+        they always were.
+        """
         if device_type_id == "z2mThermostat":
-            self._publish(f"{prefix}/{friendly_name}/get",
-                          {"local_temperature": "",
-                           "current_heating_setpoint": "",
-                           "system_mode": ""})
-            return
+            sp_key = (dev_props or {}).get("setpoint_key") or "current_heating_setpoint"
+            return {"local_temperature": "", sp_key: "", "system_mode": ""}
         if device_type_id == "z2mLight" and dev_props is not None:
             payload = {"state": "", "brightness": ""}
             if dev_props.get("has_color_temp"):
@@ -396,13 +496,46 @@ class MqttMixin:
                 payload["color"] = ""
             if dev_props.get("has_color_temp") or dev_props.get("has_color"):
                 payload["color_mode"] = ""
-            self._publish(f"{prefix}/{friendly_name}/get", payload)
-            return
+            return payload
         if device_type_id == "z2mLight":
-            payload = {"state": "", "brightness": "", "color_temp": "", "color": "", "color_mode": ""}
-        else:
-            payload = {"state": ""}
-        self._publish(f"{prefix}/{friendly_name}/get", payload)
+            return {"state": "", "brightness": "", "color_temp": "", "color": "",
+                    "color_mode": ""}
+        if device_type_id in ("z2mRelay", "z2mCover", "z2mLock"):
+            return {"state": ""}
+        readable = self._readable_keys(dev_props or {})
+        if readable is not None and "state" not in readable:
+            return None
+        return {"state": ""}
+
+    def _readable_keys(self, dev_props):
+        """The payload keys zigbee2mqtt can read from this device now: every
+        feature of its expose whose access includes 4 (get), settings left out.
+        None while the device list has not arrived, so the caller can fall back
+        to what it asked before. A composite with a property of its own (a
+        light's colour) is one key, as zigbee2mqtt names it."""
+        ieee = (dev_props.get("ieee_address") or "").strip()
+        entry = self.bridge_devices.get(ieee) if ieee else None
+        if not entry:
+            return None
+        exposes = ((entry.get("definition") or {}).get("exposes")) or []
+        keys = []
+
+        def walk(items):
+            for feature in items or []:
+                if not isinstance(feature, dict):
+                    continue
+                prop = feature.get("property")
+                if feature.get("features") and not prop:
+                    walk(feature["features"])
+                    continue
+                access = feature.get("access") or 0
+                if (isinstance(prop, str) and prop and isinstance(access, int)
+                        and access & 4 and feature.get("category") != "config"
+                        and prop not in keys):
+                    keys.append(prop)
+
+        walk(exposes)
+        return keys
 
     # ── paho callbacks (run on paho thread — queue only, no Indigo calls) ─────
 

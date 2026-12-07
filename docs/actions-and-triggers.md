@@ -13,10 +13,10 @@ Lights, plugs, blinds, locks and radiator valves answer Indigo's standard contro
 - **Plugs and switches** — Turn On, Turn Off and Toggle.
 - **Groups** — the same as a light or a switch, for every member at once.
 - **Blinds** — Turn On opens, Turn Off closes, and Set Brightness sets how far open, from 0 (closed) to 100 (open).
-- **Locks** — lock and unlock.
-- **Radiator valves** — set the heat setpoint, raise or lower it, and change the mode to heat, automatic or off.
+- **Locks** — Lock and Unlock. Turn On locks and Turn Off unlocks, too.
+- **Radiator valves** — set the heat setpoint, raise or lower it, and change the mode to heat, automatic or off. Raising or lowering needs a setpoint the valve has reported, so until it has reported one the plugin sends nothing and says so in the Event Log.
 
-**Send Status Request** asks zigbee2mqtt to send the device's latest state again. A repeater takes no commands other than this one.
+**Send Status Request** asks zigbee2mqtt to read the device's current state and send it. It only reads, and changes nothing on the device. A light, plug, blind, lock or valve is asked for its own state. Any other device is asked for every reading zigbee2mqtt says it can read, so one that only sends its readings by itself, as most battery sensors do, is not asked at all, and the plugin's own log says so. A group has no state of its own, so the plugin works it out from the members instead. A repeater takes no other command.
 
 ## The plugin's own actions
 
@@ -24,10 +24,10 @@ These are under **Device Actions** when you add an action.
 
 | Action | What it does |
 |---|---|
-| **Set Color Temperature** | For a light that can change its shade of white. Set **Color Temperature (Kelvin)** — about 2700 for a warm white, 4000 for a neutral white, 6500 for a cold daylight white. It switches the light on if it is off. |
+| **Set Color Temperature** | For a light that can change its shade of white. Set **Color Temperature (Kelvin)**, from 1000 to 10000 — about 2700 for a warm white, 4000 for a neutral white, 6500 for a cold daylight white. It switches the light on if it is off. |
 | **Set Brightness / Position** | For a light, sets its brightness from 0 to 100%, where 0 switches it off. For a blind, sets how far open it is. |
 | **Set Cover Position** | For a blind, sets how far open it is, from 0 (fully closed) to 100 (fully open). |
-| **Refresh Device State** | Asks zigbee2mqtt to fetch the device's latest state. |
+| **Refresh Device State** | The same as **Send Status Request**: asks zigbee2mqtt to read the device's current state. |
 | **Publish Custom Payload** | Sends a device a setting, or anything else, in the form zigbee2mqtt understands, for anything the other actions do not cover — see below. |
 | **Update Device Firmware** | Starts a firmware update on the device you choose, if one is waiting — now, or the next time the device asks for one, which suits a battery device. It does nothing on a device with no update waiting — see [Firmware updates](firmware-updates.md). |
 | **Cancel Device Firmware Update** | Cancels a scheduled update, or stops one that is installing. |
@@ -84,7 +84,7 @@ These are under **Zigbee2MQTT Bridge** when you create a new trigger. Apart from
 |---|---|
 | **Zigbee Device Joined the Network** | A new device joins. |
 | **Zigbee Device Left the Network** | A device leaves the network. |
-| **Zigbee Device Announced Itself** | A device says hello after a battery change, a power cut or a restart. This happens now and then without anything being wrong. |
+| **Zigbee Device Announced Itself** | A device says hello after a battery change, a power cut or a restart. This happens now and then without anything being wrong. To tell which device it was, see below. |
 | **Zigbee Device Interview Failed** | zigbee2mqtt could not finish setting up a newly paired device. |
 | **Zigbee Device Interview Succeeded** | zigbee2mqtt finished setting up a newly paired device. |
 | **Zigbee Device Rejoined (leave count rose)** | zigbee2mqtt's health report shows a device dropped off the network and joined again. |
@@ -92,8 +92,8 @@ These are under **Zigbee2MQTT Bridge** when you create a new trigger. Apart from
 | **Zigbee Device Firmware Update Available** | A device has a firmware update waiting. It runs once when the update appears, not again while it waits. |
 | **Zigbee Device Firmware Update Finished** | A firmware update has finished and the device is running the new version. |
 | **Zigbee Device Firmware Update Failed** | A firmware update ended with the device still on the old version. |
-| **Zigbee2MQTT Bridge Went Offline** | zigbee2mqtt itself stops, or stops answering the plugin's health check. |
-| **Zigbee2MQTT Bridge Came Online** | zigbee2mqtt comes back after going offline or not answering. It runs when the plugin hears from zigbee2mqtt itself, not when the broker hands back a message it kept from before. |
+| **Zigbee2MQTT Bridge Went Offline** | zigbee2mqtt itself stops, or stops answering the plugin's health check. It does not run for where zigbee2mqtt already stands just after the plugin starts, only for a change after that. |
+| **Zigbee2MQTT Bridge Came Online** | zigbee2mqtt comes back after going offline or not answering. It runs when the plugin hears from zigbee2mqtt itself, not when the broker hands back a message it kept from before, and not for where zigbee2mqtt already stands just after the plugin starts. |
 | **Zigbee2MQTT Bridge Needs a Restart** | zigbee2mqtt says it needs restarting for a setting to take effect. It runs when zigbee2mqtt says so while the plugin is listening, not each time the plugin starts or reconnects while the request stands. The coordinator device's **Restart Required** shows a request that stands. |
 | **Number of Offline Zigbee Devices Changed** | A device has gone offline, or come back. The coordinator device's **Offline Devices** says how many are offline now, and **Offline Device Names** which ones. |
 | **Zigbee Button Pressed** | A button press — see above. Unlike the others, this one asks which device and which press. |
@@ -103,3 +103,9 @@ The two health-report triggers can run up to ten minutes after the event, becaus
 ### Knowing which device it was
 
 A trigger does not carry the device's name itself, so the plugin writes it onto the **Z2M Coordinator** device first: **Last Event** says what happened, **Last Event Device** names the device, and **Last Event Time** says when. If you have made the coordinator device with **Plugins → Zigbee2MQTT Bridge → Create Coordinator Devices**, your trigger's actions can read the device name from there — to put it in a notification, for example.
+
+Every event writes those three, so on a busy network another event can change them before your actions have read them. For **Zigbee Device Announced Itself**, read **Last Announced Device** and **Last Announcement Time** instead (`lastAnnounceDevice` and `lastAnnounceTime` in a script). Only an announcement writes them, and they are written with the others, before the trigger runs.
+
+**Recent Announcements** (`recentAnnounces`) lists the announcements of the last 15 minutes, newest first and at most ten, as JSON text. Each entry gives `device` (the name zigbee2mqtt uses), `time` (as **Last Announcement Time** shows it), `epoch` (the same moment in seconds, which a script should use, because the clock change in October makes the local time run backwards) and `onBefore`. A device that announces itself again is listed again.
+
+`onBefore` says whether a light or switch was on (`true`) or off (`false`) as the plugin knew it when the announcement arrived, before anything the device reported afterwards. A bulb that comes back after a power cut often switches itself on and reports that a second or two later, so `onBefore` tells a light somebody had on from one that lit itself. It is `null` when the plugin cannot say: the device is not in Indigo, is not a light or switch, was offline or in error, or had come back from being offline only moments before.

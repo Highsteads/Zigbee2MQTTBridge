@@ -272,7 +272,7 @@ def test_a_garage_that_never_comes_back_is_found_and_marked(world, logs):
     world.run(30)
     world.connect()                                       # stale retained 'online'
     world.z2m_reconnects(HOUSE)
-    world.run(60)
+    world.run(90)                                         # two checks (P1-N1)
     assert world.coords[GARAGE].states["status"] == "not answering"
     assert ("bridgeOffline", GARAGE) in world.events
     world.run(LINK_DOWN_GRACE)
@@ -326,6 +326,29 @@ def test_the_garage_coming_back_is_said_once_and_asked_for_state(world, logs):
     assert (GARAGE, "Garage Plug") in world.asked, "finding 136: mains devices are asked"
     assert (GARAGE, "Shed Door") not in world.asked, "a battery device is asleep"
     assert not [a for a in world.asked if a[0] == HOUSE]
+    _no_errors(logs)
+
+
+def test_a_garage_that_reconnects_late_after_a_broker_restart_is_never_called_dead(
+        world, logs):
+    """P1-N1: the broker restarts and the garage zigbee2mqtt takes 45 s to get
+    back onto it, longer than one health check's wait."""
+    logs.event.clear()
+    world.broker_goes_down()
+    world.alive[GARAGE] = world.chatty[GARAGE] = False    # not on the broker yet
+    world.run(30)
+    world.connect()                                       # stale retained 'online'
+    world.z2m_reconnects(HOUSE)
+    world.run(45)
+    world.z2m_reconnects(GARAGE)
+    world.run(LINK_DOWN_GRACE + 60)
+    assert world.coords[GARAGE].states["status"] == "online"
+    assert ("bridgeOffline", GARAGE) not in world.events
+    assert ("bridgeOnline", GARAGE) not in world.events
+    assert not _lines(logs, "not answering")
+    assert world.errors("lamp", "leak", "shed", "plug") == \
+        {"lamp": "", "leak": "", "shed": "", "plug": ""}
+    assert len(logs.at("WARNING")) == 1, logs.event       # the disconnect itself
     _no_errors(logs)
 
 

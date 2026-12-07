@@ -13,7 +13,7 @@ import pytest
 
 @pytest.mark.parametrize("val255,expected", [
     (0,   0),
-    (1,   0),     # rounds down to 0
+    (1,   1),     # a lit lamp at its lowest is 1, never 0 (deep review 07-12-2026)
     (127, 50),    # round(49.8) = 50 — v1.9.23: readback matches the set level
     (128, 50),    # round(50.2) = 50
     (252, 99),    # round(98.8) = 99
@@ -67,9 +67,10 @@ def test_mireds_kelvin_round_trip(plugin_mod):
 
 
 def test_mireds_kelvin_zero_guard(plugin_mod):
-    """Divide-by-zero must not raise."""
+    """Divide-by-zero must not raise. A reading of 0 mireds is no reading, so
+    it gives None rather than 1,000,000 K (deep review 07-12-2026)."""
     assert plugin_mod._kelvin_to_mireds(0) == 1_000_000
-    assert plugin_mod._mireds_to_kelvin(0) == 1_000_000
+    assert plugin_mod._mireds_to_kelvin(0) is None
 
 
 # ── HS -> RGB ────────────────────────────────────────────────────────────────
@@ -103,9 +104,9 @@ def test_xy_to_rgb_returns_three_ints(plugin_mod):
 
 
 def test_xy_to_rgb_handles_zero_y(plugin_mod):
-    # Should not raise on division by y=0 (the fallback branch)
-    r, g, b = plugin_mod._xy_to_rgb(0.3, 0.0)
-    assert all(0 <= c <= 100 for c in (r, g, b))
+    # Must not raise on division by y=0, and y=0 is no colour at all, so it
+    # gives None rather than a made-up one (deep review 07-12-2026).
+    assert plugin_mod._xy_to_rgb(0.3, 0.0) is None
 
 
 # ── _flatten_features / _iter_features ───────────────────────────────────────

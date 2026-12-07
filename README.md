@@ -2,7 +2,7 @@
 
 **Bring your Zigbee lights, plugs, sensors, blinds, locks and radiator valves into Indigo, through zigbee2mqtt.**
 
-**Version:** 2.20.7 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
+**Version:** 2.20.8 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
 
 **[Read the full guide](https://highsteads.github.io/Zigbee2MQTTBridge/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -58,6 +58,8 @@ The [full guide](https://highsteads.github.io/Zigbee2MQTTBridge/) goes through e
 
 ## What's new
 
+**v2.20.8** — The second batch of fixes from the full review, about commands and what a device shows. Zigbee locks now work with Indigo's Lock and Unlock, the typed actions say when a command did not go, and a command to a device that reads offline is still sent with one warning that it may not arrive. Status requests only ever read, a light at its lowest level no longer shows off, and unknown readings no longer change what a device shows. The coordinator gains three states that record only device announcements, for scripts that deal with power cuts. The full list is in the changelog.
+
 **v2.20.7** — The first batch of fixes from a full review, all about knowing when a zigbee2mqtt bridge can really be heard. After a broker restart, bridge down now stays until each bridge is heard from again, and a zigbee2mqtt that has stopped behind a stale "online" is caught by a health check, so its coordinator reads not answering. Empty availability messages no longer turn devices red, split-out devices follow the errors of the device they come from, and Zigbee2MQTT Bridge Needs a Restart no longer fires at every start. The full list is in the changelog.
 
 **v2.20.6** — Two fixes to the firmware update menu. With nothing waiting, the device list used a blank entry, which Indigo refuses: it logged "UI dynamic list function returned illegal ID string". And a device that reports no firmware version at all, which cannot take an update, is no longer offered in that list or announced in the Event Log as having an update available.
@@ -65,8 +67,6 @@ The [full guide](https://highsteads.github.io/Zigbee2MQTTBridge/) goes through e
 **v2.20.5** — Housekeeping only: nothing changes in how the plugin works. The long version history at the top of plugin.py now lives only in the changelog.
 
 **v2.20.4** — A battery sensor that reports itself as mains powered, such as the Third Reality temperature and humidity sensor, no longer has its battery reading labelled "Mains". It reads "Not reported yet" until the sensor sends its first battery figure.
-
-**v2.20.3** — A new device whose first set-up attempt fails is no longer created as a repeater; the plugin waits until zigbee2mqtt has finished.
 
 Earlier versions, and the full notes for each, are in the [version history](docs/changelog.md).
 

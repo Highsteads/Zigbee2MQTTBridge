@@ -7,6 +7,24 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.20.8 — 7 December 2026
+
+The second batch of fixes from the full review, about commands and what a device shows.
+
+- Zigbee locks now show as locks, and Indigo's Lock and Unlock work on them, sending the lock's own words from zigbee2mqtt. A lock made before this version picks this up when the plugin starts.
+- Set Colour Temperature, Set Brightness / Position and Set Cover Position now say so when a command did not go, like every other command, and their windows check the numbers when you save.
+- A command to a device that zigbee2mqtt reports offline, or through a zigbee2mqtt that is not answering, is still sent, and the Event Log now says once per outage that it may not arrive.
+- A command caught by the broker link dropping now says it may still go, rather than FAILED.
+- Send Status Request and Refresh Device State only ever read, and only what the device can be read for, so a sensor or repeater is no longer asked for a state it does not have. They now work on switch channels too.
+- Raising or lowering a valve's setpoint before the valve has reported one is refused with a warning, rather than worked out from zero. Valves now drive Indigo's heating indicator from their running state.
+- A light at its lowest level now shows on at 1%, not off.
+- An unknown or nonsense reading (an unknown on/off, a brightness with no on/off, a colour of xy 0,0, a colour temperature of 0) no longer changes what a device shows, and white-only bulbs no longer get red, green and blue levels.
+- The coordinator has three new states: Last Announced Device, Last Announcement Time and Recent Announcements. They change only when a device announces itself, so a trigger on Zigbee Device Announced Itself can read which device it was even if another event follows at once. Each recent entry says whether the device was on before it announced.
+- After a broker restart, a zigbee2mqtt is asked twice before it is called not answering.
+- No more "0 device(s) marked" warning at start for a topic prefix that has no devices.
+
+Toggle and Brighten/Dim By still work from the state Indigo holds: zigbee2mqtt's own toggle and step commands fail on some devices, and a device's description cannot tell which.
+
 ## 2.20.7 — 7 December 2026
 
 The first batch of fixes from a full review of the plugin. They are all about knowing when a zigbee2mqtt bridge can really be heard.

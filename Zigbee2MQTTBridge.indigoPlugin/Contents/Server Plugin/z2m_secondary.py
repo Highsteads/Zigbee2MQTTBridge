@@ -22,6 +22,7 @@ from datetime import datetime
 
 import z2m_helpers
 from z2m_detection import _switch_layout
+from z2m_helpers import _on_off_word
 
 try:
     import indigo  # noqa: F401  — injected by the plugin host at runtime
@@ -320,10 +321,12 @@ class SecondaryDevicesMixin:
         for key, raw in payload.items():
             if not (isinstance(key, str) and key.startswith("state_")) or raw is None:
                 continue
+            on = _on_off_word(raw)
+            if on is None:
+                continue          # not "ON" or "OFF": no reading (deep review U2)
             channel = self._live_secondary(dev, CHANNEL_PREFIX + key[len("state_"):])
             if channel is None:
                 continue
-            on = str(raw).upper() == "ON"
             self._apply_updates(channel, [
                 ("onOffState", on, "on" if on else "off"),
                 ("lastUpdate", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),

@@ -131,6 +131,26 @@ def _reconnect(plugin, clock):
 
 # ── 1, 2, 43: retained availability 'online' is not proof of life ───────────
 
+def test_live_online_availability_leaves_bridge_down_to_the_link_check(plugin, house,
+                                                                      clock, logs):
+    """P1-N2: when zigbee2mqtt restarts it republishes every device's
+    availability live. "online" on a "bridge down" device must not lift the
+    mark with a "back online" line per device: the link check lifts it, one
+    line per bridge (finding 51)."""
+    _lose_broker_past_the_grace(plugin, clock)
+    assert house["shed"].errorState == LINK
+    _reconnect(plugin, clock)
+    logs.event.clear()
+    plugin._process_availability("Shed", {"state": "online"}, prefix=GARAGE)
+    assert house["shed"].errorState == LINK
+    assert not logs.event, logs.event
+    _send(plugin, f"{GARAGE}/Shed/availability", {"state": "online"})
+    _check(plugin, clock, 5)
+    assert not house["shed"].errorState
+    assert not logs.event_has("back online"), logs.event
+    assert len([m for _lvl, m in logs.event if "reachable again" in m]) == 1, logs.event
+
+
 def test_retained_online_availability_leaves_bridge_down_alone(plugin, house, clock, logs):
     _lose_broker_past_the_grace(plugin, clock)
     assert house["shed"].errorState == LINK
@@ -254,6 +274,10 @@ def test_an_unconfirmed_bridge_is_probed_and_judged(plugin, house, clock, logs):
     assert f"{GARAGE}/bridge/request/health_check" in house["client"].published
     assert f"{HOUSE}/bridge/request/health_check" not in house["client"].published
     _check(plugin, clock, PROBE_ANSWER_WAIT)
+    assert house["client"].published.count(f"{GARAGE}/bridge/request/health_check") == 2, \
+        "the first check after a connect is asked once more (P1-N1)"
+    assert house[f"coord_{GARAGE}"].states["status"] != "not answering"
+    _check(plugin, clock, PROBE_ANSWER_WAIT)
     assert house[f"coord_{GARAGE}"].states["status"] == "not answering"
     assert ("bridgeOffline", GARAGE) in house["events"]
     assert logs.event_has("not answering", level="WARNING")
@@ -269,6 +293,60 @@ def test_an_answer_settles_it_quietly(plugin, house, clock, logs):
     assert house[f"coord_{GARAGE}"].states["status"] == "online"
     assert not logs.event
     assert not house["events"]
+
+
+def test_a_bridge_slow_to_reconnect_after_a_broker_restart_is_not_called_dead(
+        plugin, house, clock, logs):
+    """P1-N1: zigbee2mqtt reconnects to a restarted broker more than 30 s
+    after the plugin. The first check goes unanswered; the second is answered,
+    so no "not answering", no Went Offline and no Came Online."""
+    _send(plugin, f"{GARAGE}/bridge/state", {"state": "online"}, retain=True)
+    _check(plugin, clock, 5)
+    _check(plugin, clock, PROBE_ANSWER_WAIT)
+    assert house["client"].published.count(f"{GARAGE}/bridge/request/health_check") == 2
+    _send(plugin, f"{GARAGE}/bridge/response/health_check", {"status": "ok"})
+    _check(plugin, clock, PROBE_ANSWER_WAIT + 5)
+    assert house[f"coord_{GARAGE}"].states["status"] == "online"
+    assert not house["events"], house["events"]
+    assert not [m for _lvl, m in logs.event
+                if "not answering" in m or "came back online" in m], logs.event
+
+
+def test_only_the_first_check_after_a_connect_is_asked_again(plugin, house, clock, logs):
+    """A bridge that answered once since the connection and later goes quiet
+    is judged on one unanswered check, as before."""
+    _send(plugin, f"{GARAGE}/bridge/state", {"state": "online"}, retain=True)
+    _check(plugin, clock, 5)
+    _send(plugin, f"{GARAGE}/bridge/response/health_check", {"status": "ok"})
+    asked = house["client"].published.count(f"{GARAGE}/bridge/request/health_check")
+    for _ in range(12):                       # quiet for the silence limit
+        _send(plugin, f"{HOUSE}/Plug", {"state": "ON"})
+        _check(plugin, clock, 30)
+    assert house["client"].published.count(f"{GARAGE}/bridge/request/health_check") \
+        == asked + 1, "one quiet check"
+    _send(plugin, f"{HOUSE}/Plug", {"state": "ON"})
+    _check(plugin, clock, PROBE_ANSWER_WAIT)
+    assert house[f"coord_{GARAGE}"].states["status"] == "not answering"
+    assert house["client"].published.count(f"{GARAGE}/bridge/request/health_check") \
+        == asked + 1, "no second ask for a quiet check"
+
+
+def test_a_new_connection_gives_the_first_check_its_second_ask_again(plugin, house,
+                                                                     clock):
+    _send(plugin, f"{GARAGE}/bridge/state", {"state": "online"}, retain=True)
+    _check(plugin, clock, 5)
+    _check(plugin, clock, PROBE_ANSWER_WAIT)
+    _check(plugin, clock, PROBE_ANSWER_WAIT)
+    assert house[f"coord_{GARAGE}"].states["status"] == "not answering"
+    plugin.mqtt_connected = False
+    _check(plugin, clock, 5)
+    _reconnect(plugin, clock)
+    before = house["client"].published.count(f"{GARAGE}/bridge/request/health_check")
+    _send(plugin, f"{GARAGE}/bridge/state", {"state": "online"}, retain=True)
+    _check(plugin, clock, 5)
+    _check(plugin, clock, PROBE_ANSWER_WAIT)
+    assert house["client"].published.count(f"{GARAGE}/bridge/request/health_check") \
+        == before + 2, "the prompt check and its second ask, on the new connection"
 
 
 def test_a_quiet_bridge_is_probed_after_the_silence_limit(plugin, house, clock):
@@ -301,6 +379,7 @@ def test_connection_test_names_a_bridge_that_does_not_answer(plugin, house, cloc
     _send(plugin, f"{GARAGE}/bridge/state", {"state": "online"}, retain=True)
     _check(plugin, clock, 5)
     _check(plugin, clock, PROBE_ANSWER_WAIT)
+    _check(plugin, clock, PROBE_ANSWER_WAIT)        # asked once more first (P1-N1)
     failed = _connection_test_failures(plugin, monkeypatch)
     assert any(f"bridge '{GARAGE}' does not answer a health check" in m
                for m in failed), failed
@@ -347,6 +426,41 @@ def test_devices_on_a_dropped_prefix_are_marked_after_the_grace(plugin, house, c
     assert not house["plug"].errorState
 
 
+def test_a_dropped_prefix_with_only_a_coordinator_says_nothing(plugin, house, clock,
+                                                               logs):
+    """P1-N8: a coordinator left for a prefix no longer in the settings gave
+    "Cannot hear ... 0 device(s) marked" as a WARNING at every start."""
+    plugin.friendly_name_map.pop((GARAGE, "Shed"))       # nothing routed there
+    plugin.pluginPrefs["mqtt_garage_topic_prefix"] = ""
+    _check(plugin, clock)
+    _check(plugin, clock, LINK_DOWN_GRACE + 1)
+    _check(plugin, clock, 600)
+    assert house[f"coord_{GARAGE}"].states["mqttConnected"] is False
+    assert not logs.event_has("Cannot hear"), logs.event
+    assert not logs.event_has("0 device(s)"), logs.event
+
+
+def test_a_bridge_with_only_a_coordinator_going_down_says_no_marking_line(
+        plugin, house, clock, logs):
+    """The same for a configured bridge with no devices routed through it."""
+    plugin.friendly_name_map.pop((GARAGE, "Shed"))
+    _send(plugin, f"{GARAGE}/bridge/state", {"state": "offline"})
+    _check(plugin, clock, LINK_DOWN_GRACE + 1)
+    assert not logs.event_has("Cannot hear"), logs.event
+
+
+def test_the_first_device_routed_to_a_dead_bridge_is_announced(plugin, house, clock,
+                                                              logs):
+    shed = plugin.friendly_name_map.pop((GARAGE, "Shed"))
+    _send(plugin, f"{GARAGE}/bridge/state", {"state": "offline"})
+    _check(plugin, clock, LINK_DOWN_GRACE + 1)
+    plugin.friendly_name_map[(GARAGE, "Shed")] = shed
+    _check(plugin, clock, 5)
+    assert house["shed"].errorState == LINK
+    lines = [m for lvl, m in logs.event if lvl == "WARNING" and "Cannot hear" in m]
+    assert len(lines) == 1 and "1 device(s) marked" in lines[0], logs.event
+
+
 # ── 55: sleep ───────────────────────────────────────────────────────────────
 
 def test_no_outage_is_announced_between_sleep_and_wake(plugin, house, clock, logs,
@@ -374,6 +488,28 @@ def test_a_wedge_marks_once_the_probe_echo_is_missing(plugin, house, clock, logs
     assert house["shed"].errorState == LINK and house["leak"].errorState == LINK
     assert logs.event_has("gone silent", level="WARNING")
     assert house[f"coord_{HOUSE}"].states["mqttConnected"] is False
+
+
+def test_a_check_whose_echo_is_not_back_is_left_to_the_wedge_check(plugin, house,
+                                                                   clock):
+    """P1-N3: a health check whose own echo has not come back proves nothing
+    about zigbee2mqtt, only that the connection may be wedged. While a newer
+    probe keeps the wedge check from deciding, the bridges must not be called
+    "not answering" (and Went Offline fired) on the strength of it."""
+    _send(plugin, f"{GARAGE}/Shed", {"state": "ON"})       # both heard since connecting
+    _send(plugin, f"{HOUSE}/Plug", {"state": "ON"})
+    sent = []
+    plugin.mqtt_client.publish = \
+        lambda topic, payload=None, qos=0, **kw: (sent.append(topic),
+                                                  type("_Info", (), {"rc": 0})())[1]
+    _check(plugin, clock, plugin._silence_limit() + 1)      # quiet checks go, no echo
+    assert f"{GARAGE}/bridge/request/health_check" in sent
+    clock.now += PROBE_ANSWER_WAIT + 1
+    plugin._probe_sent_ts = clock.now - 2                   # the watchdog asked just now
+    _check(plugin, clock)
+    for prefix in (HOUSE, GARAGE):
+        assert house[f"coord_{prefix}"].states["status"] != "not answering", prefix
+    assert not [e for e in house["events"] if e[0] == "bridgeOffline"], house["events"]
 
 
 def test_an_echoed_probe_is_no_wedge(plugin, house, clock):

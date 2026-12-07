@@ -1530,6 +1530,26 @@
                 <ControlPageLabel>Last Event Time</ControlPageLabel>
             </State>
 
+            <!-- Deep review 07-12-2026: written only when a device announces
+                 itself, so no other event can overwrite them. recentAnnounces
+                 is JSON: the last ten, newest first, each with the device's
+                 on/off as the plugin held it when the announce arrived. -->
+            <State id="lastAnnounceDevice">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Last Announced Device Changed</TriggerLabel>
+                <ControlPageLabel>Last Announced Device</ControlPageLabel>
+            </State>
+            <State id="lastAnnounceTime">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Last Announcement Time Changed</TriggerLabel>
+                <ControlPageLabel>Last Announcement Time</ControlPageLabel>
+            </State>
+            <State id="recentAnnounces">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Recent Announcements Changed</TriggerLabel>
+                <ControlPageLabel>Recent Announcements</ControlPageLabel>
+            </State>
+
             <!-- v2.13.0: the whole network at a glance. -->
             <State id="offlineDevices">
                 <ValueType>Integer</ValueType>

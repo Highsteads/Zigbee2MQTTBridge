@@ -31,6 +31,9 @@ def _spec(name):
 
 def _published(plugin, monkeypatch):
     out = []
+    # A connected broker that takes everything: a status request is not even
+    # offered to the broker while the plugin knows it is not connected.
+    plugin.mqtt_connected = True
     monkeypatch.setattr(plugin, "_publish", lambda t, p: out.append((t, p)) or True)
     return out
 

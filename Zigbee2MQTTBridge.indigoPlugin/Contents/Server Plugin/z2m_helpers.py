@@ -107,11 +107,16 @@ def _xy_to_rgb(x, y):
     Philips publish for Hue-class bulbs), negatives clamped, scaled so the
     dominant channel saturates (chromaticity-preserving — xy carries no
     brightness), then sRGB gamma-encoded to match what colormath used to report.
+
+    None for y at or below 0 or a negative x: no colour, not a reading. The
+    old fallback turned x = y = 0 into pure green (deep review 07-12-2026).
     """
+    if y <= 0 or x < 0:
+        return None
     z = 1.0 - x - y
     Y = 1.0
-    X = (Y / y) * x if y > 0 else 0
-    Z = (Y / y) * z if y > 0 else 0
+    X = (Y / y) * x
+    Z = (Y / y) * z
     r =  X * 1.656492 - Y * 0.354851 - Z * 0.255038
     g = -X * 0.707196 + Y * 1.655397 + Z * 0.036152
     b =  X * 0.051713 - Y * 0.121364 + Z * 1.011530
@@ -156,8 +161,14 @@ def _brightness_255_to_100(val):
     round() not int() (v1.9.23): truncation made the readback one lower than
     the level just set (50% -> 127 -> 49). The old `>= 99 -> 100` fudge existed
     to make z2m's writable max (254) read as full — rounding does that
-    naturally (254 -> 99.6 -> 100), so it's just a clamp now."""
-    return min(100, round(val / 255 * 100))
+    naturally (254 -> 99.6 -> 100), so it's just a clamp now.
+
+    Any level above 0 is at least 1: zigbee2mqtt's 1 is a lit lamp at its
+    lowest, and rounding it to 0 made the light read off (deep review
+    07-12-2026)."""
+    if val <= 0:
+        return 0
+    return max(1, min(100, round(val / 255 * 100)))
 
 
 def _brightness_100_to_255(val):
@@ -171,8 +182,38 @@ def _kelvin_to_mireds(kelvin):
 
 
 def _mireds_to_kelvin(mireds):
-    """Convert mireds to Kelvin."""
-    return round(1_000_000 / max(1, mireds))
+    """Convert mireds to Kelvin, or None for 0 or less, which is no reading
+    (0 used to become 1,000,000 K)."""
+    if mireds <= 0:
+        return None
+    return round(1_000_000 / mireds)
+
+
+def _on_off_word(raw):
+    """True for "ON", False for "OFF" (any case, spaces ignored), None for
+    anything else.
+
+    A null, an empty string or a word that is neither is no reading: reading
+    it as Off turned a lit light or a powered plug off in Indigo (deep review
+    07-12-2026, U2 and 68).
+    """
+    if not isinstance(raw, str):
+        return None
+    word = raw.strip().upper()
+    if word == "ON":
+        return True
+    if word == "OFF":
+        return False
+    return None
+
+
+def _text_word(raw):
+    """A device's own word for a text state (a blind's or a lock's), or None
+    when it sent no word: a null, a number or an empty string. Storing str()
+    of a null showed the word 'none' (deep review 07-12-2026, finding 68)."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    return raw.strip()
 
 
 def _format_last_seen(raw):

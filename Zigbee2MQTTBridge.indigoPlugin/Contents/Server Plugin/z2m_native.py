@@ -203,6 +203,9 @@ class NativeAttributesMixin:
     _V213_COORDINATOR_STATES = ("offlineDevices", "missingRouters", "lastBackup")
     # v2.18.0: whether the plugin is connected to the MQTT broker.
     _V218_COORDINATOR_STATES = ("mqttConnected",)
+    # Deep review 07-12-2026 (findings 9, 42, 97): announce-only states.
+    _ANNOUNCE_COORDINATOR_STATES = ("lastAnnounceDevice", "lastAnnounceTime",
+                                    "recentAnnounces")
 
     def _refresh_state_list_if_missing(self, dev, required_keys):
         """Re-register the device's state list when a declared state is absent.

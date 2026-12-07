@@ -20,10 +20,13 @@ try:
 except ImportError:
     indigo = None
 
+import time
+
 from z2m_constants import DEVICE_FOLDER_NAME
 from z2m_helpers import (
     _availability_state, _brightness_255_to_100, _hs_to_rgb, _iter_features,
-    _mireds_to_kelvin, _alarm_bool, _payload_bool, _xy_to_rgb,
+    _mireds_to_kelvin, _alarm_bool, _on_off_word, _payload_bool, _text_word,
+    _xy_to_rgb,
 )
 from z2m_link_health import LINK_ERROR, OFFLINE_ERROR
 
@@ -159,8 +162,14 @@ class StateProcessingMixin:
                     dev.setErrorStateOnServer(None)
                     log(f"{dev.name}: back online")
                     self._follow_parent(dev, None)
+                    # Its on/off is from before the outage for a moment yet
+                    # (onBefore in recentAnnounces, findings 9, 42 and 97).
+                    with self.maps_lock:
+                        self._error_lifted_at[dev.id] = time.time()
                 with self.maps_lock:
                     self._offline_marked.pop(dev.id, None)
+                    # A command in its next outage is warned about again (54).
+                    self._offline_cmd_warned.discard(("device", dev.id))
             else:
                 if error != OFFLINE_ERROR:
                     with self.maps_lock:
@@ -338,19 +347,38 @@ class StateProcessingMixin:
         """Update z2mLight device states from MQTT payload."""
         has_ct  = getattr(dev, "supportsWhiteTemperature", False)
         has_col = getattr(dev, "supportsColor", False)
+        # supportsColor is also on for a white-only bulb (it is Indigo's
+        # prerequisite for white temperature), so red, green and blue go only
+        # to a bulb with RGB (deep review 07-12-2026, finding 66).
+        has_rgb = getattr(dev, "supportsRGB", False)
 
         updates = []
 
-        if "state" in payload:
-            updates.append(("onOffState", str(payload["state"]).upper() == "ON"))
+        # "ON" or "OFF" only: a null or any other word is no reading, and
+        # leaves the light as it was (U2 and 68).
+        state = _on_off_word(payload.get("state")) if "state" in payload else None
+        if state is not None:
+            updates.append(("onOffState", state))
 
         # Each numeric block is guarded so one malformed field (a non-numeric or
         # null value from a flaky device) is skipped rather than raising and dropping
         # the WHOLE update batch (the exception otherwise propagates to runConcurrentThread).
         if "brightness" in payload:
             try:
-                is_on = str(payload.get("state", "ON")).upper() == "ON"
-                level = _brightness_255_to_100(int(payload["brightness"])) if is_on else 0
+                raw = int(payload["brightness"])
+            except (ValueError, TypeError):
+                raw = None
+            # Without an on/off word in the same message the light is as Indigo
+            # last heard it: a level report alone never turns it on (67).
+            is_on = state if state is not None else bool(dev.onState)
+            if raw is None or raw < 0:
+                pass                      # no reading
+            elif not is_on:
+                if state is False:
+                    updates.append(("brightnessLevel", 0))
+            else:
+                # 1 is a lit lamp at its lowest and reads 1, never 0 (12 and 31).
+                level = _brightness_255_to_100(raw)
                 updates.append(("brightnessLevel", level))
                 # Keep the two native states consistent: a dimmer at 0 brightness is
                 # OFF in Indigo's model. Some bulbs briefly publish {"state":"ON",
@@ -359,14 +387,13 @@ class StateProcessingMixin:
                 # state-derived onOffState above (updates apply in order).
                 if level == 0:
                     updates.append(("onOffState", False))
-            except (ValueError, TypeError):
-                pass
 
         if has_ct and "color_temp" in payload and payload["color_temp"] is not None:
             try:
                 kelvin = _mireds_to_kelvin(int(payload["color_temp"]))
-                updates.append(("whiteTemperature", kelvin))
-                updates.append(("colorTemp", kelvin, f"{kelvin} K"))
+                if kelvin is not None:    # 0 mireds is no reading (150)
+                    updates.append(("whiteTemperature", kelvin))
+                    updates.append(("colorTemp", kelvin, f"{kelvin} K"))
             except (ValueError, TypeError):
                 pass
 
@@ -380,13 +407,16 @@ class StateProcessingMixin:
             elif cm in ("xy", "hs"):
                 updates.append(("colorMode", "color_rgb", "Color"))
 
-        if has_col:
+        if has_rgb:
             color = payload.get("color", {})
             if isinstance(color, dict):
                 try:
                     if "x" in color and "y" in color:
-                        r, g, b = _xy_to_rgb(float(color["x"]), float(color["y"]))
-                        updates.extend([("redLevel", r), ("greenLevel", g), ("blueLevel", b)])
+                        rgb = _xy_to_rgb(float(color["x"]), float(color["y"]))
+                        if rgb is not None:   # x = y = 0 is no colour (150)
+                            r, g, b = rgb
+                            updates.extend([("redLevel", r), ("greenLevel", g),
+                                            ("blueLevel", b)])
                     elif "hue" in color and "saturation" in color:
                         r, g, b = _hs_to_rgb(float(color["hue"]), float(color["saturation"]))
                         updates.extend([("redLevel", r), ("greenLevel", g), ("blueLevel", b)])
@@ -411,8 +441,10 @@ class StateProcessingMixin:
         key = self._relay_state_key(dev)
         if key not in payload:
             key = "state"
-        if key in payload:
-            updates.append(("onOffState", str(payload[key]).upper() == "ON"))
+        # "ON" or "OFF" only: a null or any other word leaves it as it was (U2).
+        state = _on_off_word(payload.get(key)) if key in payload else None
+        if state is not None:
+            updates.append(("onOffState", state))
 
         if "power" in payload:
             try:
@@ -1006,8 +1038,11 @@ class StateProcessingMixin:
         """Update z2mCover device states from MQTT payload."""
         updates = []
 
-        if "state" in payload:
-            state_str = str(payload["state"]).upper()
+        # A null, a number or an empty string is no word: nothing is written,
+        # where str() used to store the word "none" (68).
+        word = _text_word(payload.get("state")) if "state" in payload else None
+        if word is not None:
+            state_str = word.upper()
             updates.append(("coverState", state_str.lower(), state_str.capitalize()))
             if state_str == "OPEN":
                 updates.append(("onOffState", True, "Open"))
@@ -1061,8 +1096,9 @@ class StateProcessingMixin:
             elif token in ("UNLOCK", "UNLOCKED", "OFF"):
                 locked = False
 
-        if "lock_state" in payload:
-            ls = str(payload["lock_state"]).strip().lower()
+        ls = _text_word(payload.get("lock_state")) if "lock_state" in payload else None
+        if ls is not None:            # a null is no reading, not "none" (68)
+            ls = ls.lower()
             updates.append(("lockState", ls))
             if ls == "locked":
                 locked = True
@@ -1106,8 +1142,11 @@ class StateProcessingMixin:
             except (ValueError, TypeError):
                 pass
 
-        setpoint_raw = payload.get("current_heating_setpoint",
-                                   payload.get("occupied_heating_setpoint"))
+        # The first of the two keys that holds a value: a TRV may send a null
+        # under one and the reading under the other (68).
+        setpoint_raw = payload.get("current_heating_setpoint")
+        if setpoint_raw is None:
+            setpoint_raw = payload.get("occupied_heating_setpoint")
         if setpoint_raw is not None:
             try:
                 sp = round(float(setpoint_raw), 1)
@@ -1124,8 +1163,17 @@ class StateProcessingMixin:
                 updates.append(("hvacOperationMode", hvac))
 
         if "running_state" in payload:
-            updates.append(("runningState",
-                            str(payload["running_state"]).strip().lower()))
+            running = _text_word(payload["running_state"])
+            if running is not None:
+                running = running.lower()
+                updates.append(("runningState", running))
+                # Indigo's own heater state, which the client, control pages
+                # and Heater Is On triggers read (69). Only the two words that
+                # say whether the valve calls for heat; the state exists only
+                # once the device has ShowCoolHeatEquipmentStateUI.
+                if (running in ("heat", "idle")
+                        and dev.pluginProps.get("ShowCoolHeatEquipmentStateUI", False)):
+                    updates.append(("hvacHeaterIsOn", running == "heat"))
 
         if "position" in payload:
             try:

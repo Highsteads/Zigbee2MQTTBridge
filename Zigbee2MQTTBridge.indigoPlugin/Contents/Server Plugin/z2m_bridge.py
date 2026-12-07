@@ -20,7 +20,9 @@ try:
 except ImportError:
     indigo = None
 
+import json
 import math
+import time
 from datetime import datetime
 
 from z2m_constants import DEVICE_FOLDER_NAME, PROBE_ANSWER_WAIT
@@ -28,6 +30,18 @@ from z2m_detection import _interview_unfinished
 from z2m_helpers import _availability_state
 from z2m_link_health import LINK_ERROR, NOT_ANSWERING, OFFLINE_ERROR
 from z2m_secondary import is_secondary
+
+# The coordinator's announce-only states (deep review 07-12-2026, findings 9,
+# 42 and 97). Zigbee_Power_Cycle_Watch.py reads them, so the state names and
+# the shape of a recentAnnounces entry are fixed.
+ANNOUNCE_KEEP      = 10        # entries in recentAnnounces, newest first
+ANNOUNCE_MAX_AGE   = 15 * 60   # seconds: older entries go when one is added
+# A device whose "offline" or "bridge down" was lifted this many seconds or
+# less before its announce still holds the on/off it had before the outage.
+ANNOUNCE_AFTER_LIFT = 30
+# The device types whose on/off a power cut can change by itself.
+ANNOUNCE_SWITCHED  = ("z2mLight", "z2mRelay")
+ANNOUNCE_STAMP     = "%Y-%m-%d %H:%M:%S"
 
 
 # `log` is a LATE-BOUND delegate, deliberately not `from z2m_helpers import log`.
@@ -867,10 +881,17 @@ class BridgeMixin:
             return
 
         etype = payload.get("type")
-        data  = payload.get("data") or {}
+        data  = payload.get("data")
+        if not isinstance(data, dict):
+            data = {}
         name  = (data.get("friendly_name") or data.get("ieee_address") or "unknown")
 
         event_id = self._EVENT_TYPE_MAP.get(etype)
+        announced = None
+        if event_id == "deviceAnnounced":
+            # First, before anything that follows the announce can change the
+            # device's on/off (findings 9, 42 and 97).
+            announced = self._note_announce(prefix, name, data)
         if etype == "device_interview":
             status   = str(data.get("status", "")).lower()
             event_id = self._INTERVIEW_STATUS_MAP.get(status)
@@ -900,21 +921,28 @@ class BridgeMixin:
             else:
                 log(f"Zigbee device '{name}' {verb} ({prefix})")
 
-        self._fire_event(event_id, prefix, name)
+        if announced is None:
+            self._fire_event(event_id, prefix, name)
+        else:
+            when, states = announced
+            self._fire_event(event_id, prefix, name, extra_states=states, when=when)
 
-    def _fire_event(self, event_id, prefix, device_name):
+    def _fire_event(self, event_id, prefix, device_name, extra_states=None, when=None):
         """Record the event on the coordinator, then execute matching triggers.
 
         The coordinator states are written FIRST so a trigger's own actions can
         read the device name straight out of them — plugin events carry no
-        payload of their own.
+        payload of their own. extra_states (an announce's own states) go in
+        the same write, and `when` is the moment the event was handled.
         """
+        when = time.time() if when is None else when
         try:
             self._update_coordinator(
                 prefix,
                 lastEvent=event_id,
                 lastEventDevice=device_name,
-                lastEventTime=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                lastEventTime=datetime.fromtimestamp(when).strftime(ANNOUNCE_STAMP),
+                **(extra_states or {}),
             )
         except Exception as e:
             self.exception_handler(e, log_failing_statement=True,
@@ -930,6 +958,109 @@ class BridgeMixin:
             except Exception as e:
                 self.exception_handler(e, log_failing_statement=True,
                                        context=f"executing trigger for {event_id}")
+
+    # ── announces on the coordinator (deep review 07-12-2026) ────────────────
+    # Findings 9, 42 and 97. lastEvent* is one slot every event shares, so by
+    # the time an announce trigger's script read lastEventDevice it could hold
+    # another event's device, and nothing said whether a lamp that announced
+    # had been on before it lost power. lastAnnounceDevice, lastAnnounceTime
+    # and recentAnnounces are written only for an announce, in the same state
+    # write as lastEvent*, before the trigger fires.
+
+    def _note_announce(self, prefix, name, data):
+        """(when, states) for an announce, or None if they could not be made,
+        so the event still fires with lastEvent* alone."""
+        try:
+            when = time.time()
+            on_before = self._on_before_announce(prefix, data, when)
+            return when, self._announce_states(prefix, name, when, on_before)
+        except Exception as e:
+            self.exception_handler(e, log_failing_statement=True,
+                                   context=f"announce states for '{name}'")
+            return None
+
+    def _on_before_announce(self, prefix, data, when):
+        """The announcing device's on/off as the plugin holds it when the
+        announce arrives: True or False, or None when that is not a current
+        on/off - no Indigo device on this bridge, a device that is not a light
+        or switch, one that read offline or in error, or one only just back
+        from an outage."""
+        fname = data.get("friendly_name")
+        ieee  = data.get("ieee_address")
+        dev_id = None
+        by_address = False
+        with self.maps_lock:
+            if isinstance(fname, str) and fname:
+                dev_id = self.friendly_name_map.get((prefix, fname))
+            if dev_id is None and isinstance(ieee, str) and ieee:
+                dev_id = self.ieee_map.get(ieee)   # renamed in zigbee2mqtt
+                by_address = True
+        if dev_id is None:
+            return None
+        try:
+            dev = indigo.devices[dev_id]
+        except KeyError:
+            return None
+        if by_address and self._device_prefix(dev) != prefix:
+            return None   # the same address on another bridge is another radio
+        if dev.deviceTypeId not in ANNOUNCE_SWITCHED:
+            return None
+        if getattr(dev, "errorState", "") or dev.states.get("availability") == "offline":
+            return None
+        with self.maps_lock:
+            lifted = self._error_lifted_at.get(dev.id)
+        if lifted is not None and when - lifted <= ANNOUNCE_AFTER_LIFT:
+            return None
+        on = dev.states.get("onOffState")
+        return on if isinstance(on, bool) else None
+
+    def _announce_states(self, prefix, name, when, on_before):
+        """The three states for one announce. recentAnnounces is JSON: newest
+        first, at most ANNOUNCE_KEEP entries, none older than ANNOUNCE_MAX_AGE.
+        Age is judged on epoch seconds, never on the local stamps, which run
+        backwards across the October clock change."""
+        stamp = datetime.fromtimestamp(when).strftime(ANNOUNCE_STAMP)
+        if prefix not in self._recent_announces:
+            self._recent_announces[prefix] = self._stored_announces(prefix, when)
+        kept = [e for e in self._recent_announces[prefix]
+                if abs(when - e["epoch"]) <= ANNOUNCE_MAX_AGE]
+        entries = ([{"device": name, "time": stamp, "epoch": round(float(when), 3),
+                     "onBefore": on_before}] + kept)[:ANNOUNCE_KEEP]
+        self._recent_announces[prefix] = entries
+        return {"lastAnnounceDevice": name, "lastAnnounceTime": stamp,
+                "recentAnnounces": json.dumps(entries)}
+
+    def _stored_announces(self, prefix, when):
+        """recentAnnounces as the coordinator holds it, so a restart keeps the
+        list. An entry that will not read is dropped, never guessed at."""
+        with self.maps_lock:
+            dev_id = self.coordinator_map.get(prefix)
+        if dev_id is None:
+            return []
+        try:
+            raw = indigo.devices[dev_id].states.get("recentAnnounces", "")
+            stored = json.loads(raw) if raw else []
+        except (KeyError, TypeError, ValueError):
+            return []
+        if not isinstance(stored, list):
+            return []
+        entries = []
+        for item in stored:
+            if not isinstance(item, dict):
+                continue
+            device, epoch = item.get("device"), item.get("epoch")
+            if not isinstance(device, str) or not device:
+                continue
+            if isinstance(epoch, bool) or not isinstance(epoch, (int, float)) \
+                    or not math.isfinite(epoch) or abs(when - epoch) > ANNOUNCE_MAX_AGE:
+                continue
+            stamp = item.get("time")
+            if not isinstance(stamp, str):
+                stamp = datetime.fromtimestamp(epoch).strftime(ANNOUNCE_STAMP)
+            on_before = item.get("onBefore")
+            entries.append({"device": device, "time": stamp, "epoch": float(epoch),
+                            "onBefore": on_before if isinstance(on_before, bool) else None})
+        return entries
 
     # ── Trigger lifecycle ────────────────────────────────────────────────────
     # Indigo calls these as a trigger of ours is enabled or disabled.  There is

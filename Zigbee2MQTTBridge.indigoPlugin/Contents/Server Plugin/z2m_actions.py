@@ -20,12 +20,17 @@ except ImportError:
     indigo = None
 
 import json
+import math
 
 from z2m_helpers import _brightness_100_to_255, _kelvin_to_mireds
 from z2m_secondary import CHANNEL_TYPE_ID
 
 # A fade longer than an hour is a mistake, not a fade (v2.13.0).
 FADE_MAX_SECONDS = 3600
+
+# What Set Color Temperature sends, and its dialog accepts (Kelvin).
+KELVIN_MIN = 1000
+KELVIN_MAX = 10000
 
 
 # `log` is a LATE-BOUND delegate, deliberately not `from z2m_helpers import log`.
@@ -85,25 +90,23 @@ class ActionsMixin:
                 f"(its state mirrors availability)", level="WARNING")
             return
 
-        # Locks speak LOCK/UNLOCK, not ON/OFF (v1.10.0). Indigo's lock/unlock
-        # UI arrives here as TurnOn/TurnOff on the relay class.
+        # Locks speak their own words, not ON/OFF (v1.10.0). With IsLockSubType
+        # set, Indigo's Lock and Unlock arrive as kDeviceAction.Lock and Unlock;
+        # On and Off (an older trigger or control page) still lock and unlock.
+        # Locked is on, as in Indigo's own lock example.
         if dev.deviceTypeId == "z2mLock":
-            if cmd == indigo.kDeviceAction.TurnOn:
-                self._publish_cmd(f"{prefix}/{fname}/set", {"state": "LOCK"},
+            key, lock_word, unlock_word = self._lock_words(dev)
+            if cmd == indigo.kDeviceAction.Toggle:
+                cmd = (indigo.kDeviceAction.Unlock if dev.onState
+                       else indigo.kDeviceAction.Lock)
+            if cmd in (indigo.kDeviceAction.Lock, indigo.kDeviceAction.TurnOn):
+                self._publish_cmd(f"{prefix}/{fname}/set", {key: lock_word},
                                   dev, "lock")
-            elif cmd == indigo.kDeviceAction.TurnOff:
-                self._publish_cmd(f"{prefix}/{fname}/set", {"state": "UNLOCK"},
+            elif cmd in (indigo.kDeviceAction.Unlock, indigo.kDeviceAction.TurnOff):
+                self._publish_cmd(f"{prefix}/{fname}/set", {key: unlock_word},
                                   dev, "unlock")
-            elif cmd == indigo.kDeviceAction.Toggle:
-                new_state = "UNLOCK" if dev.onState else "LOCK"
-                self._publish_cmd(f"{prefix}/{fname}/set", {"state": new_state},
-                                  dev, new_state.lower())
             elif cmd == indigo.kDeviceAction.RequestStatus:
-                self._request_state(fname, dev.deviceTypeId, prefix,
-                                    dev_props=dict(dev.pluginProps))
-                # Activity, not an action on the house: a /get simply asks
-                # zigbee2mqtt to resend what it already holds.
-                log_activity(self, f'sent "{dev.name}" status request')
+                self._status_request(dev)
             else:
                 log(f"Unhandled lock action {cmd} for {dev.name}", level="WARNING")
             return
@@ -112,6 +115,32 @@ class ActionsMixin:
         # first channel (2.12.0); everything else keeps "state".
         key = self._relay_state_key(dev) if dev.deviceTypeId == "z2mRelay" else "state"
         self._switch_command(cmd, dev, prefix, fname, key)
+
+    def _lock_words(self, dev):
+        """(payload key, word that locks, word that unlocks) for a lock.
+
+        Read from the lock's own expose: zigbee-herdsman-converters' e.lock()
+        carries a binary state feature whose value_on and value_off are the
+        words that lock takes, under its own property (state_<endpoint> on a
+        lock with endpoints). Until zigbee2mqtt's device list has arrived the
+        usual "state", "LOCK" and "UNLOCK" are used, as before.
+        """
+        ieee = (dev.ownerProps.get("ieee_address") or "").strip()
+        entry = self.bridge_devices.get(ieee) if ieee else None
+        exposes = (((entry or {}).get("definition") or {}).get("exposes")) or []
+        for item in exposes:
+            if not isinstance(item, dict) or item.get("type") != "lock":
+                continue
+            for feat in item.get("features") or []:
+                if not (isinstance(feat, dict) and feat.get("type") == "binary"
+                        and feat.get("name") == "state"):
+                    continue
+                key = feat.get("property") or "state"
+                on, off = feat.get("value_on"), feat.get("value_off")
+                if (isinstance(key, str) and isinstance(on, str) and on
+                        and isinstance(off, str) and off):
+                    return key, on, off
+        return "state", "LOCK", "UNLOCK"
 
     def _switch_command(self, cmd, dev, prefix, fname, key):
         """On / off / toggle / status for one switch, under its own key."""
@@ -124,14 +153,7 @@ class ActionsMixin:
             self._publish_cmd(f"{prefix}/{fname}/set", {key: new_state}, dev,
                               f"toggle -> {new_state.lower()}")
         elif cmd == indigo.kDeviceAction.RequestStatus:
-            if key == "state":
-                self._request_state(fname, dev.deviceTypeId, prefix,
-                                    dev_props=dict(dev.pluginProps))
-            else:
-                self._publish(f"{prefix}/{fname}/get", {key: ""})
-            # Activity, not an action on the house: a /get simply asks
-            # zigbee2mqtt to resend what it already holds.
-            log_activity(self, f'sent "{dev.name}" status request')
+            self._status_request(dev)
         else:
             log(f"Unhandled relay action {cmd} for {dev.name}", level="WARNING")
 
@@ -143,6 +165,16 @@ class ActionsMixin:
         trusting the name copied at creation, which a rename in zigbee2mqtt
         would leave behind.
         """
+        parent, endpoint = self._channel_parent(dev)
+        if parent is None:
+            return
+        fname = parent.pluginProps.get("friendly_name", "")
+        self._switch_command(cmd, dev, self._device_prefix(parent), fname,
+                             f"state_{endpoint}")
+
+    def _channel_parent(self, dev):
+        """(the switch, endpoint) a further channel belongs to, looked up now,
+        or (None, None) after an ERROR saying nothing could be sent."""
         endpoint = (dev.ownerProps.get("channel_endpoint") or "").strip()
         try:
             parent = indigo.devices[int(dev.ownerProps.get("primary_device_id") or 0)]
@@ -151,10 +183,74 @@ class ActionsMixin:
         if parent is None or not endpoint:
             log(f"{dev.name}: cannot find the switch this channel belongs to — "
                 f"nothing sent", level="ERROR")
+            return None, None
+        return parent, endpoint
+
+    def _status_request(self, dev):
+        """Send Status Request and Refresh Device State, whichever route Indigo
+        takes (the device's own class, the universal action or the plugin's
+        own action), so every route follows one rule (deep review 07-12-2026,
+        U3).
+
+        A /get, which reads: nothing is ever set. It asks only for what
+        zigbee2mqtt can read from the device (finding 74), a channel through
+        its switch's current name, and says 'sent' only when the request went
+        (78). A group has no state of its own: it is worked out from its
+        members instead (design point 32).
+        """
+        if dev.deviceTypeId in ("z2mGroupLight", "z2mGroupRelay"):
+            self._seed_group_state(dev, announce=True)
             return
-        fname = parent.pluginProps.get("friendly_name", "")
-        self._switch_command(cmd, dev, self._device_prefix(parent), fname,
-                             f"state_{endpoint}")
+        if dev.deviceTypeId == CHANNEL_TYPE_ID:
+            parent, endpoint = self._channel_parent(dev)
+            if parent is None:
+                return
+            fname   = parent.pluginProps.get("friendly_name", "")
+            prefix  = self._device_prefix(parent)
+            payload = {f"state_{endpoint}": ""}
+        else:
+            fname   = dev.pluginProps.get("friendly_name", "")
+            prefix  = self._device_prefix(dev)
+            payload = self._status_payload(dev)
+        if not payload:
+            log_activity(self, f"{dev.name}: zigbee2mqtt cannot read anything from this "
+                               f"device, which sends its readings by itself, so no "
+                               f"status request was sent")
+            return
+        if not self.mqtt_connected:
+            log_activity(self, f"{dev.name}: status request not sent - not connected "
+                               f"to the MQTT broker")
+            return
+        # Activity, not an action on the house: a /get asks zigbee2mqtt to
+        # read the device and publish what it hears.
+        if self._publish(f"{prefix}/{fname}/get", payload):
+            log_activity(self, f'sent "{dev.name}" status request')
+        else:
+            log_activity(self, f"{dev.name}: status request not sent - the MQTT "
+                               f"broker did not take it")
+
+    def _status_payload(self, dev):
+        """What a status request asks a device for (see _status_request).
+
+        A light, a valve, a switch, a blind and a lock are asked for their own
+        state as before (a valve for its own setpoint key). Anything else is
+        asked for every reading zigbee2mqtt says it can read, which may be
+        none; before the device list has arrived it is asked as before.
+        """
+        props   = dict(dev.pluginProps)
+        type_id = dev.deviceTypeId
+        if type_id in ("z2mLight", "z2mThermostat"):
+            return self._get_payload(type_id, props)
+        if type_id == "z2mRelay":
+            return {self._relay_state_key(dev): ""}
+        if type_id == "z2mLock":
+            return {self._lock_words(dev)[0]: ""}
+        if type_id == "z2mCover":
+            return {"state": ""}
+        readable = self._readable_keys(props)
+        if readable is None:
+            return {"state": ""}
+        return {key: "" for key in readable}
 
     def actionControlDimmer(self, action, dev):
         """Handle dimmer-class device actions (z2mLight, z2mCover and, from
@@ -162,10 +258,10 @@ class ActionsMixin:
         cmd    = action.deviceAction
         # action.deviceAction is a kDeviceAction; kDimmerRelayAction has no
         # RequestStatus (2.17.1 — it raised AttributeError on every action).
-        if (dev.deviceTypeId == "z2mGroupLight"
-                and cmd == indigo.kDeviceAction.RequestStatus):
-            # A group has no state of its own to ask zigbee2mqtt for.
-            self._seed_group_state(dev, announce=True)
+        # A light's status request reached "Unhandled dimmer action" until the
+        # deep review of 07-12-2026; a group is still seeded from its members.
+        if cmd == indigo.kDeviceAction.RequestStatus:
+            self._status_request(dev)
             return
         fname  = dev.pluginProps.get("friendly_name", "")
         prefix = self._device_prefix(dev)
@@ -251,21 +347,14 @@ class ActionsMixin:
         # against all SDK device examples) — NOT actionControlUniversalDevices, which
         # Indigo never calls (the old name left this handler dead; everyday Send Status
         # Request still worked because the class-specific handlers also service it).
-        cmd    = action.deviceAction
-        fname  = dev.pluginProps.get("friendly_name", "")
-        prefix = self._device_prefix(dev)
+        cmd = action.deviceAction
 
-        if (dev.deviceTypeId in ("z2mGroupLight", "z2mGroupRelay")
-                and cmd == indigo.kUniversalAction.RequestStatus):
-            # A group has no state of its own to ask zigbee2mqtt for (2.17.1).
-            self._seed_group_state(dev, announce=True)
-            return
-
-        if cmd == indigo.kUniversalAction.RequestStatus:
-            self._request_state(fname, dev.deviceTypeId, prefix, dev_props=dict(dev.pluginProps))
-        elif cmd == indigo.kUniversalAction.EnergyUpdate:
-            # Re-poll rather than invent a value — z2m answers on the state topic.
-            self._request_state(fname, dev.deviceTypeId, prefix, dev_props=dict(dev.pluginProps))
+        if cmd in (indigo.kUniversalAction.RequestStatus,
+                   indigo.kUniversalAction.EnergyUpdate):
+            # One rule with the class route (U3): a channel through its switch,
+            # a two-gang switch by its first channel, a group from its members
+            # (2.17.1). An energy update re-asks rather than invents a value.
+            self._status_request(dev)
         elif cmd == indigo.kUniversalAction.EnergyReset:
             # The kWh counter lives on the Zigbee device and cannot be reset
             # from here, so rebase Indigo's accumulator against the current
@@ -288,9 +377,10 @@ class ActionsMixin:
         """Handle sensor-class device actions.
 
         z2m sensors are read-only — the network does not accept commands back
-        to them — so the only meaningful action is RequestStatus, which we
-        service by re-publishing the /get topic so z2mqtt resends the
-        retained payload. Implementing this method silences the
+        to them — so the only meaningful action is RequestStatus: a /get that
+        asks zigbee2mqtt to read the device now, for whatever it can read
+        (often nothing: most sensors send their readings by themselves, and a
+        battery sensor is usually asleep). Implementing this method silences the
         'plugin does not define method actionControlSensor' error that
         Indigo logs whenever any Send Status Request (or similar) action
         is fired against a z2m sensor device.
@@ -300,15 +390,10 @@ class ActionsMixin:
         25-05-2026: passing action.deviceAction raises
         "'SensorAction' object has no attribute 'deviceAction'".
         """
-        cmd    = action.sensorAction
-        fname  = dev.pluginProps.get("friendly_name", "")
-        prefix = self._device_prefix(dev)
+        cmd = action.sensorAction
 
         if cmd == indigo.kSensorAction.RequestStatus:
-            self._request_state(fname, dev.deviceTypeId, prefix, dev_props=dict(dev.pluginProps))
-            # Activity, not an action on the house: a /get simply asks
-            # zigbee2mqtt to resend what it already holds.
-            log_activity(self, f'sent "{dev.name}" status request')
+            self._status_request(dev)
         else:
             log(f"Unhandled sensor action {cmd} for {dev.name} "
                 f"(sensors are read-only)", level="WARNING")
@@ -327,10 +412,14 @@ class ActionsMixin:
         sp_key = dev.pluginProps.get("setpoint_key", "current_heating_setpoint")
 
         def _current_setpoint():
+            """The setpoint the valve last reported, or None when it has not
+            reported a real one (absent, 0, not a number). A step from a
+            made-up 0 sent about 1 degree (deep review 07-12-2026, 75)."""
             try:
-                return float(dev.states.get("setpointHeat", 0) or 0)
+                sp = float(dev.states.get("setpointHeat"))
             except (TypeError, ValueError):
-                return 0.0
+                return None
+            return sp if math.isfinite(sp) and sp > 0 else None
 
         if cmd == indigo.kThermostatAction.SetHeatSetpoint:
             try:
@@ -348,7 +437,12 @@ class ActionsMixin:
                 delta = 1.0
             if cmd == indigo.kThermostatAction.DecreaseHeatSetpoint:
                 delta = -delta
-            sp = round(_current_setpoint() + delta, 1)
+            current = _current_setpoint()
+            if current is None:
+                self._no_setpoint_to_step(dev)
+                return
+            self._setpoint_step_warned.discard(dev.id)
+            sp = round(current + delta, 1)
             self._publish_cmd(f"{prefix}/{fname}/set", {sp_key: sp}, dev,
                               f"set heat setpoint to {sp}")
         elif cmd == indigo.kThermostatAction.SetHvacMode:
@@ -371,14 +465,35 @@ class ActionsMixin:
                      indigo.kThermostatAction.RequestTemperatures,
                      indigo.kThermostatAction.RequestSetpoints,
                      indigo.kThermostatAction.RequestMode):
-            self._request_state(fname, dev.deviceTypeId, prefix,
-                                dev_props=dict(dev.pluginProps))
-            # Activity, not an action on the house: a /get simply asks
-            # zigbee2mqtt to resend what it already holds.
-            log_activity(self, f'sent "{dev.name}" status request')
+            self._status_request(dev)
         else:
             log(f"Unhandled thermostat action {cmd} for {dev.name} "
                 f"(cooling is not supported on z2m TRVs)", level="WARNING")
+
+    def _no_setpoint_to_step(self, dev):
+        """Increase or Decrease Heat Setpoint on a valve that has reported no
+        setpoint: nothing is sent. Said once on the Event Log per valve until a
+        step finds a setpoint, then in the plugin's activity log (75)."""
+        if dev.id in self._setpoint_step_warned:
+            log_activity(self, f"{dev.name}: still no heat setpoint reported, so the "
+                               f"step up or down was not sent")
+            return
+        self._setpoint_step_warned.add(dev.id)
+        log(f"{dev.name}: has not reported a heat setpoint yet, so there is nothing "
+            f"to step up or down from - nothing was sent. Use Set Heat Setpoint to "
+            f"give it one.", level="WARNING")
+
+    @staticmethod
+    def _whole_number(raw):
+        """An int from a typed action's field, or None when it is not one.
+
+        The typed actions and their dialogs both read their numbers through
+        this, so a dialog refuses exactly what its action could not use.
+        """
+        try:
+            return int(str(raw).strip())
+        except (TypeError, ValueError):
+            return None
 
     def action_set_color_temperature(self, action, dev=None, callerWaitingForResult=None):
         """Action: set light color temperature in Kelvin."""
@@ -387,40 +502,41 @@ class ActionsMixin:
         if not (dev.pluginProps.get("has_color_temp", False) or dev.supportsWhiteTemperature):
             log(f"{dev.name}: color temperature not supported", level="WARNING")
             return
-        try:
-            kelvin = int(action.props.get("kelvin", 2700))
-            kelvin = max(1000, min(10000, kelvin))
-        except (ValueError, TypeError):
-            log(f"{dev.name}: invalid kelvin value", level="ERROR")
+        raw    = action.props.get("kelvin", 2700)
+        kelvin = self._whole_number(raw)
+        if kelvin is None:
+            log(f"{dev.name}: Set Color Temperature needs a whole number of Kelvin, "
+                f"not {raw!r} — nothing sent", level="ERROR")
             return
+        # An action saved before its dialog checked the value: keep it in range.
+        kelvin = max(KELVIN_MIN, min(KELVIN_MAX, kelvin))
         fname  = dev.pluginProps.get("friendly_name", "")
         prefix = self._device_prefix(dev)
         mireds = _kelvin_to_mireds(kelvin)
-        self._publish(f"{prefix}/{fname}/set", {"color_temp": mireds, "state": "ON"})
-        if self.debug:
-            log(f"{dev.name}: set color temp {kelvin}K ({mireds} mireds)")
+        self._publish_cmd(f"{prefix}/{fname}/set", {"color_temp": mireds, "state": "ON"},
+                          dev, f"set color temp to {kelvin}K")
 
     def action_set_brightness(self, action, dev=None, callerWaitingForResult=None):
         """Action: set brightness (light) or position (cover) 0-100."""
         if dev is None:
             dev = indigo.devices[action.deviceId]
-        try:
-            level = max(0, min(100, int(action.props.get("brightness", 100))))
-        except (ValueError, TypeError):
-            log(f"{dev.name}: invalid brightness value", level="ERROR")
+        raw   = action.props.get("brightness", 100)
+        level = self._whole_number(raw)
+        if level is None:
+            log(f"{dev.name}: Set Brightness / Position needs a whole number from "
+                f"0 to 100, not {raw!r} — nothing sent", level="ERROR")
             return
+        level  = max(0, min(100, level))
         fname  = dev.pluginProps.get("friendly_name", "")
         prefix = self._device_prefix(dev)
         if dev.deviceTypeId == "z2mCover":
-            self._publish(f"{prefix}/{fname}/set", {"position": level})
-            if self.debug:
-                log(f"{dev.name}: set position {level}%")
+            self._publish_cmd(f"{prefix}/{fname}/set", {"position": level}, dev,
+                              f"set position to {level}%")
         else:
             brightness = _brightness_100_to_255(level)
-            self._publish(f"{prefix}/{fname}/set",
-                          {"brightness": brightness, "state": "ON" if level > 0 else "OFF"})
-            if self.debug:
-                log(f"{dev.name}: set brightness {level}%")
+            self._publish_cmd(f"{prefix}/{fname}/set",
+                              {"brightness": brightness, "state": "ON" if level > 0 else "OFF"},
+                              dev, f"set brightness to {level}%")
 
     def action_stop_cover(self, action, dev=None, callerWaitingForResult=None):
         """Action: stop a blind wherever it is (v2.13.0)."""
@@ -471,24 +587,23 @@ class ActionsMixin:
         """Action: set cover position 0-100."""
         if dev is None:
             dev = indigo.devices[action.deviceId]
-        try:
-            position = max(0, min(100, int(action.props.get("position", 50))))
-        except (ValueError, TypeError):
-            log(f"{dev.name}: invalid position value", level="ERROR")
+        raw      = action.props.get("position", 50)
+        position = self._whole_number(raw)
+        if position is None:
+            log(f"{dev.name}: Set Cover Position needs a whole number from 0 to 100, "
+                f"not {raw!r} — nothing sent", level="ERROR")
             return
-        fname  = dev.pluginProps.get("friendly_name", "")
-        prefix = self._device_prefix(dev)
-        self._publish(f"{prefix}/{fname}/set", {"position": position})
-        if self.debug:
-            log(f"{dev.name}: set cover position {position}%")
+        position = max(0, min(100, position))
+        fname    = dev.pluginProps.get("friendly_name", "")
+        prefix   = self._device_prefix(dev)
+        self._publish_cmd(f"{prefix}/{fname}/set", {"position": position}, dev,
+                          f"set position to {position}%")
 
     def action_refresh_state(self, action, dev=None, callerWaitingForResult=None):
-        """Action: request current state from device."""
+        """Action: Refresh Device State, the same as Send Status Request."""
         if dev is None:
             dev = indigo.devices[action.deviceId]
-        fname  = dev.pluginProps.get("friendly_name", "")
-        prefix = self._device_prefix(dev)
-        self._request_state(fname, dev.deviceTypeId, prefix, dev_props=dict(dev.pluginProps))
+        self._status_request(dev)
 
     def action_publish_custom(self, action, dev=None, callerWaitingForResult=None):
         """Action: publish a user-supplied JSON payload to this device's /set
@@ -515,6 +630,17 @@ class ActionsMixin:
         """Validate action dialogs at save time (v1.10.0 — the custom-publish
         JSON gets checked here instead of failing at run time)."""
         errors = indigo.Dict()
+        # The typed actions' numbers, with the bounds each action applies.
+        for type_id, field, low, high, words in (
+                ("setColorTemperature", "kelvin", KELVIN_MIN, KELVIN_MAX,
+                 "a whole number of Kelvin"),
+                ("setBrightness", "brightness", 0, 100, "a whole number"),
+                ("setCoverPosition", "position", 0, 100, "a whole number")):
+            if typeId != type_id:
+                continue
+            value = self._whole_number(valuesDict.get(field))
+            if value is None or not low <= value <= high:
+                errors[field] = f"Must be {words} from {low} to {high}."
         if typeId == "fadeLight" and self._fade_values(valuesDict) is None:
             errors["brightness"] = "Brightness must be a number from 0 to 100."
             errors["seconds"] = f"Seconds must be a number from 0 to {FADE_MAX_SECONDS}."

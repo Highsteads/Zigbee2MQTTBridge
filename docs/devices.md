@@ -61,7 +61,7 @@ For blinds, curtains and shutters.
 
 ## Z2M Lock
 
-For Zigbee door locks. Indigo's lock and unlock controls work as you would expect, and the device list shows **Locked** or **Unlocked**.
+For Zigbee door locks. Indigo's own **Lock** and **Unlock** work on it wherever you use them — the device list, a control page, an action group or a script — and **Turn On** locks it and **Turn Off** unlocks it. The device list shows **Locked** or **Unlocked**.
 
 | Shown as | What it means |
 |---|---|
@@ -71,9 +71,11 @@ For Zigbee door locks. Indigo's lock and unlock controls work as you would expec
 
 For radiator valves and other Zigbee heating controls. It is a real Indigo thermostat, so the room temperature, the heat setpoint and the mode appear in Indigo's usual thermostat controls, and you can change the setpoint and the mode from there. The modes it understands are heat, automatic and off.
 
+Raising or lowering the setpoint starts from the setpoint the valve last reported. Until a valve has reported one, the plugin sends nothing and says so once in the Event Log. **Set Heat Setpoint** gives it one.
+
 | Shown as | What it means |
 |---|---|
-| **Running State** | Whether the valve is heating right now, as the valve reports it. |
+| **Running State** | Whether the valve is heating right now, as the valve reports it. Indigo's own heating indicator follows it, so its thermostat controls show when the valve is heating. |
 | **Valve Position %** | How far open the valve is, on valves that report it. |
 
 ## Z2M Contact Sensor
@@ -182,6 +184,8 @@ One for each zigbee2mqtt you run, made with **Plugins → Zigbee2MQTT Bridge →
 | **MQTT Queued**, **MQTT Published**, **MQTT Received** | How many messages zigbee2mqtt has waiting, has sent and has received. |
 | **Health Reported** | When zigbee2mqtt last sent a health report with its host's memory use in it, which it does every ten minutes. It says how old **Host Memory %** is, so it does not move for a report that left the figure out. |
 | **Last Event**, **Last Event Device**, **Last Event Time** | The last network event on this zigbee2mqtt — a device joining or leaving, say — which device it was about, and when. |
+| **Last Announced Device**, **Last Announcement Time** | The last device to announce itself on this zigbee2mqtt, and when. Only an announcement changes them, so a later event cannot overwrite them before a trigger's actions read them. |
+| **Recent Announcements** | The announcements of the last 15 minutes, newest first and at most ten, as JSON text for a script to read. See [Actions and triggers](actions-and-triggers.md#knowing-which-device-it-was). |
 | **Offline Devices**, **Offline Device Names** | How many of your devices on this zigbee2mqtt are offline right now, and which. One place to watch the whole network from, on a control page or in a trigger. |
 | **Missing Routers**, **Missing Router Names** | What **Check for Missing Routers** last found. |
 | **Last Backup** | When **Back Up zigbee2mqtt** last saved a backup of this zigbee2mqtt. |

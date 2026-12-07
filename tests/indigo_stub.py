@@ -221,8 +221,15 @@ class FakeDevice:
         self.displayStateId  = displayStateId
         self.subType         = subType
         self.pluginId        = "com.clives.indigoplugin.z2mbridge"
-        self.supportsColor   = bool(pluginProps and pluginProps.get("has_color"))
-        self.supportsWhiteTemperature = bool(pluginProps and pluginProps.get("has_color_temp"))
+        # As the plugin sets them (_compute_light_native_flags): SupportsColor
+        # is on for a colour OR a white-temperature bulb, SupportsRGB only for
+        # colour. A stub that had supportsColor follow has_color alone could not
+        # see a white-only bulb handed red, green and blue (deep review 66).
+        has_color            = bool(pluginProps and pluginProps.get("has_color"))
+        has_color_temp       = bool(pluginProps and pluginProps.get("has_color_temp"))
+        self.supportsColor   = has_color or has_color_temp
+        self.supportsRGB     = has_color
+        self.supportsWhiteTemperature = has_color_temp
         self.errorState      = ""
         self.error_writes    = []                         # every setErrorStateOnServer call
         self.sharedProps     = {}
@@ -241,6 +248,11 @@ class FakeDevice:
         "batteryLevel":     "SupportsBatteryLevel",
         "curEnergyLevel":   "SupportsEnergyMeterCurPower",
         "accumEnergyTotal": "SupportsEnergyMeter",
+        # A thermostat's heatIsOn is False "if the corresponding state
+        # dev.states['hvacHeaterIsOn'] is not present", and the docs check
+        # ShowCoolHeatEquipmentStateUI for support. Whether Indigo refuses the
+        # write without it is not measured; refusing is the safe model.
+        "hvacHeaterIsOn":   "ShowCoolHeatEquipmentStateUI",
     }
 
     # ── server-side methods plugin.py calls on the device object ─────────────

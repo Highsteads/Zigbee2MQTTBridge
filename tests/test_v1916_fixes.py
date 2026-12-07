@@ -40,8 +40,11 @@ def test_xy_primaries_dominate_the_right_channel(plugin_mod):
 def test_xy_outputs_always_in_range(plugin_mod):
     for x in (0.0, 0.1, 0.3127, 0.5, 0.7, 1.0):
         for y in (0.0, 0.1, 0.329, 0.6, 1.0):
-            r, g, b = plugin_mod._xy_to_rgb(x, y)
-            assert all(isinstance(c, int) and 0 <= c <= 100 for c in (r, g, b))
+            rgb = plugin_mod._xy_to_rgb(x, y)
+            if y == 0.0:
+                assert rgb is None   # no colour, not a reading (deep review 07-12-2026)
+                continue
+            assert all(isinstance(c, int) and 0 <= c <= 100 for c in rgb)
 
 
 # ── paho-thread discipline: subscribe log moved onto the main thread ─────────

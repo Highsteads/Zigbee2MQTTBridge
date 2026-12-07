@@ -20,6 +20,7 @@
 import json
 from datetime import datetime
 
+import indigo  # stub
 import pytest
 
 PREFIX = "zigbee2mqtt"
@@ -123,6 +124,38 @@ def test_one_malformed_entry_does_not_stop_the_rest(plugin, coord, make_device, 
     assert second.states["leaveCount"] == 3
     assert second.states["messagesPerSec"] == 0.02
     assert not logs.at("ERROR") and not logs.at("WARNING")
+
+
+def test_an_entry_that_raises_leaves_the_others_written(plugin, coord, make_device,
+                                                        logs, monkeypatch):
+    """P1-N4: the coercions catch every piece of junk the other tests send, so
+    the per-entry guard itself was never exercised. Here Indigo fails to hand
+    back one device: that entry is reported once, and the rest are written."""
+    first  = make_device(7308, "First Sensor", "z2mSensor")
+    second = make_device(7309, "Second Sensor", "z2mSensor")
+    plugin.ieee_map["0xaaa"] = first.id
+    plugin.ieee_map["0xbbb"] = second.id
+    registry = type(indigo.devices)
+    real = registry.__getitem__
+
+    def flaky(self, key):
+        if key == first.id:
+            raise RuntimeError("Indigo did not answer")
+        return real(self, key)
+
+    monkeypatch.setattr(registry, "__getitem__", flaky)
+    payload = {**HEALTH, "devices": {
+        "0xaaa": {"messages_per_sec": 0.01, "leave_count": 1, "network_address_changes": 0},
+        "0xbbb": {"messages_per_sec": 0.02, "leave_count": 3, "network_address_changes": 1},
+    }}
+    plugin._process_bridge_health(payload, PREFIX)
+    assert second.states["leaveCount"] == 3
+    assert second.states["messagesPerSec"] == 0.02
+    assert first.state_writes == []
+    errors = [m for lvl, m in logs.event if lvl == "ERROR"]
+    assert any("health report entry for '0xaaa'" in m for m in errors), errors
+    assert not any("0xbbb" in m for m in errors), errors
+    assert coord.states["healthMqttPublished"] == 273162, "the bridge's own figures too"
 
 
 # ── 141: the bridge talking about a device is not the device talking ────────
