@@ -31,6 +31,7 @@ except ImportError:
     indigo = None
 
 
+from z2m_bridge_tools import _join
 from z2m_groups import GROUP_TYPE_IDS
 from z2m_secondary import SECONDARY_TYPE_IDS
 
@@ -56,9 +57,12 @@ PATH_JOIN = "__"
 # A setting the device will not hold is sent again at most once in
 # DRIFT_RETRY_SECONDS, and after DRIFT_MAX_TRIES sends the plugin stops and
 # says so once (deep review 07-12-2026, findings 28 and 44). After that it
-# tries once in DRIFT_DAILY_SECONDS, on a live drifted report, with one
-# warning each time, so a sensor that reset and missed all three writes is
-# not left drifted for good (P5 audit B3). An agreement starts the count
+# tries once in DRIFT_DAILY_SECONDS, on a live drifted report, so a sensor
+# that reset and missed all three writes is not left drifted for good (P5
+# audit B3). That daily try is one per device, with one warning, and covers
+# every setting the plugin has given up on there, however the device reports
+# them (P6 audit N3). It counts only once the broker has taken it (N5). An
+# agreement starts the count
 # afresh only once it has lasted DRIFT_HELD_SECONDS between two reports:
 # zigbee2mqtt echoes a value it was sent before the device reports what it
 # really holds, and that one echo is not the device keeping the value (B1).
@@ -435,8 +439,10 @@ class SettingsMixin:
         never acted on (finding 130). A setting the device will not hold is
         sent again at most once in DRIFT_RETRY_SECONDS and given up after
         DRIFT_MAX_TRIES sends, with one warning (findings 28 and 44), then
-        tried once a day (P5 audit B3). A stored value the device will not
-        take is never sent, and is named once (B4).
+        tried once a day (P5 audit B3): one send and one warning a day for
+        the device, covering every setting given up on there (P6 audit N3).
+        A stored value the device will not take is never sent, and is named
+        once (B4).
         """
         if not isinstance(payload, dict):
             return
@@ -451,7 +457,11 @@ class SettingsMixin:
             return
 
         now = time.monotonic()
-        to_send, tries_used, daily = {}, 1, False
+        to_send, tries_used = {}, 1
+        # Settings given up on before this report that it shows still drifted
+        # (they make the daily try due), and any given up on at this report,
+        # which wait for the device's next daily try.
+        given_up, gave_up_now = {}, set()
         for prop, raw_intent in sorted(intended.items()):
             spec = specs.get(prop)
             if spec is None:
@@ -496,17 +506,19 @@ class SettingsMixin:
                     f"instead. Check the device in zigbee2mqtt, then change or "
                     f"clear the setting in the device's dialog, which lets the "
                     f"plugin try again at once.", level="WARNING")
-            elif step == "daily":
-                log(f"{dev.name}: '{prop}' still reads {reported!r} instead of "
-                    f"{want!r}, so the plugin is sending it once more, as it "
-                    f"does once a day after giving up.", level="WARNING")
-            if step in ("first", "again", "daily"):
+                gave_up_now.add(prop)
+            elif step == "given up":
+                given_up[prop] = (reported, want)
+            if step in ("first", "again"):
                 to_send[prop] = want
-                if step == "daily":
-                    daily = True
-                else:
-                    tries_used = max(tries_used, tries)
+                tries_used = max(tries_used, tries)
 
+        daily = {}
+        if given_up:
+            daily = self._drift_daily(dev, now, specs, intended, gave_up_now)
+            self._say_daily_try(dev, daily, given_up)
+        retries = dict(to_send)
+        to_send.update(daily)
         if not to_send:
             return
         if tries_used > 1:
@@ -515,8 +527,10 @@ class SettingsMixin:
             reason = "drift, the daily try"
         else:
             reason = "drift"
-        if not self._publish_settings(dev, self._nest(specs, to_send), reason=reason):
-            self._drift_unsent(dev, to_send)
+        if self._publish_settings(dev, self._nest(specs, to_send), reason=reason):
+            self._drift_daily_sent(dev, daily, now)
+        else:
+            self._drift_unsent(dev, retries)
 
     # ── how often a drifted setting is sent (findings 28 and 44) ─────────────
     # One record per (device id, setting) while it is drifted: the value
@@ -527,7 +541,9 @@ class SettingsMixin:
 
     def _drift_step(self, dev, prop, want, now):
         """What to do about one drifted setting now: ("first" | "again" |
-        "wait" | "give up" | "daily" | "quiet", sends so far)."""
+        "wait" | "give up" | "given up", sends so far). Whether a setting
+        given up on is sent today is the device's daily try, decided by
+        _drift_daily."""
         key = (dev.id, prop)
         with self.maps_lock:
             rec = self._drift_tries.get(key)
@@ -540,11 +556,7 @@ class SettingsMixin:
             # of the value it was sent, does not (P5 audit B1).
             rec["held_since"] = None
             if rec["gave_up"]:
-                # Once a day after giving up, on this live report (B3).
-                if rec["last"] is None or now - rec["last"] >= DRIFT_DAILY_SECONDS:
-                    rec["last"] = now
-                    return "daily", rec["tries"]
-                return "quiet", rec["tries"]
+                return "given up", rec["tries"]
             if rec["last"] is not None and now - rec["last"] < DRIFT_RETRY_SECONDS:
                 return "wait", rec["tries"]
             if rec["tries"] >= DRIFT_MAX_TRIES:
@@ -553,6 +565,70 @@ class SettingsMixin:
             rec["tries"] += 1
             rec["last"] = now
             return ("first" if rec["tries"] == 1 else "again"), rec["tries"]
+
+    def _drift_daily(self, dev, now, specs, intended, skip=()):
+        """The device's daily try after giving up (P5 audit B3): {setting:
+        value} to send now, or {} when it is not due.
+
+        One send a day for the device, however many settings it has been
+        given up on for and however its reports carry them, so one warning
+        a day too (P6 audit N3). The try is due once a setting given up on
+        has waited DRIFT_DAILY_SECONDS since it was last sent and the device
+        has had no daily try for as long. It then covers every setting given
+        up on whose last report still disagreed, at the value its pin wants
+        now, except those given up on at this very report (`skip`), which
+        wait for the next one. Nothing is counted here: _drift_daily_sent
+        counts the try once the broker has taken it (N5).
+        """
+        wants = {prop: self._coerce_setting(spec, intended[prop])
+                 for prop, spec in specs.items() if prop in intended}
+        pending, due = {}, False
+        with self.maps_lock:
+            last_daily = self._drift_daily_at.get(dev.id)
+            if last_daily is not None and now - last_daily < DRIFT_DAILY_SECONDS:
+                return {}
+            for (dev_id, prop), rec in self._drift_tries.items():
+                if (dev_id != dev.id or not rec["gave_up"] or prop in skip
+                        or rec.get("held_since") is not None):
+                    continue
+                if wants.get(prop) is None or wants[prop] != rec["want"]:
+                    continue      # no longer pinned to this value
+                pending[prop] = rec["want"]
+                if rec["last"] is None or now - rec["last"] >= DRIFT_DAILY_SECONDS:
+                    due = True
+        return pending if due else {}
+
+    @staticmethod
+    def _say_daily_try(dev, daily, given_up):
+        """The one warning of a device's daily try. `given_up` holds what
+        this report showed for each setting it carried."""
+        if not daily:
+            return
+        if len(daily) == 1 and next(iter(daily)) in given_up:
+            (prop, want), = daily.items()
+            log(f"{dev.name}: '{prop}' still reads {given_up[prop][0]!r} instead "
+                f"of {want!r}, so the plugin is sending it once more, as it does "
+                f"once a day after giving up.", level="WARNING")
+            return
+        names = _join(f"'{p}'" for p in sorted(daily))
+        if len(daily) == 1:
+            told = "still does not read what it was set to, so the plugin is sending it"
+        else:
+            told = "still do not read what they were set to, so the plugin is sending them"
+        log(f"{dev.name}: {names} {told} once more, as it does once a day after "
+            f"giving up.", level="WARNING")
+
+    def _drift_daily_sent(self, dev, props, now):
+        """The broker took the daily try: it is that day's, for the device
+        and for each setting in it."""
+        if not props:
+            return
+        with self.maps_lock:
+            self._drift_daily_at[dev.id] = now
+            for prop in props:
+                rec = self._drift_tries.get((dev.id, prop))
+                if rec is not None:
+                    rec["last"] = now
 
     def _drift_agrees(self, dev, prop, now):
         """The device reports the wanted value. Once it has done so for
@@ -582,6 +658,7 @@ class SettingsMixin:
         with self.maps_lock:
             for key in [k for k in self._drift_tries if k[0] == dev_id]:
                 del self._drift_tries[key]
+            self._drift_daily_at.pop(dev_id, None)
             for key in [k for k in self._setting_notes if k[0] == dev_id]:
                 self._setting_notes.discard(key)
 

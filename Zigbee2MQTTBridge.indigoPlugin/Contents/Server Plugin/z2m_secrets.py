@@ -36,17 +36,20 @@ LOAD_PROBLEM = ""
 
 try:
     _secrets = _importlib.import_module("IndigoSecrets")
-except ImportError:
-    # No file: the Configure window's fields are used, as they always were.
-    _secrets = None
 except Exception as _e:
-    # A syntax error, or anything else the file raised as it ran (a
-    # half-edited file, say). Before, only ImportError was caught, so this
-    # stopped the whole plugin loading, Configure fallback and all.
     _secrets = None
-    LOAD_PROBLEM = type(_e).__name__
-    if isinstance(_e, SyntaxError) and getattr(_e, "lineno", None):
-        LOAD_PROBLEM += f" on line {_e.lineno}"
+    if isinstance(_e, ModuleNotFoundError) and _e.name == "IndigoSecrets":
+        # No file: the Configure window's fields are used, as they always were.
+        pass
+    else:
+        # A syntax error, or anything else the file raised as it ran (a
+        # half-edited file, say), an import inside it that failed included
+        # (P6 audit N4). Before, only ImportError was caught, so this stopped
+        # the whole plugin loading, Configure fallback and all, and an
+        # ImportError from inside the file passed for no file.
+        LOAD_PROBLEM = type(_e).__name__
+        if isinstance(_e, SyntaxError) and getattr(_e, "lineno", None):
+            LOAD_PROBLEM += f" on line {_e.lineno}"
 
 # One key at a time, so a missing key blanks only itself.
 MQTT_BROKER = getattr(_secrets, "MQTT_BROKER", "")

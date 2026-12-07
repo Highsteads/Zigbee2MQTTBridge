@@ -2,7 +2,7 @@
 
 **Bring your Zigbee lights, plugs, sensors, blinds, locks and radiator valves into Indigo, through zigbee2mqtt.**
 
-**Version:** 2.20.12 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
+**Version:** 2.20.13 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
 
 **[Read the full guide](https://highsteads.github.io/Zigbee2MQTTBridge/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -58,6 +58,8 @@ The [full guide](https://highsteads.github.io/Zigbee2MQTTBridge/) goes through e
 
 ## What's new
 
+**v2.20.13** — The seventh and last batch of fixes from the full review, mostly about the tests and the help pages. A Save in Configure now reconnects whenever a broker setting changes and keeps the connection when only logging changes, and a battery device that will not keep a setting gets one reminder a day with one warning. The help on the MQTT silence limit and on refused subscriptions is corrected. The full list is in the changelog.
+
 **v2.20.12** — The sixth batch of fixes from the full review, about the broker connection, the bridge tools and logging. A broker that is down or refuses the login is now reported once rather than every few minutes, with a line when it comes back, and a mistake in IndigoSecrets.py no longer stops the plugin loading. Pairing, the network map, the orphan report and backups all report what really happened, and a Save that only changes logging no longer drops the MQTT connection. The full list is in the changelog.
 
 **v2.20.11** — The fifth batch of fixes from the full review, about groups, scenes, firmware updates and managed settings. A group now shows on or off from its members until zigbee2mqtt reports the group itself, a group deleted in zigbee2mqtt stops sending, and Device Settings no longer sends a drifting setting over and over or offers on/off and brightness as settings. Update Device Firmware has moved out of Device Actions and picks now or later by how the device is powered, and lights, switches and blinds are asked for their state at start again. The full list is in the changelog.
@@ -65,8 +67,6 @@ The [full guide](https://highsteads.github.io/Zigbee2MQTTBridge/) goes through e
 **v2.20.10** — The fourth batch of fixes from the full review, about new devices and what a device shows before it has reported. A reading not yet sent shows Not reported yet rather than a real-looking 0, the plugin asks fewer devices for their state at start, and a new device is never created twice for one radio. The device dialog checks the Friendly Name, and devices disabled in zigbee2mqtt are no longer reported as missing. The full list is in the changelog.
 
 **v2.20.9** — The third batch of fixes from the full review, about sensors, buttons and how each message reaches Indigo. A button press counts only when it arrives live, so a press the broker replays at connect no longer runs a trigger. Gas and carbon monoxide alarms now show on a sensor, a sensor is never turned into a button without full evidence, and a device listed by both bridges stays where it is set up. Each message is now written to Indigo in one go. The full list is in the changelog.
-
-**v2.20.8** — The second batch of fixes from the full review, about commands and what a device shows. Zigbee locks now work with Indigo's Lock and Unlock, the typed actions say when a command did not go, and a command to a device that reads offline is still sent with one warning that it may not arrive. Status requests only ever read, a light at its lowest level no longer shows off, and unknown readings no longer change what a device shows. The coordinator gains three states that record only device announcements, for scripts that deal with power cuts. The full list is in the changelog.
 
 Earlier versions, and the full notes for each, are in the [version history](docs/changelog.md).
 

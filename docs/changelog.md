@@ -7,6 +7,20 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.20.13 — 7 December 2026
+
+The seventh and last batch of fixes from the full review, about the tests, the help pages and follow-ups from the sixth batch.
+
+- A Save that changes the broker host, username or password only by a space now reconnects.
+- A Save that changes only logging keeps the MQTT connection, even when some settings had never been saved.
+- A battery device that will not keep a setting gets one send and one warning a day, naming every setting it refuses.
+- A daily resend the broker refused is tried again at the device's next report.
+- An IndigoSecrets.py that fails to load is reported as a fault in that file, with the line number for a syntax error.
+- A bad MQTT_PORT in IndigoSecrets.py is no longer printed in the log.
+- The coordinator keeps an error state through its routine updates.
+- The help on the MQTT silence limit, Refresh Device Capabilities and refused subscriptions is corrected.
+- The tests can no longer reach the network or read the real IndigoSecrets.py, GitHub now runs the tests that need the real MQTT library, and the test copy of Indigo's dictionary behaves as Indigo's own.
+
 ## 2.20.12 — 7 December 2026
 
 The sixth batch of fixes from the full review, about the MQTT connection, the bridge tools, the Configure settings and logging.

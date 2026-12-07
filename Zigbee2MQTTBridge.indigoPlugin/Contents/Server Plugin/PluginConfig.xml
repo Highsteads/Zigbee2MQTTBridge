@@ -66,7 +66,7 @@
         <Label>Watchdog Silence Limit (s):</Label>
     </Field>
     <Field id="label_mqtt_silence_limit_info" type="label">
-        <Label>Seconds of MQTT silence before the liveness watchdog probes (and, if unanswered, rebuilds) the connection. Raise this on a small/quiet Zigbee network. Minimum 60.</Label>
+        <Label>Seconds with no MQTT message before the plugin tests the connection with a message the broker sends straight back, and makes a new connection if it does not come back. A quiet Zigbee network does not set this off, so raising it only makes a stuck connection slower to notice. Minimum 60.</Label>
     </Field>
     <Field id="markDevicesWhenBridgeDown" type="checkbox" defaultValue="true">
         <Label>Mark Devices When the Bridge Is Down</Label>

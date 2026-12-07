@@ -268,5 +268,5 @@ def test_the_capability_refresh_leaves_a_device_alone_after_a_failed_interview(
         "0x00124b00deadbe30", "Desk Plug", definition=STAND_IN,
         interview_completed=False, interview_state="FAILED")}
     house.refresh_device_capabilities()
-    assert dev.pluginProps == before
+    assert dict(dev.pluginProps) == before
     assert logs.event_has("has not finished interviewing", level="WARNING")

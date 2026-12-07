@@ -10,6 +10,8 @@
 # Date:        16-07-2026
 # Version:     1.0
 
+import pytest
+
 import indigo  # stub
 
 
@@ -144,8 +146,25 @@ def test_format_last_seen_ms_epoch(plugin_mod):
     assert plugin_mod._format_last_seen(ms) == "2026-07-16 12:00:00"
 
 
-def test_format_last_seen_iso(plugin_mod):
-    assert plugin_mod._format_last_seen("2026-07-16T10:30:00Z").startswith("2026-07-16")
+@pytest.mark.parametrize("zone, raw, local", [
+    ("Europe/London", "2026-07-16T10:30:00Z", "2026-07-16 11:30:00"),    # BST
+    ("Europe/London", "2026-11-01T10:00:00Z", "2026-11-01 10:00:00"),    # GMT
+    # The night the clocks go back: 1:30am twice, an hour apart.
+    ("Europe/London", "2026-10-25T00:30:00Z", "2026-10-25 01:30:00"),
+    ("Europe/London", "2026-10-25T01:30:00Z", "2026-10-25 01:30:00"),
+    ("Europe/London", "2026-07-16T10:30:00+02:00", "2026-07-16 09:30:00"),
+    ("Pacific/Auckland", "2026-07-16T13:30:00Z", "2026-07-17 01:30:00"),  # past midnight
+    ("America/Los_Angeles", "2026-07-16T05:30:00Z", "2026-07-15 22:30:00"),
+])
+def test_format_last_seen_iso_is_the_macs_local_time(plugin_mod, local_time_zone,
+                                                      zone, raw, local):
+    """The zone is pinned here: an ISO time in UTC must come out as the
+    Mac's local time, wherever the tests run (finding 131)."""
+    local_time_zone(zone)
+    assert plugin_mod._format_last_seen(raw) == local
+
+
+def test_format_last_seen_refuses_what_is_not_a_time(plugin_mod):
     assert plugin_mod._format_last_seen("junk") is None
     assert plugin_mod._format_last_seen(None) is None
 

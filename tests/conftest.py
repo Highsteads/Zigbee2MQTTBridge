@@ -9,11 +9,147 @@
 
 from __future__ import annotations
 
+import errno
+import ipaddress
+import itertools
 import os
+import socket
 import sys
+import threading
+import time
+import types
 from pathlib import Path
 
 import pytest
+
+# ── No test reaches the house (deep review 07-12-2026, finding 126) ──────────
+#
+# plugin.py imports z2m_secrets, which reads IndigoSecrets.py from the Indigo
+# server's own folder by its full path. On the server that is the house's
+# broker and its password, and with paho importable, a test that reached
+# _start_mqtt (startup, wake_up, a Configure save, a rebuild) could connect to
+# the real broker and drive real devices. So, before the plugin is imported:
+#
+# - IndigoSecrets is a module MADE UP here with every key blank. It is never a
+#   copy of the real file, which is never opened.
+# - Every socket that tries to reach anything but this machine is refused, and
+#   the test that tried fails (see _no_test_reaches_the_network below). A fake
+#   broker on 127.0.0.1, as the real-paho tests use, is still allowed.
+
+SECRETS_STUB = types.ModuleType("IndigoSecrets")
+SECRETS_STUB.__doc__       = "Made up by tests/conftest.py: every key blank."
+SECRETS_STUB.MQTT_BROKER   = ""
+SECRETS_STUB.MQTT_PORT     = ""
+SECRETS_STUB.MQTT_USERNAME = ""
+SECRETS_STUB.MQTT_PASSWORD = ""
+SECRETS_STUB.MADE_UP_BY_THE_TESTS = True
+sys.modules["IndigoSecrets"] = SECRETS_STUB
+
+
+class NetworkRefused(ConnectionRefusedError):
+    """A test tried to reach something other than this machine."""
+
+
+# Every refused attempt this session: (what, where, thread name). paho's own
+# thread adds to it, hence the lock.
+REFUSED_CONNECTIONS = []
+_refused_lock = threading.Lock()
+
+_real_connect     = socket.socket.connect
+_real_connect_ex  = socket.socket.connect_ex
+_real_sendto      = socket.socket.sendto
+_real_getaddrinfo = socket.getaddrinfo
+_real_gethostbyname = socket.gethostbyname
+
+
+def _local_host(host):
+    """True for this machine: 'localhost' or a loopback address."""
+    if isinstance(host, (bytes, bytearray)):
+        host = bytes(host).decode("ascii", "replace")
+    host = str(host)
+    if host.lower() == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host.split("%", 1)[0]).is_loopback
+    except ValueError:
+        return False
+
+
+def _local_address(address):
+    """True for a socket address on this machine. A str or bytes address is
+    a Unix socket's file path."""
+    if isinstance(address, (str, bytes, bytearray)):
+        return True
+    try:
+        return _local_host(address[0])
+    except (TypeError, IndexError, KeyError):
+        return False
+
+
+def _numeric_or_local(host):
+    """True when looking `host` up asks no name server: no name at all, this
+    machine, or an address written as numbers (the connect is checked
+    afterwards on its own)."""
+    if host is None or host in ("", b""):
+        return True
+    if _local_host(host):
+        return True
+    text = bytes(host).decode("ascii", "replace") \
+        if isinstance(host, (bytes, bytearray)) else str(host)
+    try:
+        ipaddress.ip_address(text.split("%", 1)[0])
+        return True
+    except ValueError:
+        return False
+
+
+def _refuse(what, where):
+    with _refused_lock:
+        REFUSED_CONNECTIONS.append((what, repr(where),
+                                    threading.current_thread().name))
+    raise NetworkRefused(errno.ECONNREFUSED,
+                         f"tests may not reach the network: {what} {where!r} "
+                         f"was refused by tests/conftest.py")
+
+
+def _guarded_connect(self, address):
+    if not _local_address(address):
+        _refuse("connect to", address)
+    return _real_connect(self, address)
+
+
+def _guarded_connect_ex(self, address):
+    if not _local_address(address):
+        try:
+            _refuse("connect to", address)
+        except NetworkRefused:
+            return errno.ECONNREFUSED
+    return _real_connect_ex(self, address)
+
+
+def _guarded_sendto(self, data, *args):
+    if args and not _local_address(args[-1]):
+        _refuse("send to", args[-1])
+    return _real_sendto(self, data, *args)
+
+
+def _guarded_getaddrinfo(host, *args, **kwargs):
+    if not _numeric_or_local(host):
+        _refuse("look up", host)
+    return _real_getaddrinfo(host, *args, **kwargs)
+
+
+def _guarded_gethostbyname(host):
+    if not _numeric_or_local(host):
+        _refuse("look up", host)
+    return _real_gethostbyname(host)
+
+
+socket.socket.connect    = _guarded_connect
+socket.socket.connect_ex = _guarded_connect_ex
+socket.socket.sendto     = _guarded_sendto
+socket.getaddrinfo       = _guarded_getaddrinfo
+socket.gethostbyname     = _guarded_gethostbyname
 
 # ── Install indigo stub BEFORE any test imports plugin.py ────────────────────
 
@@ -40,6 +176,81 @@ import plugin as plugin_module  # noqa: E402
 
 
 # ── Fixtures ─────────────────────────────────────────────────────────────────
+
+@pytest.fixture(autouse=True)
+def _no_test_reaches_the_network(request, monkeypatch):
+    """Every test starts with the made-up secrets, whatever an earlier test
+    did to them, and fails if anything in it tried to reach the network
+    (finding 126). The refusal alone is not enough: paho meets it on its own
+    thread and quietly tries again, so a test could pass while it tried. A
+    test marked ``expects_refused_connection`` asserts on the refusal itself.
+
+    An attempt by a thread an earlier test left running is counted against
+    the test running at the time; the thread name in the failure says so."""
+    import z2m_secrets
+    for key in ("MQTT_BROKER", "MQTT_PORT", "MQTT_USERNAME", "MQTT_PASSWORD"):
+        monkeypatch.setattr(z2m_secrets, key, "")
+    monkeypatch.setitem(sys.modules, "IndigoSecrets", SECRETS_STUB)
+    start = refused_count()
+    yield
+    fail_if_it_tried(start, expected=bool(
+        request.node.get_closest_marker("expects_refused_connection")))
+
+
+def refused_count():
+    """How many attempts to reach the network have been refused so far."""
+    with _refused_lock:
+        return len(REFUSED_CONNECTIONS)
+
+
+def fail_if_it_tried(start, expected=False):
+    """Fail the running test if anything was refused since `start`, unless
+    the test expected it. Kept apart from the fixture so a test can prove
+    that it fails."""
+    with _refused_lock:
+        attempts = REFUSED_CONNECTIONS[start:]
+    if attempts and not expected:
+        pytest.fail("a test tried to reach the network, which tests may not do "
+                    f"(what, where, thread): {attempts}")
+
+
+_install_runs = itertools.count(1)
+
+
+@pytest.fixture(autouse=True)
+def _install_folder_in_scratch(tmp_path_factory):
+    """indigo.server.getInstallFolderPath() inside this test's own scratch
+    folder, under pytest's temporary folder (finding 133). The default backup
+    folder sits beside it, so a test that saves a backup without a Backup
+    Folder setting writes it there, never to a shared folder such as /tmp,
+    and never where another test looks. Nothing is made unless written to."""
+    import indigo
+    base = tmp_path_factory.getbasetemp() / "indigo-servers" / f"test{next(_install_runs)}"
+    indigo.server.install_folder = str(base / "Indigo 2025.2")
+    yield
+    indigo.server.install_folder = None
+
+
+
+@pytest.fixture
+def local_time_zone():
+    """Call it with a zone name to run the rest of the test with the Mac's
+    local time in that zone. Put back afterwards. A test of local time must
+    pin its zone, or it passes or fails by where it runs (finding 131)."""
+    if not hasattr(time, "tzset"):
+        pytest.skip("this platform cannot change its time zone")
+    before = os.environ.get("TZ")
+
+    def use(zone):
+        os.environ["TZ"] = zone
+        time.tzset()
+
+    yield use
+    if before is None:
+        os.environ.pop("TZ", None)
+    else:
+        os.environ["TZ"] = before
+    time.tzset()
 
 @pytest.fixture(autouse=True)
 def _isolate_device_registry():
@@ -376,7 +587,8 @@ def make_action():
     return FakeAction
 
 # ── paho 2.x reason-code fake (v2.0.0 migration) ─────────────────────────────
-# Keeps the suite paho-free: plugin.py's VERSION2 callbacks read
+# Lets the suite run without paho, which only the real-paho tests need (they
+# skip without it): plugin.py's VERSION2 callbacks read
 # reason_code.is_failure / .value / str(). Import in tests via
 # `from conftest import FakeReasonCode`.
 

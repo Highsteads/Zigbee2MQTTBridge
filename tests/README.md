@@ -1,90 +1,48 @@
-# Zigbee2MQTT Bridge — Test Suite
+# Zigbee2MQTT Bridge — the tests
 
-A pytest-based unit test suite for the plugin. Runs **without Indigo** — an
-``indigo`` module stub stands in for the real one, so the suite executes
-anywhere Python 3.10+ + pytest are available.
+A pytest suite for the plugin. It runs without Indigo: `indigo_stub.py` stands in for the `indigo` module, so the suite runs anywhere with Python 3.13 and pytest.
 
 ## Running
 
+From the top folder of the clone, such as `~/GitHub/Zigbee2MQTTBridge`:
+
 ```bash
-cd ~/Documents/GitHub/Zigbee2MQTTBridge
-python3 -m pip install pytest         # one-off
-python3 -m pytest tests/              # full run
-python3 -m pytest tests/ -v           # verbose
-python3 -m pytest tests/ -k brightness   # filter by name
+python3 -m pip install pytest                # once
+python3 -m pytest tests -q                   # every test
+python3 -m pytest tests -q -k brightness     # only tests whose names match
 ```
 
-Expected result: **226 passed**.
+Every test should pass, and a few skip where something they need is missing, such as paho or a time zone. Run with `-rs` to see why each one skipped.
+
+On a Mac that runs Indigo, point `HOME` at a scratch folder and run from inside it, so nothing in a test can find the real home folder:
+
+```bash
+( R="$PWD"; S="$(mktemp -d)"; export HOME="$S"; cd "$S" && python3 -m pytest "$R/tests" -q -p no:cacheprovider; echo "exit=$?" )
+```
+
+Read the exit code itself, 0 for a pass. A pipe after pytest hides it.
+
+## What keeps a test away from the house
+
+- `conftest.py` puts a made-up `IndigoSecrets` module in place before the plugin is imported. Every key in it is blank, and the real file is never opened.
+- It also refuses any connection to another machine, and any lookup of a name other than `localhost`, and the test that tried fails, even when the code that tried swallowed the refusal, as paho does. A test that asserts on the refusal itself is marked `expects_refused_connection`. A fake broker on `127.0.0.1` is still allowed. `test_harness_network_guard.py` proves the guard can fail.
+- Each test's Indigo install folder, and so the default backup folder beside it, is a folder of its own under pytest's temporary folder.
+
+## Real paho
+
+Most tests use stand-ins for paho. The files whose names end `_real_paho.py`, and one test of the guard, use the real paho-mqtt against a small fake broker on `127.0.0.1`, and skip where paho 2.x cannot be imported. CI installs the version the plugin pins in `requirements.txt`, so they run there, and on GitHub `test_real_paho_in_ci.py` fails if they could not.
 
 ## Layout
 
-```
-tests/
-├── README.md                           ← this file
-├── conftest.py                         ← installs indigo stub, exposes fixtures
-├── indigo_stub.py                      ← fake `indigo` module
-├── test_pure_helpers.py                ← brightness / colour / mireds maths
-├── test_device_type_detection.py       ← _detect_device_type matrix
-├── test_capabilities.py                ← per-type capability flag detection
-├── test_state_sanitiser.py             ← _sanitise_state_key + _is_valid_state_id
-├── test_action_dispatch.py             ← actionControl* dispatch (Dimmer/Sensor/Universal)
-├── test_state_processing.py            ← _process_*_state per device class
-├── test_cover_button_repeater.py       ← cover / button / repeater / availability
-├── test_message_routing.py             ← _process_message topic routing
-├── test_misc.py                        ← prefix helpers, broker resolution
-└── test_edge_cases.py                  ← payload robustness, reserved names, …
-```
+- `conftest.py`: the made-up secrets, the network guard, and the shared fixtures (`plugin`, `plugin_mod`, `make_device`, `make_action`, `logs`, `local_time_zone` and others).
+- `indigo_stub.py`: the fake `indigo` module. Its `indigo.Dict` behaves like the real one, which is not a Python `dict`, and its device state writes clear an error unless told not to, as Indigo's do.
+- `test_*.py`: one file for each part of the plugin, or for each release's fixes. The first lines of each say what it covers.
+- `zoo_manifest.py` and `zoo_real/`: the device zoo, a table of zigbee2mqtt device descriptions and the Indigo device each must become, used by `test_zoo.py`.
 
-## Coverage
+## Adding a test
 
-The suite exercises:
-
-- **Pure helpers** — brightness conversions (both directions, round-trips,
-  clamps), kelvin↔mireds, XY→RGB, HS→RGB
-- **Device type detection** — every Devices.xml type (z2mLight, z2mRelay,
-  z2mContactSensor, z2mOccupancySensor, z2mWaterLeakSensor,
-  z2mTemperatureSensor, z2mCover, z2mButton, z2mRepeater, z2mSensor catch-all)
-  plus priority rules (light > relay, cover > relay, button > relay,
-  repeater model-name overrides exposes)
-- **Capability detection** — per-type ``_detect_*_capabilities`` and the
-  ``_compute_light_native_flags`` static method (incl. v1.9.3 regression:
-  CT-only bulbs need ``SupportsColor=True``)
-- **State sanitiser** — Indigo's three undocumented XML rules: no
-  underscores, no leading non-letter, no XML-reserved prefix, and the
-  reserved-name guard (batteryLevel, brightnessLevel etc.)
-- **Action dispatch** — TurnOn/Off/Toggle/RequestStatus for relays, lights,
-  covers; SetBrightness/BrightenBy/DimBy clamping; SetColorLevels (CT and
-  RGB); the v1.9.8 ``actionControlSensor`` fix (uses ``.sensorAction``,
-  not ``.deviceAction``)
-- **State processing** — every payload shape for every device class:
-  partial payloads, null fields, string-coerced numerics, multi-motion-key
-  occupancy sensors, capability self-heal, contact polarity inversion,
-  water-leak alarm mapping
-- **MQTT routing** — primary vs garage prefix, bridge/devices, bridge/state
-  (dict + bare string), bridge/info, availability, friendly_name-with-slash,
-  unknown prefix filtering, malformed topic resilience
-- **Edge cases / regressions** — non-dict payload guards, unknown device
-  silent skip, null color_temp guard, action enum fallback, motion store
-  isolation per device, exception_handler with missing traceback
-
-## Adding tests
-
-1. Pick the matching ``test_*.py`` file (or create a new one).
-2. Use the ``plugin``, ``plugin_mod``, ``make_device``, ``make_action`` and
-   ``fixtures`` fixtures from ``conftest.py``.
-3. Patch ``plugin._publish`` when an action method would otherwise send to MQTT.
-4. ``make_device(id, name, deviceTypeId, ...)`` registers the device in the
-   stub ``indigo.devices`` registry, so plugin code that looks it up by id
-   succeeds.
-
-## Limitations
-
-The suite covers the pure / mockable surface area. It does **not** test:
-
-- Real MQTT round-trips (use the plugin against a live broker for that)
-- ``runConcurrentThread`` queue draining
-- ``stateListOrDisplayStateIdChanged`` interaction with Indigo's parser
-- Auto-create flow (``indigo.device.create`` is not stubbed end-to-end)
-
-Those are integration concerns better verified by restarting the live plugin
-and watching the event log.
+1. Add to the file that covers that part, or start a new `test_<what it covers>.py`.
+2. Use the fixtures in `conftest.py`. `make_device(id, name, deviceTypeId, ...)` registers a device in the stub's `indigo.devices`.
+3. Patch `plugin._publish` wherever the code would send to MQTT.
+4. A test of local time must pin its zone with `local_time_zone("Europe/London")`, or it passes or fails by where it runs.
+5. Use made-up identifiers: addresses such as `192.168.1.10`, IEEE addresses such as `0x00124b00deadbeef`, and no real names.

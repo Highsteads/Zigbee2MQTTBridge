@@ -15,6 +15,9 @@
 # Version:     1.0
 
 import math
+import os
+import sys
+import tempfile
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
@@ -129,6 +132,8 @@ edge.rounded_rectangle([inset, inset, W - 1 - inset, W - 1 - inset],
                        width=int(W * 0.008))
 
 icon = icon.resize((SIZE, SIZE), Image.LANCZOS)
-out = "/private/tmp/claude-501/-Library-Application-Support-Perceptive-Automation/12eae517-53e6-4a9f-b7a5-6dac7f165377/scratchpad/icon.png"
+# Where to write: the first argument, else icon.png in the system temp folder
+# (a private scratch path was written in here until 07-12-2026).
+out = sys.argv[1] if len(sys.argv) > 1 else os.path.join(tempfile.gettempdir(), "icon.png")
 icon.save(out)
 print("wrote", out, icon.size, icon.mode)

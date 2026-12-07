@@ -315,6 +315,171 @@ def test_holding_the_value_after_a_daily_try_starts_afresh(plugin, make_device,
     assert "sending it again" in _warnings(logs)[-1]
 
 
+# ── P6 audit N3 and N5: the daily try is one per device ──────────────────────
+
+FOUR_PINS = {"ai_sensitivity_adaptive": "false", "motion_sensitivity": "high",
+             "absence_delay_timer": "120", "temp_reporting_threshold": "0.5"}
+FOUR_DRIFTED = {"ai_sensitivity_adaptive": "ON", "motion_sensitivity": "low",
+                "absence_delay_timer": 60, "temp_reporting_threshold": 1.0}
+FOUR_WANTED = {"ai_sensitivity_adaptive": "OFF", "motion_sensitivity": "high",
+               "absence_delay_timer": 120, "temp_reporting_threshold": 0.5}
+FOUR_NAMES = ("'absence_delay_timer', 'ai_sensitivity_adaptive', "
+              "'motion_sensitivity' and 'temp_reporting_threshold'")
+
+
+def _three_days_after_giving_up(plugin, dev, sent, clock, apart):
+    """Report the four drifted settings every ten minutes or so for three
+    hours, by when the plugin has given up on all four, then for three days.
+    With `apart`, each setting comes in a message of its own, a minute after
+    the one before. Returns the sends of the three days."""
+    def report_until(end):
+        while clock[0] < end:
+            if apart:
+                for prop, value in FOUR_DRIFTED.items():
+                    plugin._check_setting_drift(dev, {prop: value})
+                    clock[0] += 60
+            else:
+                plugin._check_setting_drift(dev, dict(FOUR_DRIFTED))
+            clock[0] += 600
+    report_until(clock[0] + 3 * 3600)
+    given_up_at = len(sent)
+    report_until(clock[0] + 3 * 24 * 3600)
+    return sent[given_up_at:]
+
+
+@pytest.mark.parametrize("apart", [False, True], ids=["one message", "four messages"])
+def test_a_stuck_device_gets_one_send_and_one_warning_a_day(
+        plugin, make_device, sent, clock, logs, apart):
+    """A stuck sensor with four settings: one daily send covering all four,
+    and one warning naming them, whether its reports carry all four at once
+    or one each."""
+    dev = _sensor(plugin, make_device, **FOUR_PINS)
+    daily_sends = _three_days_after_giving_up(plugin, dev, sent, clock, apart)
+    assert [payload for _t, payload in daily_sends] == [FOUR_WANTED] * 3
+    daily = [m for m in _warnings(logs) if "once a day" in m and "once more" in m]
+    assert len(daily) == 3
+    assert all(FOUR_NAMES in m and "sending them once more" in m for m in daily)
+    assert all(m.isascii() for m in daily)
+
+
+def test_one_setting_still_says_what_it_reads(plugin, make_device, sent, clock, logs):
+    dev = _sensor(plugin, make_device, absence_delay_timer="120")
+    for minutes in (0, 30, 60, 90):
+        clock[0] = 5000.0 + minutes * 60
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    clock[0] += 24 * 3600
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    assert _warnings(logs)[-1] == (
+        "Bedroom Wall: 'absence_delay_timer' still reads 60 instead of 120, so "
+        "the plugin is sending it once more, as it does once a day after "
+        "giving up.")
+
+
+def test_a_setting_given_up_later_joins_the_next_daily_send(
+        plugin, make_device, sent, clock, logs):
+    """A setting given up on after the device's daily send waits for the
+    next one, so the device still gets one send a day."""
+    dev = _sensor(plugin, make_device, absence_delay_timer="120",
+                  motion_sensitivity="high")
+    for minutes in (0, 30, 60, 90):                    # timer given up on
+        clock[0] = 5000.0 + minutes * 60
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    clock[0] = 5000.0 + 60 * 60 + 24 * 3600             # the timer's daily try
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    assert sent[-1][1] == {"absence_delay_timer": 120}
+    start = clock[0]
+    for minutes in (10, 40, 70, 100):                  # sensitivity given up on
+        clock[0] = start + minutes * 60
+        plugin._check_setting_drift(dev, {"motion_sensitivity": "low"})
+    before = len(sent)
+    while clock[0] < start + 24 * 3600 - 600:          # the rest of the day
+        clock[0] += 600
+        plugin._check_setting_drift(dev, {"motion_sensitivity": "low"})
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    assert len(sent) == before, "nothing more until the device's next day"
+    clock[0] = start + 24 * 3600
+    plugin._check_setting_drift(dev, {"motion_sensitivity": "low"})
+    assert sent[before:] == [(f"{PREFIX}/Bedroom Wall/set",
+                              {"absence_delay_timer": 120,
+                               "motion_sensitivity": "high"})]
+
+
+
+def test_a_setting_given_up_at_the_daily_report_waits_for_the_next_day(
+        plugin, make_device, sent, clock, logs):
+    """A setting given up on at the very report that makes the device's daily
+    try due is not sent with it: its warning has just said once a day, so it
+    joins the next one."""
+    dev = _sensor(plugin, make_device, absence_delay_timer="120",
+                  motion_sensitivity="high")
+    for minutes in (0, 30, 60, 90):                    # timer given up on
+        clock[0] = 5000.0 + minutes * 60
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    due = 5000.0 + 60 * 60 + 24 * 3600                 # the timer's daily try
+    both = {"absence_delay_timer": 60, "motion_sensitivity": "low"}
+    for minutes in (90, 60, 30):                       # sensitivity sent 3 times
+        clock[0] = due - minutes * 60
+        plugin._check_setting_drift(dev, dict(both))
+    before = len(sent)
+    clock[0] = due                                     # and given up on now
+    plugin._check_setting_drift(dev, dict(both))
+    assert sent[before:] == [(f"{PREFIX}/Bedroom Wall/set",
+                              {"absence_delay_timer": 120})]
+    assert any("after 3 tries" in m and "'motion_sensitivity'" in m
+               for m in _warnings(logs))
+    before = len(sent)
+    while clock[0] < due + 24 * 3600 - 600:            # the rest of the day
+        clock[0] += 600
+        plugin._check_setting_drift(dev, dict(both))
+    assert len(sent) == before
+    clock[0] = due + 24 * 3600
+    plugin._check_setting_drift(dev, dict(both))
+    assert sent[before:] == [(f"{PREFIX}/Bedroom Wall/set",
+                              {"absence_delay_timer": 120,
+                               "motion_sensitivity": "high"})]
+
+def test_a_daily_try_the_broker_refused_is_tried_at_the_next_report(
+        plugin, make_device, sent, clock, monkeypatch):
+    """N5: a daily send the broker did not take is not that day's try."""
+    dev = _sensor(plugin, make_device, absence_delay_timer="120")
+    for minutes in (0, 30, 60, 90):
+        clock[0] = 5000.0 + minutes * 60
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    assert len(sent) == 3
+    working = plugin._publish
+    refused = []
+    monkeypatch.setattr(plugin, "_publish",
+                        lambda topic, payload: refused.append(payload) and False)
+    clock[0] += 24 * 3600
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    assert refused == [{"absence_delay_timer": 120}]
+    monkeypatch.setattr(plugin, "_publish", working)
+    clock[0] += 600
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    assert len(sent) == 4, "sent at the next report"
+    clock[0] += 600
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    assert len(sent) == 4, "and then not again that day"
+
+
+def test_a_changed_pin_is_not_sent_from_an_old_record(plugin, make_device, sent,
+                                                       clock):
+    """The daily send carries what each setting wants now. A pin changed
+    without the dialog, by a script say, is not sent at its old value."""
+    dev = _sensor(plugin, make_device, absence_delay_timer="120",
+                  motion_sensitivity="high")
+    for minutes in (0, 30, 60, 90):
+        clock[0] = 5000.0 + minutes * 60
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 60,
+                                          "motion_sensitivity": "low"})
+    props = dict(dev.pluginProps)
+    props["z2mset_motion_sensitivity"] = "medium"
+    dev.replacePluginPropsOnServer(props)
+    clock[0] += 24 * 3600
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    assert sent[-1][1] == {"absence_delay_timer": 120}
+
+
 def test_a_stored_value_the_device_will_not_take_is_named_once(
         plugin, make_device, sent, clock, logs):
     """A pin off the device's step is never sent, and the drift check says so

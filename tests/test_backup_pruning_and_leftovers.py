@@ -4,11 +4,12 @@
 # Description: Back Up zigbee2mqtt keeps the newest backups by the time they
 #              were made, never deletes the one it has just saved, clears a
 #              half-written backup left behind, and will not write the
-#              network key into a folder Configure would have refused.
+#              network key into a folder Configure would have refused. In
+#              the tests, the default folder is each test's own scratch.
 # Author:      CliveS & Claude Opus 5.5
 # Date:        07-12-2026
 # Version:     1.0
-"""Findings 102 and 158 of the 07-12-2026 deep review.
+"""Findings 102, 133 and 158 of the 07-12-2026 deep review.
 
 The backup names used to carry the Mac's local time, and pruning sorted the
 names. On the night the clocks go back, a backup made at 1:15am after the
@@ -24,6 +25,7 @@ for ever, because pruning only ever looked at .zip names.
 import base64
 import io
 import os
+import tempfile
 import time
 import zipfile
 from datetime import datetime, timezone
@@ -216,3 +218,47 @@ def test_a_full_path_is_used_as_given(plugin, logs, tmp_path):
     plugin.pluginPrefs["backupFolder"] = str(tmp_path / "Zigbee Backups")
     assert plugin._backup_folder() == str(tmp_path / "Zigbee Backups")
     assert not logs.at("WARNING")
+
+
+# ── 133: the default folder in the tests is the test's own ──────────────────
+
+def _never_shared(path):
+    real = os.path.realpath(path)
+    return not any(real == top or real.startswith(top + os.sep)
+                   for top in ("/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"))
+
+
+def test_the_default_backup_folder_is_in_this_tests_scratch(plugin, tmp_path_factory):
+    """The default sits beside the install folder, which conftest puts in a
+    folder of this test's own under pytest's temporary folder."""
+    plugin.pluginPrefs["backupFolder"] = ""
+    folder = plugin._backup_folder()
+    servers = str(tmp_path_factory.getbasetemp() / "indigo-servers") + os.sep
+    assert folder.startswith(servers), folder
+    own = folder[len(servers):].split(os.sep)
+    assert own[0].startswith("test") and own[0][4:].isdigit(), own
+    assert own[1:] == ["Zigbee2MQTT Backups"], own
+    assert _never_shared(folder), folder
+
+
+def test_a_backup_with_no_folder_set_is_written_in_scratch(plugin, monkeypatch,
+                                                           logs, tmp_path_factory):
+    _back_up(plugin, monkeypatch, "", keep=3)
+    folder = plugin._backup_folder()
+    saved = [n for n in os.listdir(folder) if n.startswith(MINE)]
+    assert len(saved) == 1, os.listdir(folder)
+    assert folder.startswith(str(tmp_path_factory.getbasetemp()) + os.sep)
+    assert os.stat(folder).st_mode & 0o777 == 0o700
+    assert os.stat(os.path.join(folder, saved[0])).st_mode & 0o777 == 0o600
+    assert any(folder in m for m in logs.event_messages if "Saved a backup" in m)
+
+
+def test_the_stub_on_its_own_makes_a_folder_of_its_own(monkeypatch, tmp_path):
+    """Outside the fixture, the stub makes a fresh folder where the system's
+    temporary folder is, never a fixed one such as /tmp."""
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(indigo.server, "install_folder", None)
+    made = indigo.server.getInstallFolderPath()
+    assert made.startswith(str(tmp_path) + os.sep), made
+    assert os.path.basename(made) == "Indigo 2025.2"
+    assert os.path.isdir(os.path.dirname(made))

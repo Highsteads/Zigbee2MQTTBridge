@@ -109,11 +109,16 @@ def test_flat_battery_reaches_both_battery_states(plugin, leak):
     assert leak.states.get("batteryLevel") == 0
 
 
-def test_last_seen_becomes_the_lastSeen_state(plugin, leak):
+def test_last_seen_becomes_the_lastSeen_state(plugin, leak, local_time_zone):
+    """In the Mac's local time, with the zone pinned so the test means the
+    same wherever it runs (finding 131)."""
+    local_time_zone("Europe/London")
+    _deliver(plugin, f"zigbee2mqtt/{LEAK_NAME}",
+             {"water_leak": False, "last_seen": "2026-07-16T10:30:00Z"})
+    assert leak.states.get("lastSeen") == "2026-07-16 11:30:00"      # BST
     _deliver(plugin, f"zigbee2mqtt/{LEAK_NAME}",
              {"water_leak": False, "last_seen": "2026-11-01T10:00:00Z"})
-    assert isinstance(leak.states.get("lastSeen"), str)
-    assert leak.states["lastSeen"].startswith("2026-11-01")
+    assert leak.states.get("lastSeen") == "2026-11-01 10:00:00"      # GMT
 
 
 # ── payload parsing over the wire ───────────────────────────────────────────

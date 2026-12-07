@@ -333,3 +333,87 @@ def test_the_connection_test_wants_a_message_since_connecting(plugin, paho, cloc
     plugin.logger.records.clear()
     plugin.testMqttConnection()
     assert not any("no message has arrived" in m for _lvl, m in plugin.logger.records)
+
+
+# ── P6 audit: what the four surviving mutations showed was untested ─────────
+
+def test_a_message_counted_before_the_drop_is_read_still_ends_it(plugin, paho,
+                                                                   clock, logs):
+    """The paho thread can lose the connection, get it back and receive a
+    message before the main thread reads the drop. The drop carries the count
+    it was given at, so that message ends the outage (P6 audit M7)."""
+    client = _session(plugin)
+    plugin._on_mqtt_disconnect(client, None, None, RC_UNSPECIFIED)
+    clock.now += 20
+    plugin._on_mqtt_connect(client, None, None, RC_OK)
+    _message(plugin, client)
+    plugin._drain_queue()
+    assert len(logs.at("WARNING")) == 1, logs.event
+    back = [m for m in logs.at("INFO") if "working again" in m]
+    assert len(back) == 1, logs.event
+
+
+def test_time_asleep_is_not_counted_in_an_outage(plugin, paho, clock, logs):
+    """The Mac sleeps during an outage and wakes hours later. The outage is
+    timed from the wake, as the link clocks are (P6 audit M10)."""
+    client = _session(plugin)
+    plugin._on_mqtt_disconnect(client, None, None, RC_UNSPECIFIED)
+    plugin._drain_queue()
+    clock.now += 60
+    plugin.prepare_to_sleep()
+    clock.now += 8 * 3600
+    plugin.wake_up()
+    clock.now += 40
+    client = _client(plugin)
+    plugin._on_mqtt_connect(client, None, None, RC_OK)
+    _message(plugin, client)
+    plugin._drain_queue()
+    back = [m for m in logs.at("INFO") if "working again" in m]
+    assert len(back) == 1, logs.event
+    assert back[0].endswith("working again, after 40 seconds."), back[0]
+
+
+def test_an_outage_does_not_end_while_the_connection_is_down(plugin, paho, clock,
+                                                              logs):
+    """The connection comes back for a moment, one message arrives, and it
+    drops again before the main thread reads any of it. A message counted is
+    not the end of the outage while the connection is down (P6 audit X2)."""
+    client = _session(plugin)
+    plugin._on_mqtt_disconnect(client, None, None, RC_UNSPECIFIED)
+    plugin._on_mqtt_connect(client, None, None, RC_OK)
+    _message(plugin, client)
+    plugin._on_mqtt_disconnect(client, None, None, RC_UNSPECIFIED)
+    plugin._drain_queue()
+    assert not any("working again" in m for m in logs.event_messages), logs.event
+    _run(plugin, clock, 60)
+    assert not any("working again" in m for m in logs.event_messages), logs.event
+    plugin._on_mqtt_connect(client, None, None, RC_OK)
+    _message(plugin, client)
+    plugin._drain_queue()
+    back = [m for m in logs.at("INFO") if "working again" in m]
+    assert len(back) == 1 and "1 minute" in back[0], logs.event
+
+
+def test_a_second_drop_in_the_same_outage_is_not_warned_again(plugin, paho, clock,
+                                                              logs):
+    """The broker lets the plugin back in but nothing arrives, then the
+    connection drops again. That is the same outage: one warning, and the
+    second drop is activity (P6 audit X18)."""
+    client = _session(plugin)
+    plugin._on_mqtt_disconnect(client, None, None, RC_UNSPECIFIED)
+    plugin._drain_queue()
+    clock.now += 30
+    plugin._on_mqtt_connect(client, None, None, RC_OK)
+    plugin._drain_queue()
+    clock.now += 30
+    plugin._on_mqtt_disconnect(client, None, None, RC_UNSPECIFIED)
+    plugin._drain_queue()
+    warned = logs.at("WARNING")
+    assert len(warned) == 1 and "disconnected unexpectedly" in warned[0], logs.event
+    assert logs.activity_has("during the same outage"), logs.activity
+    clock.now += 30
+    plugin._on_mqtt_connect(client, None, None, RC_OK)
+    _message(plugin, client)
+    plugin._drain_queue()
+    back = [m for m in logs.at("INFO") if "working again" in m]
+    assert len(back) == 1 and back[0].endswith("after 1 minute."), logs.event

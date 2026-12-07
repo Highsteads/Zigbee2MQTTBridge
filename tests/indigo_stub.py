@@ -13,7 +13,11 @@
 
 from __future__ import annotations
 
+import copy
+import datetime as _datetime
+import os
 import sys
+import tempfile
 import types
 
 
@@ -86,8 +90,19 @@ class _Server:
     def log(self, message: str, level: str = "INFO", type: str | None = None):  # noqa: A002
         self.log_lines.append((level, str(message)))
 
+    # The versioned Indigo folder. Never a shared path such as /tmp: the
+    # plugin's default backup folder sits beside it, and a backup holds the
+    # Zigbee network key. conftest points it into each test's own scratch
+    # folder; anywhere else it is a fresh folder made for the run (deep
+    # review 07-12-2026, finding 133).
+    install_folder = None
+
     def getInstallFolderPath(self):
-        return "/tmp/indigo-stub"
+        if self.install_folder is None:
+            release = ".".join(self.version.split(".")[:2])
+            self.install_folder = os.path.join(
+                tempfile.mkdtemp(prefix="indigo-stub-"), f"Indigo {release}")
+        return self.install_folder
 
     # No-ops for things plugin code calls but tests don't exercise.
     def getReflectorURL(self):
@@ -97,9 +112,130 @@ class _Server:
 server = _Server()
 
 
-class Dict(dict):
-    """Indigo's `indigo.Dict` is dict-compatible; tests just need a real dict
-    that survives the iteration patterns plugin code uses."""
+class Dict:
+    """Indigo's own dictionary as Indigo 2025.2 behaves, recorded from a real
+    server on 05-10-2026 (deep review 07-12-2026, finding 168). Until then
+    this stub was a dict subclass, so code that leaned on dict behaviour
+    passed every test and would fail in Indigo. What a test now meets:
+
+    - It is not a dict: isinstance(d, dict) is False, json.dumps refuses it,
+      and it is never equal to a dict with the same contents.
+    - It has no pop() (nor copy() or setdefault()).
+    - A key must be a str that could be an XML tag name. Indigo refuses with
+      RuntimeError a key holding a space or starting with a digit or an
+      underscore (all measured), or starting with other punctuation or with
+      xml in any case (its documentation), and with TypeError a key that is
+      not a str. A dot inside a key is fine (measured). Characters other than
+      letters, digits and . - _ : were not measured: the stub refuses them,
+      as an XML tag name would.
+    - A value read from it is a copy, so changing a list or dict read out of
+      it changes nothing inside it. Bytes go in as text, and a datetime is
+      refused. Indigo turns a list or tuple into an indigo.List, which is not
+      a list either. The stub keeps a plain list and has no List class, as
+      nothing in the suite stores one (checked 07-12-2026).
+    - Keys come back sorted. get, keys, values, items, update, del, len, in,
+      to_dict() and dict(d) work.
+
+    The plugin's pluginPrefs, and a FakeDevice's pluginProps (ownerProps) and
+    sharedProps, are this class, as in Indigo. A FakeDevice's states stay a
+    plain dict: in Indigo they are one of these too, but this stub's own
+    state writes and about 145 tests read and compare them as a dict, and the
+    plugin only reads them with get, [] and in. Nor does dev.pluginProps hand
+    back a fresh copy on each read, as Indigo's does: tests set devices up by
+    writing into it. tests/test_indigo_containers.py drives the code that
+    takes Indigo's containers from Indigo: the dialog and action callbacks.
+    """
+
+    _NAME_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz"
+                            "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-:")
+
+    def __init__(self, initial=None, **kwargs):
+        self._items = {}
+        if initial is not None:
+            self.update(initial)
+        if kwargs:
+            self.update(kwargs)
+
+    @classmethod
+    def _check_key(cls, key):
+        if not isinstance(key, str):
+            raise TypeError(f"indigo.Dict keys are text, not {type(key).__name__}")
+        if (not key or not ("a" <= key[0].lower() <= "z")
+                or key[:3].lower() == "xml"
+                or any(c not in cls._NAME_CHARS for c in key)):
+            raise RuntimeError("LowLevelBadParameterError -- illegal XML tag "
+                               "name character")
+
+    @classmethod
+    def _stored(cls, value):
+        """The value as Indigo keeps it, or TypeError for one it cannot."""
+        if value is None or isinstance(value, (bool, int, float, str)):
+            return value
+        if isinstance(value, (bytes, bytearray)):
+            return bytes(value).decode("utf-8", "replace")
+        if isinstance(value, (list, tuple)):
+            return [cls._stored(v) for v in value]
+        if isinstance(value, (dict, Dict)):
+            return Dict(value)
+        if isinstance(value, _datetime.datetime):
+            raise TypeError("No registered converter was able to produce a C++ "
+                            "rvalue of type CCString from this Python object of "
+                            "type datetime.datetime")
+        raise TypeError(f"indigo.Dict cannot hold a {type(value).__name__}")
+
+    def __setitem__(self, key, value):
+        self._check_key(key)
+        self._items[key] = self._stored(value)
+
+    def __getitem__(self, key):
+        try:
+            return copy.deepcopy(self._items[key])
+        except KeyError:
+            raise KeyError(f"key {key} not found in dict") from None
+
+    def __delitem__(self, key):
+        try:
+            del self._items[key]
+        except KeyError:
+            raise KeyError(f"key {key} not found in dict") from None
+
+    def __contains__(self, key):
+        return key in self._items
+
+    def __len__(self):
+        return len(self._items)
+
+    def __iter__(self):
+        return iter(sorted(self._items))
+
+    def keys(self):
+        return sorted(self._items)
+
+    def values(self):
+        return [self[k] for k in self.keys()]
+
+    def items(self):
+        return [(k, self[k]) for k in self.keys()]
+
+    def get(self, key, default=None):
+        return self[key] if key in self._items else default
+
+    def update(self, other=(), **kwargs):
+        pairs = other.items() if hasattr(other, "items") else other
+        for key, value in list(pairs) + list(kwargs.items()):
+            self[key] = value
+
+    def to_dict(self):
+        def plain(value):
+            if isinstance(value, Dict):
+                return value.to_dict()
+            if isinstance(value, list):
+                return [plain(v) for v in value]
+            return value
+        return {k: plain(v) for k, v in sorted(self._items.items())}
+
+    def __repr__(self):
+        return f"indigo.Dict({self.to_dict()!r})"
 
 
 # ── PluginBase ───────────────────────────────────────────────────────────────
@@ -111,7 +247,8 @@ class PluginBase:
         self.pluginId          = pluginId
         self.pluginDisplayName = pluginDisplayName
         self.pluginVersion     = pluginVersion
-        self.pluginPrefs       = pluginPrefs if pluginPrefs is not None else Dict()
+        # Indigo's own container, as in a real plugin (finding 168).
+        self.pluginPrefs       = Dict(pluginPrefs if pluginPrefs is not None else {})
         self.debug             = False
 
         # The logger plugin_utils.install_timestamp_filter attaches to, and the
@@ -273,7 +410,9 @@ class FakeDevice:
         self.folderId        = folderId
         self.enabled         = enabled
         self.static_state_keys = static_state_keys or []   # Devices.xml static states
-        self.pluginProps     = pluginProps or {}
+        # Indigo's own container, as on a real device (finding 168). States
+        # stay a plain dict: see the note on Dict above.
+        self.pluginProps     = Dict(pluginProps or {})
         self.ownerProps      = self.pluginProps           # alias used by plugin code
         self.states          = states or {}
         self.state_writes    = []                         # list of (key, value, ui)
@@ -296,11 +435,11 @@ class FakeDevice:
         self.supportsWhiteTemperature = has_color_temp
         self.errorState      = ""
         self.error_writes    = []                         # every setErrorStateOnServer call
-        self.sharedProps     = {}
+        self.sharedProps     = Dict()
         self.shared_writes   = 0
 
     def replaceSharedPropsOnServer(self, props):
-        self.sharedProps = dict(props)
+        self.sharedProps = Dict(props)
         self.shared_writes += 1
 
     # Native attributes exist ONLY while the matching Supports* property is set
@@ -429,8 +568,9 @@ class FakeDevice:
                                      clearErrorState=clearErrorState)
 
     def replacePluginPropsOnServer(self, new_props):
-        # Indigo REPLACES (not merges) — match real behaviour.
-        self.pluginProps = dict(new_props)
+        # Indigo REPLACES (not merges) — match real behaviour. Stored as
+        # Indigo stores it, so a key Indigo would refuse fails the test.
+        self.pluginProps = Dict(new_props)
         self.ownerProps  = self.pluginProps
 
     def replaceOnServer(self):

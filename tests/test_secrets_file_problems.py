@@ -45,8 +45,9 @@ def _load(monkeypatch, tmp_path, text):
     made_up = tmp_path / "IndigoSecrets.py"
     made_up.write_text(text, encoding="utf-8")
     finder = _ServeFile(made_up)
-    # The copy the plugin imported (the real file, on this Mac) must not be
-    # handed back from the cache: take it out for this test only.
+    # The copy the plugin imported (the made-up one tests/conftest.py puts in
+    # the cache, never the real file) must not be handed back from the
+    # cache: take it out for this test only.
     monkeypatch.delitem(sys.modules, "IndigoSecrets", raising=False)
     monkeypatch.setattr(sys, "meta_path", [finder] + sys.meta_path)
     spec = importlib.util.spec_from_file_location("z2m_secrets_made_up",
@@ -78,6 +79,22 @@ def test_a_file_that_fails_as_it_runs_counts_as_no_file(monkeypatch, tmp_path):
                   'MQTT_PORT = int("not a number")\n')
     assert _blank(fresh)
     assert fresh.LOAD_PROBLEM == "ValueError"
+
+
+@pytest.mark.parametrize("line, problem", [
+    ("from no_such_module_made_up import thing\n", "ModuleNotFoundError"),
+    ('raise ImportError("made up")\n', "ImportError"),
+])
+def test_an_import_that_fails_inside_the_file_is_a_fault_in_it(monkeypatch, tmp_path,
+                                                               line, problem):
+    """P6 audit N4: only the file itself being missing means no file. An
+    import that fails inside it is a fault in the file, named like any
+    other, and nothing the file holds goes into the name."""
+    fresh = _load(monkeypatch, tmp_path,
+                  'MQTT_BROKER = "192.168.1.10"\n'
+                  f'MQTT_PASSWORD = "{MADE_UP_PASSWORD}"\n' + line)
+    assert _blank(fresh)
+    assert fresh.LOAD_PROBLEM == problem
 
 
 def test_a_file_that_loads_gives_each_key_it_has(monkeypatch, tmp_path):

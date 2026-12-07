@@ -1,8 +1,10 @@
 name: tests
 
-# The suite runs standalone — tests/indigo_stub.py replaces the `indigo`
-# module and the plugin guards its paho/third-party imports, so plain ubuntu
-# runners need nothing beyond pytest.
+# The suite runs standalone: tests/indigo_stub.py replaces the `indigo`
+# module, and tests/conftest.py refuses any connection off this machine. A
+# plain ubuntu runner needs pytest and the plugin's own pinned paho-mqtt
+# from requirements.txt. The real-paho tests skip without paho, so CI
+# installs it to make them run (deep review 07-12-2026, finding 127).
 
 on:
   push:
@@ -28,6 +30,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install pytest
+          pip install -r "Zigbee2MQTTBridge.indigoPlugin/Contents/Server Plugin/requirements.txt"
 
       - name: Run test suite
         run: python -m pytest tests -q

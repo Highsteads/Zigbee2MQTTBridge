@@ -25,6 +25,8 @@ If the broker turns away the username or password, the log says **MQTT connect f
 
 The broker let the plugin connect, but will not pass on zigbee2mqtt's messages, so nothing from that zigbee2mqtt can arrive. A broker does this through its access list, often called an ACL, which says which topics each user may use. Allow the user the plugin connects as to read and write everything under the topic prefix, such as `zigbee2mqtt/#`, then restart the plugin with **Plugins → Zigbee2MQTT Bridge → Reload**.
 
+The log says this only if the broker refuses the subscription. A broker can also accept it and then pass on nothing the user may not read, without a word. That looks like the two sections on **MQTT silent** and **Test MQTT Connection** below.
+
 ## The log says it could not read IndigoSecrets.py
 
 The shared settings file has a mistake in it, often a quote mark or bracket lost in an edit. The plugin carries on with the broker settings in its own Configure window, which may be blank, so it may not connect. The log names the line at fault where it can. Correct the file in a text editor, then restart the plugin with **Plugins → Zigbee2MQTT Bridge → Reload**.
@@ -102,17 +104,22 @@ A **Device State Changed** trigger on **Button Action** runs when the kind of pr
 
 ## A setting sent to a battery device does not take
 
-Battery devices only listen while they are awake. Press the device's button or set off its sensor, then send the setting again. If you set it in the device's **Device Settings** section instead, the plugin sends it again by itself when the device reports something different, at most once every half hour. After three tries it sends it only once a day, and says so. If it has come to that, check the device in zigbee2mqtt, then save the device's window to let it try again at once.
+Battery devices only listen while they are awake. Press the device's button or set off its sensor, then send the setting again. If you set it in the device's **Device Settings** section instead, the plugin sends it again by itself when the device reports something different, at most once every half hour. After three tries it says so, and from then on sends it only once a day: one send and one warning a day for the device, however many of its settings will not take. If it has come to that, check the device in zigbee2mqtt, then save the device's window to let it try again at once.
 
 ## The log says "MQTT silent"
 
-No message has come from the broker for longer than **Watchdog Silence Limit (s)**, and the connection looks stuck, so the plugin starts it again. It keeps trying quietly until the connection works. The log says so once, then once more when messages arrive again, with how long they were gone. If this happens often, check that the broker is running and that the Mac's network connection is steady.
+No message had come from the broker for longer than **Watchdog Silence Limit (s)**, and then either the plugin was not connected at all, or a test message it sent did not come back. The plugin sends that message under zigbee2mqtt's topic prefix, where it listens, so the broker hands it straight back even when zigbee2mqtt and every device are quiet. When it does not come back, the connection really is stuck. The plugin has already started it again, and keeps trying quietly until it works. The log says so once, then once more when messages arrive again, with how long they were gone.
 
-On a small or quiet Zigbee network, five minutes can pass with no messages at all. If the log says this when nothing else is wrong, raise **Watchdog Silence Limit (s)** in **Configure** — 900, fifteen minutes, is a reasonable start.
+A quiet Zigbee network does not cause this, so raising **Watchdog Silence Limit (s)** cures nothing. It only makes the plugin slower to notice the next time. If it happens often:
+
+- Run **Test MQTT Connection**.
+- Look in the broker's own log, and check how many connections it allows.
+- Check that the Mac's network connection is steady.
+- If it happens soon after every start, the broker may not be passing on messages under the topic prefix to the user the plugin connects as. Check its access list, as described above.
 
 ## Test MQTT Connection says no message has arrived since it connected
 
-The plugin reached the broker, but nothing has come in on that connection. A zigbee2mqtt that is running always leaves a few messages with the broker, so check that **Topic Prefix** in **Configure** matches zigbee2mqtt's base topic exactly, and look in the log for a line saying the broker refused the plugin's subscription, described above.
+The plugin reached the broker, but nothing has come in on that connection. A zigbee2mqtt that is running always leaves a few messages with the broker, so check that **Topic Prefix** in **Configure** matches zigbee2mqtt's base topic exactly. If it does, check the broker's access list for the user the plugin connects as, as described above. A broker that refuses the subscription makes the log say so, but one can also accept it and then pass on nothing, without a word.
 
 ## Report Network Health says "No health data yet"
 

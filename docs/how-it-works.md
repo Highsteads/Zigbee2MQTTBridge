@@ -49,11 +49,11 @@ Each kind of device has the readings you would expect, listed on the [Your devic
 
 ## Staying connected
 
-The plugin checks every 30 seconds that messages are still arriving. If nothing has come in for five minutes, it sends zigbee2mqtt a small request, and if that gets no answer by the next check, it drops the connection and makes a new one. This catches a connection that has stopped working without saying so, which can happen after a network hiccup.
+The plugin checks every 30 seconds that messages are still arriving. If nothing has come in for five minutes, it sends a small message under zigbee2mqtt's topic prefix, where it listens, so the broker hands it straight back. If even that has not come back by the next check, it drops the connection and makes a new one. This catches a connection that has stopped working without saying so, which can happen after a network hiccup.
 
 However many times it has to start the connection again, the Event Log says so once, and once more when messages arrive again, with how long they were gone. A broker that turns the plugin away, over a wrong password, say, is reported once too, not at every try. It takes a message, not just a connection, to count as working again, because a broker can let the plugin in and still pass on nothing.
 
-On a very small or quiet Zigbee network, where five minutes can pass without a single message, you can raise that limit with **Watchdog Silence Limit** on the [Settings](settings.md) page.
+A quiet Zigbee network does not set this off, because the broker hands the plugin's message back even when zigbee2mqtt and every device are silent. **Watchdog Silence Limit** on the [Settings](settings.md) page changes the five minutes, but a higher figure only makes the plugin slower to notice a stuck connection.
 
 When the Mac goes to sleep, the plugin disconnects from the broker cleanly, and it reconnects when the Mac wakes. The time asleep does not count as zigbee2mqtt being away.
 
@@ -87,7 +87,7 @@ Some Zigbee devices keep their settings in their own memory rather than in zigbe
 
 So each device's settings window has a **Device Settings** section, built from the settings that particular device says it has. It only lists settings the device can both be told and report back, so the plugin can always tell whether the device still agrees. It leaves out the things you switch from Indigo, such as on and off or brightness, which the plugin would otherwise put back every time you used them. Choose a value and click **Save**, and the plugin sends it to the device.
 
-From then on, every time the device reports, the plugin compares what it says with what you chose. If they differ, the plugin writes a warning to the Event Log and sends your setting again. It does this at the moment the device reports because a battery device only listens while it is awake, and a device that has just reported is awake. For the same reason it pays no attention to an old report the broker passes on when the plugin connects, which says nothing about whether the device is awake now. It sends a setting again at most once every half hour. After three tries that do not take, it says so and from then on tries once a day, so a device that will not keep a value is not sent it all day long, and one that reset and missed all three tries is not left wrong for good.
+From then on, every time the device reports, the plugin compares what it says with what you chose. If they differ, the plugin writes a warning to the Event Log and sends your setting again. It does this at the moment the device reports because a battery device only listens while it is awake, and a device that has just reported is awake. For the same reason it pays no attention to an old report the broker passes on when the plugin connects, which says nothing about whether the device is awake now. It sends a setting again at most once every half hour. After three tries that do not take, it says so and from then on tries once a day, so a device that will not keep a value is not sent it all day long, and one that reset and missed all three tries is not left wrong for good. The daily try is one send and one warning for the device, covering every setting it will not keep.
 
 Leave a setting on **-- not managed --**, or blank, and the plugin leaves it alone. That is how every setting starts.
 

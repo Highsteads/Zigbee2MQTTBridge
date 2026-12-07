@@ -5,7 +5,8 @@
 #              verdict survives every routine state write, and only "online"
 #              clears it.  Indigo's state writes clear a device's error state by
 #              default; tests/indigo_stub.py now does the same, so these fail
-#              against any write that forgets clearErrorState=False.
+#              against any write that forgets clearErrorState=False. The scan
+#              of the bundle covers batched writes too (finding 132).
 # Author:      CliveS & Claude Opus 5.5
 # Date:        27-09-2026
 # Version:     1.0
@@ -72,24 +73,54 @@ def test_only_online_ends_the_fault(plugin, make_device):
     assert dev.errorState == ""
 
 
+WRITES = ("updateStateOnServer", "updateStatesOnServer")
+
+
+def _state_writes(source, fname="<source>"):
+    """Every state write in the source: (name, where, keeps the error). Both
+    the single and the batched write clear the error unless told
+    clearErrorState=False, as a constant (finding 132)."""
+    writes = []
+    for node in ast.walk(ast.parse(source)):
+        if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr in WRITES):
+            continue
+        kept = any(k.arg == "clearErrorState" and isinstance(k.value, ast.Constant)
+                   and k.value.value is False for k in node.keywords)
+        writes.append((node.func.attr, f"{fname}:{node.lineno}", kept))
+    return writes
+
+
+def test_the_scan_finds_a_write_that_would_clear_the_error():
+    """The guard below must be able to fail."""
+    source = (
+        "dev.updateStateOnServer('a', 1)\n"
+        "dev.updateStatesOnServer(batch)\n"
+        "dev.updateStateOnServer('a', 1, clearErrorState=flag)\n"
+        "dev.updateStatesOnServer(batch, **options)\n"
+        "dev.updateStateOnServer('a', 1, clearErrorState=False)\n"
+        "dev.updateStatesOnServer(batch, clearErrorState=False)\n"
+        "# dev.updateStatesOnServer(batch) in a comment is not a write\n")
+    writes = _state_writes(source)
+    assert len(writes) == 6
+    assert [where for _name, where, kept in writes if not kept] == [
+        "<source>:1", "<source>:2", "<source>:3", "<source>:4"]
+
+
 def test_every_device_write_in_the_bundle_keeps_the_error():
-    """A new updateStateOnServer call that forgets clearErrorState=False would
-    quietly reopen the fault.  The coordinator's deviceCount is the one
-    exception: the plugin never sets an error on a coordinator."""
-    offenders = []
+    """A new state write, single or batched, that forgets
+    clearErrorState=False would quietly reopen the fault. Coordinators
+    included: the plugin never sets an error on one, so keeping it costs
+    nothing and leaves no exception to slip through."""
+    writes = []
     for fname in sorted(os.listdir(BUNDLE)):
         if not fname.endswith(".py"):
             continue
-        tree = ast.parse(open(os.path.join(BUNDLE, fname), encoding="utf-8").read())
-        for node in ast.walk(tree):
-            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-                    and node.func.attr == "updateStateOnServer"):
-                continue
-            first = node.args[0] if node.args else None
-            if isinstance(first, ast.Constant) and first.value == "deviceCount":
-                continue
-            kept = any(k.arg == "clearErrorState" and isinstance(k.value, ast.Constant)
-                       and k.value.value is False for k in node.keywords)
-            if not kept:
-                offenders.append(f"{fname}:{node.lineno}")
+        with open(os.path.join(BUNDLE, fname), encoding="utf-8") as handle:
+            writes += _state_writes(handle.read(), fname)
+    batched = [w for w in writes if w[0] == "updateStatesOnServer"]
+    # Not a pass by matching nothing: the bundle held 16 writes, 4 of them
+    # batched, on 07-12-2026.
+    assert len(writes) >= 12 and len(batched) >= 3, (len(writes), len(batched))
+    offenders = sorted(where for _name, where, kept in writes if not kept)
     assert not offenders, f"writes that would clear the offline error: {offenders}"

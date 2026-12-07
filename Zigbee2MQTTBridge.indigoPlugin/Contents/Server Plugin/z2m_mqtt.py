@@ -114,8 +114,14 @@ class MqttMixin:
                 port = 0
             if 1 <= port <= 65535:
                 return port
-            log(f"Invalid MQTT_PORT in IndigoSecrets ({secret!r}) — using the "
-                f"Broker Port from the plugin config instead", level="WARNING")
+            # Never the value itself: a line pasted into the wrong place
+            # could hold a password (P6 audit N7). Only its kind and length.
+            kind = {"str": "text", "int": "a number", "float": "a number"}.get(
+                type(secret).__name__, f"a {type(secret).__name__}")
+            log(f"MQTT_PORT in IndigoSecrets.py is not a port from 1 to 65535 "
+                f"(it is {kind}, {len(str(secret))} characters long, not shown "
+                f"here), so the Broker Port in Configure is used instead",
+                level="WARNING")
         raw = self.pluginPrefs.get("mqtt_port", "1883") or 1883
         try:
             return int(raw)

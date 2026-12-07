@@ -8,8 +8,9 @@
 #              may reach the main thread: the disconnect of a connection that
 #              never came up is not news (finding 8).
 #
-#              The suite is otherwise paho-free (CI does not install it), so
-#              this module SKIPS when paho 2.x is not importable.
+#              CI installs paho from requirements.txt, so this runs there
+#              (finding 127). Wherever paho 2.x cannot be imported, this
+#              module SKIPS.
 # Author:      CliveS & Claude Opus 5.5
 # Date:        07-12-2026
 

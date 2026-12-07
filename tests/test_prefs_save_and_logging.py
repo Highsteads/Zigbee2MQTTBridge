@@ -39,8 +39,8 @@ def _save(plugin, monkeypatch, **changes):
     does it: validate, then store the new values, then closed."""
     rebuilds = []
     monkeypatch.setattr(plugin, "_rebuild_mqtt", lambda *a, **k: rebuilds.append(1))
-    plugin.pluginPrefs.clear()
-    plugin.pluginPrefs.update(SAVED)
+    # Indigo's own container, which has no clear(): put a fresh one in.
+    plugin.pluginPrefs = indigo.Dict(SAVED)
     values = dict(SAVED, **changes)
     ok = plugin.validatePrefsConfigUi(values)[0]
     assert ok
@@ -83,8 +83,7 @@ def test_a_never_saved_number_is_not_a_change(plugin, monkeypatch):
     """A fresh install holds 300 where the dialog sends back "300"."""
     rebuilds = []
     monkeypatch.setattr(plugin, "_rebuild_mqtt", lambda *a, **k: rebuilds.append(1))
-    plugin.pluginPrefs.clear()
-    plugin.pluginPrefs.update(dict(SAVED, mqtt_silence_limit=300))
+    plugin.pluginPrefs = indigo.Dict(dict(SAVED, mqtt_silence_limit=300))
     values = dict(SAVED, showDebugInfo=True)
     plugin.validatePrefsConfigUi(values)
     plugin.closedPrefsConfigUi(values, False)
@@ -97,8 +96,8 @@ def test_a_pref_the_dialog_does_not_carry_is_not_a_change(plugin, monkeypatch):
     host that sends back only the window's fields has not changed them."""
     rebuilds = []
     monkeypatch.setattr(plugin, "_rebuild_mqtt", lambda *a, **k: rebuilds.append(1))
-    plugin.pluginPrefs.clear()
-    plugin.pluginPrefs.update(dict(SAVED, newDeviceFolderId=12345, timestampEnabled=False))
+    plugin.pluginPrefs = indigo.Dict(dict(SAVED, newDeviceFolderId=12345,
+                                          timestampEnabled=False))
     values = dict(SAVED, showDebugInfo=True)
     plugin.validatePrefsConfigUi(values)
     plugin.closedPrefsConfigUi(values, False)
@@ -121,6 +120,95 @@ def test_a_cancelled_save_forgets_the_copy(plugin, monkeypatch):
     assert rebuilds == [] and plugin._prefs_before_save is None
     plugin.closedPrefsConfigUi(dict(SAVED, showDebugInfo=True), False)
     assert rebuilds == [1], "a stale copy must not decide a later save"
+
+
+# ── P6 audit N1: a value is compared as typed ────────────────────────────────
+
+@pytest.mark.parametrize("field, typed", [("mqtt_password", "made-up "),
+                                          ("mqtt_password", " made-up"),
+                                          ("mqtt_username", "z2m "),
+                                          ("mqtt_broker", "192.168.1.10 ")])
+def test_a_value_changed_only_in_spaces_still_reconnects(plugin, monkeypatch,
+                                                         field, typed):
+    """z2m_mqtt uses the password as typed, spaces and all, so a password
+    with a space added is a different password, even saved with a logging
+    box."""
+    rebuilds = []
+    monkeypatch.setattr(plugin, "_rebuild_mqtt", lambda *a, **k: rebuilds.append(1))
+    saved = dict(SAVED, mqtt_password="made-up", mqtt_username="z2m")
+    plugin.pluginPrefs = indigo.Dict(saved)
+    values = dict(saved, showDebugInfo=True)
+    values[field] = typed
+    plugin.validatePrefsConfigUi(values)
+    plugin.closedPrefsConfigUi(values, False)
+    assert rebuilds == [1]
+
+
+# ── P6 audit N2: a field the prefs do not hold yet ───────────────────────────
+
+# What the house's prefs held: three keys, the rest never saved.
+FEW = {"mqtt_topic_prefix": "zigbee2mqtt",
+       "mqtt_garage_topic_prefix": "zigbee2mqtt_garage", "showDebugInfo": False}
+
+
+def _dialog_on(saved, **changes):
+    """What the Configure window sends back when opened on `saved`: each
+    field it does not hold shows its default from PluginConfig.xml."""
+    values = {}
+    for field, default in _xml_defaults().items():
+        values[field] = saved.get(field, default)
+    for field in ("markDevicesWhenBridgeDown", "logActivityToEventLog",
+                  "showDebugInfo"):
+        values[field] = str(values[field]).lower() == "true"   # a real bool
+    values.update(changes)
+    return values
+
+
+def _xml_defaults():
+    import xml.etree.ElementTree as ET
+    root = ET.parse(SERVER_DIR / "PluginConfig.xml").getroot()
+    return {f.get("id"): f.get("defaultValue") for f in root.iter("Field")
+            if f.get("defaultValue") is not None}
+
+
+def test_the_first_logging_save_on_few_saved_prefs_keeps_the_connection(
+        plugin, plugin_mod, monkeypatch):
+    rebuilds = []
+    monkeypatch.setattr(plugin, "_rebuild_mqtt", lambda *a, **k: rebuilds.append(1))
+    plugin.pluginPrefs = indigo.Dict(FEW)
+    values = _dialog_on(FEW, showDebugInfo=True)
+    assert plugin.validatePrefsConfigUi(values)[0]
+    plugin.closedPrefsConfigUi(values, False)
+    assert rebuilds == []
+    assert plugin.debug is True
+
+
+@pytest.mark.parametrize("changes", [{"mqtt_broker": "192.168.1.10"},
+                                     {"mqtt_port": "1884"},
+                                     {"backupKeep": "5"},
+                                     {"markDevicesWhenBridgeDown": False}])
+def test_a_field_typed_into_for_the_first_time_reconnects(plugin, plugin_mod,
+                                                          monkeypatch, changes):
+    rebuilds = []
+    monkeypatch.setattr(plugin, "_rebuild_mqtt", lambda *a, **k: rebuilds.append(1))
+    plugin.pluginPrefs = indigo.Dict(FEW)
+    values = _dialog_on(FEW, showDebugInfo=True, **changes)
+    plugin.validatePrefsConfigUi(values)
+    plugin.closedPrefsConfigUi(values, False)
+    assert rebuilds == [1]
+
+
+def test_the_plugin_knows_each_fields_default(plugin_mod):
+    """The defaults the plugin compares with are PluginConfig.xml's own."""
+    assert plugin_mod.CONFIG_DEFAULTS == _xml_defaults()
+    assert plugin_mod.CONFIG_DEFAULTS["mqtt_port"] == "1883"
+
+
+def test_without_the_defaults_a_first_save_reconnects(plugin_mod):
+    """If PluginConfig.xml could not be read, a Save reconnects, as before."""
+    after = _dialog_on(FEW, showDebugInfo=True)
+    assert plugin_mod._only_logging_changed(dict(FEW), after, defaults={}) is False
+    assert plugin_mod._config_defaults("/no/such/folder") == {}
 
 
 # ── 107: a routine line reaches the Event Log once ───────────────────────────

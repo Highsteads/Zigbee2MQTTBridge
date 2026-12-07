@@ -14,8 +14,9 @@
 #              was needed; this test keeps it that way if the code or the paho
 #              version changes.
 #
-#              The suite is otherwise paho-free (CI does not install it), so
-#              this module SKIPS when paho 2.x is not importable.
+#              CI installs paho from requirements.txt, so this runs there
+#              (finding 127). Wherever paho 2.x cannot be imported, this
+#              module SKIPS.
 # Author:      CliveS & Claude
 # Date:        01-11-2026
 # Version:     1.0

@@ -81,7 +81,7 @@ def test_a_device_that_has_gone_is_written_as_handed_over(plugin):
     orphan = FakeDevice(id=8799, name="Gone", deviceTypeId="z2mLight",
                         pluginProps={"a": 1})
     plugin._rewrite_props(orphan, lambda p: p.update(b=2))
-    assert orphan.pluginProps == {"a": 1, "b": 2}
+    assert dict(orphan.pluginProps) == {"a": 1, "b": 2}
 
 
 def test_a_new_dynamic_field_does_not_undo_a_props_write_made_meanwhile(

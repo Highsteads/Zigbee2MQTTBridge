@@ -816,7 +816,10 @@ class BridgeMixin:
                    if k in dev.states]
         if updates:
             try:
-                dev.updateStatesOnServer(updates)
+                # The plugin never sets an error on a coordinator, so keeping
+                # one changes nothing today, and the guard test then needs no
+                # exception (finding 132).
+                dev.updateStatesOnServer(updates, clearErrorState=False)
             except Exception as e:
                 self.exception_handler(e, log_failing_statement=True,
                                        context=f"coordinator '{dev.name}' update")

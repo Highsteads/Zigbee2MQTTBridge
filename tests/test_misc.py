@@ -6,6 +6,7 @@
 # Author:      CliveS & Claude Opus 4.7
 # Date:        25-05-2026
 
+import pytest
 
 
 # ── _effective_broker / _effective_port ──────────────────────────────────────
@@ -45,6 +46,25 @@ def test_effective_port_empty_pluginPrefs_returns_default(plugin_mod, monkeypatc
     monkeypatch.setattr(secrets_mod, "MQTT_PORT", None)
     p = plugin_mod.Plugin("a", "b", "1.0", {"mqtt_port": ""})
     assert p._effective_port() == 1883
+
+
+@pytest.mark.parametrize("value, shown", [
+    ("made-up-pw-1", "it is text, 12 characters long"),
+    (70000, "it is a number, 5 characters long"),
+])
+def test_a_bad_port_in_the_secrets_file_is_not_shown(plugin_mod, monkeypatch,
+                                                     secrets_mod, logs, value,
+                                                     shown):
+    """P6 audit N7: a port is not a password, but a value pasted into the
+    wrong line could be one, so the warning gives only its kind and length."""
+    monkeypatch.setattr(secrets_mod, "MQTT_PORT", value)
+    p = plugin_mod.Plugin("a", "b", "1.0", {"mqtt_port": "8883"})
+    assert p._effective_port() == 8883
+    warned = logs.at("WARNING")
+    assert len(warned) == 1
+    assert str(value) not in warned[0]
+    assert "MQTT_PORT" in warned[0] and shown in warned[0], warned[0]
+    assert warned[0].isascii()
 
 
 

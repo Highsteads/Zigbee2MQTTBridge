@@ -252,8 +252,9 @@ def test_action_bad_numeric_value_logs_error_not_crash(plugin, make_device,
 # paho-missing guard. Both tests below are about what happens AFTER it, so they
 # must assert that paho is present rather than assume it. Without this the two
 # tests passed on a Mac with paho in site-packages and failed on CI, which
-# installs pytest only — the suite is deliberately paho-free (see conftest's
-# FakeReasonCode), so nothing else in it noticed. Red from 02-Aug to 04-Aug-2026.
+# then installed pytest only. The suite must still pass without paho (see
+# conftest's FakeReasonCode), though CI installs it since 07-12-2026 (finding
+# 127). Red from 02-Aug to 04-Aug-2026.
 def _pretend_paho_is_installed(monkeypatch, mqtt_mod):
     """Satisfy the import guard. Neither test touches the module beyond the
     None check, so a bare sentinel is enough and keeps the suite paho-free.
@@ -261,8 +262,8 @@ def _pretend_paho_is_installed(monkeypatch, mqtt_mod):
     Patched on z2m_mqtt, which OWNS the handle. It used to patch plugin.py,
     which stopped meaning anything at the v2.2.0 split — and the breakage was
     invisible on any machine with paho actually installed, because the real
-    module satisfied the guard regardless. CI, which has no paho, failed for
-    eight consecutive runs while local stayed green."""
+    module satisfied the guard regardless. CI, which had no paho then, failed
+    for eight consecutive runs while local stayed green."""
     monkeypatch.setattr(mqtt_mod, "mqtt", object())
 
 

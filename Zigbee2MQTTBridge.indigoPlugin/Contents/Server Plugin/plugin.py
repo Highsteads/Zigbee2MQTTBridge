@@ -5,9 +5,9 @@
 #              Auto-discovers all device types (lights, relays, sensors, covers) from
 #              the zigbee2mqtt bridge and creates matching Indigo devices in a
 #              "Zigbee2MQTT" device folder via Plugins > Discover & Create Devices.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11, 2.20.12); Claude Fable 5.2 (2.20.3)
-# Date:        07-12-2026 22:31
-# Version:     2.20.12
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11, 2.20.12, 2.20.13); Claude Fable 5.2 (2.20.3)
+# Date:        07-12-2026 23:23
+# Version:     2.20.13
 #
 # Release history: docs/changelog.md in the repository.
 
@@ -16,6 +16,7 @@ import queue
 import sys as _sys
 import threading
 import time
+import xml.etree.ElementTree as _ET
 
 # ── Startup banner + secrets ─────────────────────────────────────────────────
 _sys.path.insert(0, _os.getcwd())
@@ -156,7 +157,26 @@ LOGGING_PREFS = frozenset({"showDebugInfo", "logActivityToEventLog",
                            "timestampEnabled"})
 
 
-def _only_logging_changed(before, after):
+def _config_defaults(folder=None):
+    """What the Configure window shows in a field the saved prefs do not
+    hold yet: each field's defaultValue in PluginConfig.xml, read from the
+    plugin's own folder, which Indigo makes the working folder (P6 audit N2).
+    Empty when the file cannot be read, and then a Save reconnects, as it
+    did before."""
+    path = _os.path.join(folder or _os.getcwd(), "PluginConfig.xml")
+    try:
+        root = _ET.parse(path).getroot()
+    except (OSError, _ET.ParseError):
+        return {}
+    return {field.get("id"): field.get("defaultValue")
+            for field in root.iter("Field")
+            if field.get("id") and field.get("defaultValue") is not None}
+
+
+CONFIG_DEFAULTS = _config_defaults()
+
+
+def _only_logging_changed(before, after, defaults=None):
     """True when a Save changed at least one logging setting and nothing
     else. With no copy of the old values, or no change at all, False, so the
     Save reconnects as it always has.
@@ -164,15 +184,29 @@ def _only_logging_changed(before, after):
     Only the keys the dialog sent back are compared. Every broker setting is
     a field of the window, so it is always among them; a pref the plugin keeps
     for itself (the new-device folder, the timestamp choice) may not be, and
-    a host that leaves it out has not changed it."""
+    a host that leaves it out has not changed it.
+
+    A field the saved prefs do not hold yet is compared with what the window
+    showed in it, its default (`defaults`, PluginConfig.xml's own; P6 audit
+    N2). Values are compared exactly as typed: z2m_mqtt uses a password
+    with its spaces, so one with a space added is a different password (N1).
+    A tick box is compared as true or false, whichever way it was stored."""
     if before is None:
         return False
+    if defaults is None:
+        defaults = CONFIG_DEFAULTS
 
-    def text(values, key):
-        value = values.get(key)
-        return "" if value is None else str(value).strip()
+    def text(value):
+        if value is None:
+            return ""
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        return str(value)
 
-    changed = {k for k in after.keys() if text(before, k) != text(after, k)}
+    def old(key):
+        return before.get(key) if key in before else defaults.get(key)
+
+    changed = {k for k in after.keys() if text(old(k)) != text(after.get(k))}
     return bool(changed) and changed <= LOGGING_PREFS
 
 
@@ -331,11 +365,13 @@ class Plugin(
         self._ota_aborting  = {}  # type: dict[int, float]
         self._ota_requested = {}  # type: dict[int, float]
         # Managed settings (deep review 07-12-2026): (dev id, setting) -> the
-        # record of a drifted setting's sends (findings 28 and 44), and the
-        # (dev id, setting) pins already named as never acted on (29, 154).
-        # Guarded by maps_lock.
-        self._drift_tries   = {}  # type: dict[tuple, dict]
-        self._setting_notes = set()  # type: set[tuple]
+        # record of a drifted setting's sends (findings 28 and 44), the
+        # (dev id, setting) pins already named as never acted on (29, 154),
+        # and dev id -> monotonic time of the device's last daily try (P6
+        # audit N3). Guarded by maps_lock.
+        self._drift_tries    = {}  # type: dict[tuple, dict]
+        self._setting_notes  = set()  # type: set[tuple]
+        self._drift_daily_at = {}  # type: dict[int, float]
         # Groups and scenes (deep review 07-12-2026), all guarded by
         # maps_lock: group dev id -> the connection on which zigbee2mqtt last
         # published its state live (finding 26); group dev id -> prefix, for
@@ -734,7 +770,8 @@ class Plugin(
             count = sum(1 for d in self.bridge_devices.values()
                         if d.get("_mqtt_prefix") == prefix)
             if count:
-                dev.updateStateOnServer("deviceCount", value=count)
+                dev.updateStateOnServer("deviceCount", value=count,
+                                        clearErrorState=False)
             if self.debug:
                 log(f"Started coordinator: {dev.name} (prefix={prefix})")
             return
