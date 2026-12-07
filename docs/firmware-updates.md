@@ -34,17 +34,17 @@ Then choose **Plugins → Zigbee2MQTT Bridge → Report Firmware Status**. The E
 ## Installing an update
 
 1. Choose **Plugins → Zigbee2MQTT Bridge → Update Device Firmware...**
-2. Pick the device from the list. Only devices with an update waiting are listed, each with the version it has and the version it will move to. If the list says **-- no updates waiting --**, run **Check for Firmware Updates** first.
-3. Under **Install**, choose **Now**, or **The next time the device asks** — see below.
+2. Pick the device from the list. Only devices with an update waiting are listed, each with the version it has and the version it will move to. A device that reports no firmware version is left out, because it cannot take an update. If the list says **-- no updates waiting --**, run **Check for Firmware Updates** first.
+3. Under **Install**, leave the first choice, which installs now on a device that runs from the mains and the next time a battery device asks, or choose **Now** or **The next time the device asks** yourself. See below.
 4. Click the button to start it.
 
 The Event Log says the update has started. Watch the device's **Update Progress %** if you like. Leave the device powered until it finishes.
 
-To start one from a schedule or an action group instead, for a quiet time of night, add the **Update Device Firmware** action under **Device Actions** and choose the device.
+To start one from a schedule or an action group instead, for a quiet time of night, add the **Update Device Firmware** action and choose the device. Indigo lists it under the plugin's own name, not under **Device Actions**, so a firmware update is not filed beside Turn On and Toggle. An action you saved before keeps the choice it was saved with.
 
 ### Updating a battery device
 
-A battery device sleeps nearly all the time, so an update sent **Now** usually finds it asleep and fails. Choose **The next time the device asks** instead. zigbee2mqtt then holds the update until the device itself wakes and asks whether there is new firmware, which every device does now and then, and installs it while the device is awake and listening. That can be hours later, and the device's **Firmware State** says **scheduled** meanwhile.
+A battery device sleeps nearly all the time, so an update sent **Now** usually finds it asleep and fails. So the first choice under **Install** treats a battery device as **The next time the device asks**, and does the same for a device that zigbee2mqtt has not said runs from the mains. zigbee2mqtt then holds the update until the device itself wakes and asks whether there is new firmware, which every device does now and then, and installs it while the device is awake and listening. That can be hours later, and the device's **Firmware State** says **scheduled** meanwhile.
 
 If an attempt fails, zigbee2mqtt keeps the update scheduled and tries again the next time the device asks. The Event Log says so, and the **Firmware Update Failed** trigger does not run, because the update is not over.
 
@@ -52,7 +52,7 @@ If an attempt fails, zigbee2mqtt keeps the update scheduled and tries again the 
 
 Choose **Plugins → Zigbee2MQTT Bridge → Cancel Firmware Update...** and pick the device. A scheduled update is cancelled, and one that is installing is stopped, leaving the device on its old firmware. The **Cancel Device Firmware Update** action does the same from a schedule or an action group. Stopping an update you asked to stop does not count as a failed update.
 
-The plugin refuses to start an update on a device that cannot take one, on a device with no update waiting, or on a device that is already updating, and says why in the Event Log.
+The plugin refuses to start an update on a device that cannot take one, on a device that reports no firmware version, on a device with no update waiting, or on a device that is already updating, and says why in the Event Log. It also refuses to ask again for ten minutes after asking once, while zigbee2mqtt has not started the update, so an action that runs twice does not start a second one. If zigbee2mqtt answers that an update is already in progress, the plugin lets that one carry on and does not count it as a failure.
 
 ## Knowing when it has finished
 

@@ -240,6 +240,19 @@ def test_a_device_enabled_again_is_no_longer_called_disabled(house, make_device)
     assert house._disabled_in_zigbee2mqtt(indigo.devices[6121]) is False
 
 
+def test_a_coordinator_listed_as_disabled_is_not_remembered_as_a_disabled_device(
+        house, make_device):
+    """P4 audit N6, C9b: the bridge's own radio is never one of the devices
+    the orphan report and the capability refresh call disabled."""
+    _with_a_disabled_one(house, make_device)
+    house._process_bridge_devices(
+        [_entry("0x00124b00deadbe20", "Live Plug"),
+         _entry("0x00124b00deadbe2f", "Coordinator", type="Coordinator",
+                disabled=True)], prefix=PREFIX)
+    assert "0x00124b00deadbe2f" not in house._disabled_devices[PREFIX]
+    assert house._disabled_devices[PREFIX] == {}
+
+
 # ── the capability refresh and a stand-in definition (finding 21) ────────────
 
 def test_the_capability_refresh_leaves_a_device_alone_after_a_failed_interview(

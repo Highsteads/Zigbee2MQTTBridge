@@ -18,6 +18,10 @@
 # Version:     1.0
 
 import json
+import math
+import re
+import time
+from decimal import Decimal, InvalidOperation
 
 import z2m_helpers
 
@@ -48,6 +52,30 @@ SETTING_PREFIX = "z2mset_"
 # Joins a composite child's path into its stored name: color_options +
 # execute_if_off -> color_options__execute_if_off (2.11.0).
 PATH_JOIN = "__"
+
+# A setting the device will not hold is sent again at most once in
+# DRIFT_RETRY_SECONDS, and after DRIFT_MAX_TRIES sends the plugin stops and
+# says so once (deep review 07-12-2026, findings 28 and 44). An agreement
+# starts the count afresh only once it has lasted DRIFT_HELD_SECONDS:
+# zigbee2mqtt echoes a value it was sent before the device reports what it
+# really holds, and that echo is not the device keeping the value.
+DRIFT_RETRY_SECONDS = 30 * 60
+DRIFT_MAX_TRIES     = 3
+DRIFT_HELD_SECONDS  = 30 * 60
+
+# A device's own controls, which zigbee2mqtt lists as settable and readable
+# like a setting but which the house and the user change all the time: on/off,
+# level, colour temperature, a blind's position and tilt, a valve's setpoints
+# and modes (finding 29). Pinning one would turn the drift check against every
+# switch-off, dim or unlock. Settings that only look alike, such as
+# color_temp_startup and power_on_behavior, stay. Colour (`color`) stays as
+# well: design point 28 names it as a setting.
+CONTROL_PROPERTIES = frozenset({
+    "state", "brightness", "color_temp", "position", "tilt",
+    "system_mode", "fan_mode",
+})
+CONTROL_PATTERN = re.compile(
+    r"^(state_.+|.+_setpoint|(brightness|color_temp|position|tilt)_l\d+)$")
 
 
 class SettingsMixin:
@@ -97,10 +125,18 @@ class SettingsMixin:
                 continue
             if feature.get("type") not in ("binary", "numeric", "enum", "text"):
                 continue
+            if not path and SettingsMixin._is_control(feature["property"]):
+                continue          # a control, not a setting (finding 29)
             if path:
                 feature = dict(feature, _path=path + (feature["property"],),
                                _parent_label=parent_label)
             yield feature
+
+    @staticmethod
+    def _is_control(prop):
+        """True for a property that is one of the device's controls."""
+        prop = str(prop or "")
+        return prop in CONTROL_PROPERTIES or bool(CONTROL_PATTERN.match(prop))
 
     def _managed_settings_for(self, dev):
         """The settable exposes for this device, from the live bridge cache."""
@@ -122,6 +158,14 @@ class SettingsMixin:
     def _spec_path(spec):
         """Where the setting lives in a payload: its parents, then itself."""
         return tuple(spec.get("_path") or (spec["property"],))
+
+    @staticmethod
+    def _spec_label(spec):
+        """The setting's name as the dialog shows it."""
+        label = spec.get("label") or spec["property"].replace("_", " ").title()
+        if spec.get("_parent_label"):
+            label = f"{spec['_parent_label']}: {label}"
+        return label
 
     @staticmethod
     def _spec_name(spec):
@@ -222,12 +266,22 @@ class SettingsMixin:
                 number = float(text)
             except (TypeError, ValueError):
                 return None
+            if not math.isfinite(number):
+                # nan passes every range check and inf passes a missing
+                # bound, and int() of either raised out of the drift check
+                # (finding 94).
+                return None
             if number in presets.values():
                 return int(number) if number == int(number) else number
             lo, hi = spec.get("value_min"), spec.get("value_max")
             if lo is not None and number < lo:
                 return None
             if hi is not None and number > hi:
+                return None
+            if not SettingsMixin._on_step(number, spec.get("value_step"), lo):
+                # The device would round or refuse it and report something
+                # else, and the drift check would never see it agree
+                # (finding 44).
                 return None
             return int(number) if number == int(number) else number
         if kind == "enum":
@@ -239,6 +293,43 @@ class SettingsMixin:
                     return value
             return None
         return text   # text
+
+    @staticmethod
+    def _usable_number(value):
+        """A real, finite int or float, or None."""
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return None
+        return value if math.isfinite(value) else None
+
+    @staticmethod
+    def _on_step(number, step, lo):
+        """True when the number sits on the expose's value_step, counted from
+        its value_min or from nought (either will do, so a value is never
+        refused for the way the grid is counted), or when the expose gives no
+        usable step. Worked in decimals, so 0.3 is on a step of 0.1."""
+        step = SettingsMixin._usable_number(step)
+        if step is None or step <= 0:
+            return True
+        try:
+            value, size = Decimal(repr(float(number))), Decimal(repr(float(step)))
+            bases = [Decimal(0)]
+            lo = SettingsMixin._usable_number(lo)
+            if lo is not None:
+                bases.append(Decimal(repr(float(lo))))
+            return any((value - base) % size == 0 for base in bases)
+        except (InvalidOperation, ValueError, OverflowError):
+            return True
+
+    @staticmethod
+    def _setting_rule(spec):
+        """What a numeric setting takes, in words: 'from 10 to 300 in steps
+        of 5', or "" when the expose gives neither."""
+        lo, hi = spec.get("value_min"), spec.get("value_max")
+        words = f"from {lo} to {hi}" if lo is not None or hi is not None else ""
+        step = SettingsMixin._usable_number(spec.get("value_step"))
+        if step is not None and step > 0:
+            words = f"{words} in steps of {step}".strip()
+        return words
 
     @staticmethod
     def _presets(spec):
@@ -335,8 +426,15 @@ class SettingsMixin:
         does not reliably queue one for a sleeping sensor. A device that has
         just published is provably awake, so this is the one moment a write is
         certain to land — no polling, no guessing, no queue.
+
+        A retained replay is the broker speaking, not the device, so it is
+        never acted on (finding 130). A setting the device will not hold is
+        sent again at most once in DRIFT_RETRY_SECONDS and given up after
+        DRIFT_MAX_TRIES sends, with one warning (findings 28 and 44).
         """
         if not isinstance(payload, dict):
+            return
+        if self._current_retained:
             return
         intended = self._intended_settings(dev.ownerProps)
         if not intended:
@@ -346,11 +444,16 @@ class SettingsMixin:
         if not specs:
             return
 
-        drifted = {}
-        for prop, raw_intent in intended.items():
+        now = time.monotonic()
+        to_send, tries_used = {}, 1
+        for prop, raw_intent in sorted(intended.items()):
             spec = specs.get(prop)
             if spec is None:
-                continue          # no longer offered by this device's definition
+                # No longer offered by this device's definition. Said once
+                # when it is a pin that can never work (finding 154) or a
+                # control that is no longer held (finding 29).
+                self._note_dead_pin(dev, prop, specs)
+                continue
             found, reported = self._value_at(payload, self._spec_path(spec))
             if not found:
                 continue          # this payload says nothing about it
@@ -364,22 +467,130 @@ class SettingsMixin:
             want = self._coerce_setting(spec, raw_intent)
             if want is None:
                 continue          # unusable stored value — never publish a guess
-            if self._compare_values(spec, want, reported) is not False:
-                # Agrees, or cannot be compared. Only a definite difference is
-                # drift — anything else and we stay our hand rather than write
-                # to a device off the back of a value we did not understand.
+            verdict = self._compare_values(spec, want, reported)
+            if verdict is True:
+                self._drift_agrees(dev, prop, now)
                 continue
-            drifted[prop] = (want, reported)
+            if verdict is None:
+                # Cannot be compared. Only a definite difference is drift —
+                # anything else and we stay our hand rather than write to a
+                # device off the back of a value we did not understand.
+                continue
+            step, tries = self._drift_step(dev, prop, want, now)
+            if step == "first":
+                log(f"{dev.name}: '{prop}' is {reported!r} but was set to "
+                    f"{want!r}, so the plugin is sending it again", level="WARNING")
+            elif step == "give up":
+                log(f"{dev.name}: '{prop}' still reads {reported!r} after {tries} "
+                    f"tries to set it to {want!r}, so the plugin has stopped "
+                    f"sending it. Check the device in zigbee2mqtt, then change "
+                    f"or clear the setting in the device's dialog, which lets "
+                    f"the plugin try again.", level="WARNING")
+            if step in ("first", "again"):
+                to_send[prop] = want
+                tries_used = max(tries_used, tries)
 
-        if not drifted:
+        if not to_send:
             return
+        reason = ("drift" if tries_used <= 1
+                  else f"drift, try {tries_used} of {DRIFT_MAX_TRIES}")
+        if not self._publish_settings(dev, self._nest(specs, to_send), reason=reason):
+            self._drift_unsent(dev, to_send)
 
-        for prop, (want, found) in sorted(drifted.items()):
-            log(f"{dev.name}: '{prop}' is {found!r} but was set to {want!r} — "
-                f"re-applying", level="WARNING")
-        self._publish_settings(
-            dev, self._nest(specs, {p: v for p, (v, _) in drifted.items()}),
-            reason="drift")
+    # ── how often a drifted setting is sent (findings 28 and 44) ─────────────
+    # One record per (device id, setting) while it is drifted: the value
+    # wanted, how many sends the broker took, when the last went, whether the
+    # plugin has given up, and since when the device has agreed. Memory only:
+    # a plugin restart starts every count afresh. Guarded by maps_lock, held
+    # for the dictionary work only.
+
+    def _drift_step(self, dev, prop, want, now):
+        """What to do about one drifted setting now: ("first" | "again" |
+        "wait" | "give up" | "quiet", sends so far)."""
+        key = (dev.id, prop)
+        with self.maps_lock:
+            rec = self._drift_tries.get(key)
+            held = rec.get("held_since") if rec else None
+            if (rec is None or rec["want"] != want
+                    or (held is not None and now - held >= DRIFT_HELD_SECONDS)):
+                rec = {"want": want, "tries": 0, "last": None, "gave_up": False}
+                self._drift_tries[key] = rec
+            rec["held_since"] = None
+            if rec["gave_up"]:
+                return "quiet", rec["tries"]
+            if rec["last"] is not None and now - rec["last"] < DRIFT_RETRY_SECONDS:
+                return "wait", rec["tries"]
+            if rec["tries"] >= DRIFT_MAX_TRIES:
+                rec["gave_up"] = True
+                return "give up", rec["tries"]
+            rec["tries"] += 1
+            rec["last"] = now
+            return ("first" if rec["tries"] == 1 else "again"), rec["tries"]
+
+    def _drift_agrees(self, dev, prop, now):
+        """The device reports the wanted value. Once it has done so for
+        DRIFT_HELD_SECONDS the record goes, and a later drift is a new one."""
+        key = (dev.id, prop)
+        with self.maps_lock:
+            rec = self._drift_tries.get(key)
+            if rec is None:
+                return
+            held = rec.get("held_since")
+            if held is None:
+                rec["held_since"] = now
+            elif now - held >= DRIFT_HELD_SECONDS:
+                del self._drift_tries[key]
+
+    def _drift_unsent(self, dev, props):
+        """The broker refused the message: those sends do not count."""
+        with self.maps_lock:
+            for prop in props:
+                rec = self._drift_tries.get((dev.id, prop))
+                if rec is not None:
+                    rec["tries"] = max(0, rec["tries"] - 1)
+
+    def _forget_drift(self, dev_id):
+        """A dialog save: every count for the device starts afresh, and a
+        dead pin may be named again."""
+        with self.maps_lock:
+            for key in [k for k in self._drift_tries if k[0] == dev_id]:
+                del self._drift_tries[key]
+            for key in [k for k in self._setting_notes if k[0] == dev_id]:
+                self._setting_notes.discard(key)
+
+    def _dead_pin_kind(self, prop, specs):
+        """Why a stored pin with no setting of its name can never work:
+        ("renamed", spec) for a composite's child stored under its bare name
+        before 2.11.0 (finding 154), ("control", None) for one of the
+        device's controls (finding 29), or (None, None)."""
+        for spec in specs.values():
+            path = self._spec_path(spec)
+            if len(path) > 1 and path[-1] == prop:
+                return "renamed", spec
+        if self._is_control(prop):
+            return "control", None
+        return None, None
+
+    def _note_dead_pin(self, dev, prop, specs):
+        """Say once per plugin run that a stored pin is not acted on."""
+        kind, spec = self._dead_pin_kind(prop, specs)
+        if kind is None:
+            return
+        key = (dev.id, prop)
+        with self.maps_lock:
+            if key in self._setting_notes:
+                return
+            self._setting_notes.add(key)
+        if kind == "renamed":
+            log(f"{dev.name}: the setting stored as '{prop}' dates from before "
+                f"version 2.11.0 and was never sent in a form the device "
+                f"understood, so the plugin does not send it. Set it again in "
+                f"the device's dialog, where it is now '{self._spec_label(spec)}'. "
+                f"Saving the dialog removes the old one.", level="WARNING")
+        else:
+            log(f"{dev.name}: '{prop}' was pinned as a device setting, but it is "
+                f"one of the device's controls, so the plugin no longer puts it "
+                f"back. Saving the device's dialog removes it.", level="WARNING")
 
     def _publish_settings(self, dev, values, reason=""):
         """Publish a settings payload to the device's /set topic."""
@@ -394,7 +605,7 @@ class SettingsMixin:
             detail = f" ({reason})" if reason else ""
             log(f"{dev.name}: applied {json.dumps(values, sort_keys=True)}{detail}")
             return True
-        log(f"{dev.name}: could not apply {sorted(values)} — the broker did not "
+        log(f"{dev.name}: could not apply {sorted(values)}: the broker did not "
             f"accept the message", level="WARNING")
         return False
 
@@ -441,11 +652,8 @@ class SettingsMixin:
             '    </Field>',
         ]
         for spec in specs:
-            prop = spec["property"]
             field_id = self._setting_key(self._spec_name(spec))
-            label = spec.get("label") or prop.replace("_", " ").title()
-            if spec.get("_parent_label"):
-                label = f"{spec['_parent_label']}: {label}"
+            label = self._spec_label(spec)
             desc = (spec.get("description") or "").strip()
             # What the device currently reports, so the dialog opens showing
             # reality rather than an empty box the user must guess at.
@@ -485,8 +693,13 @@ class SettingsMixin:
                         named = [n for n, v in presets.items() if v == current]
                         if named:
                             hint = f" Currently reporting: {current} ({named[0]})."
+                    step = self._usable_number(spec.get("value_step"))
+                    steps = (f" in steps of {step}"
+                             if step is not None and step > 0 else "")
                     if lo is not None or hi is not None:
-                        desc = f"Range {lo} to {hi}. {desc}".strip()
+                        desc = f"Range {lo} to {hi}{steps}. {desc}".strip()
+                    elif steps:
+                        desc = f"In steps of {step}. {desc}".strip()
 
             if desc or hint:
                 parts.append(f'        <Description>{escape((desc + hint).strip())}</Description>')
@@ -502,17 +715,58 @@ class SettingsMixin:
         handful that mean something under a pile of empty props. Blank already
         means "no opinion", so removing them changes nothing except how
         readable the device's properties are.
+
+        A blank the device has a pinned value for is kept as an explicit ""
+        instead (deep review 07-12-2026, findings U6 and U9): whether a host
+        replaces the stored props with the returned dict or merges it into
+        them is not documented, and only an explicit blank clears the pin on
+        both. A pin that can never work, a control or a composite child under
+        its name from before 2.11.0, is cleared the same way (29, 154).
         """
+        try:
+            stored = indigo.devices[devId].pluginProps
+        except Exception:
+            stored = {}
         for key in [k for k in list(valuesDict.keys())
                     if k.startswith(SETTING_PREFIX)
                     and str(valuesDict.get(k) or "").strip() == ""]:
-            del valuesDict[key]
+            if str(stored.get(key) or "").strip():
+                valuesDict[key] = ""
+            else:
+                del valuesDict[key]
+        self._clear_dead_pins(valuesDict, devId)
         problem = self._check_friendly_name(valuesDict, typeId, devId)
         if problem:
             errors = indigo.Dict()
             errors["friendly_name"] = problem
             return (False, valuesDict, errors)
         return (True, valuesDict)
+
+    def _clear_dead_pins(self, valuesDict, devId):
+        """Blank every stored pin the plugin cannot act on (findings 29, 154).
+
+        Judged only when the device's definition is known: without it there is
+        no telling an old name from a setting this device simply lacks.
+        """
+        try:
+            dev = indigo.devices[devId]
+        except Exception:
+            return
+        try:
+            specs = {self._spec_name(s): s for s in self._managed_settings_for(dev)}
+            if not specs:
+                return
+            for key in list(valuesDict.keys()):
+                if not key.startswith(SETTING_PREFIX):
+                    continue
+                prop = key[len(SETTING_PREFIX):]
+                if prop in specs or not str(valuesDict.get(key) or "").strip():
+                    continue
+                if self._dead_pin_kind(prop, specs)[0] is not None:
+                    valuesDict[key] = ""
+        except Exception as e:
+            self.exception_handler(e, log_failing_statement=True,
+                                   context=f"checking the settings of '{dev.name}'")
 
     def _check_friendly_name(self, valuesDict, typeId, devId):
         """The error to show for the Friendly Name typed in a device dialog,
@@ -522,12 +776,12 @@ class SettingsMixin:
         and give a device that never updated. Checked only when the name is
         NEW to the device (a new device, or a changed name): a device whose
         zigbee2mqtt entry has gone or is disabled there can still have its
-        other settings saved. Any name is taken while no device list has
-        arrived, because then nothing is known. Bridges, split-out devices
-        and groups are not named this way.
+        other settings saved. The name is looked for on the bridge this
+        device uses only, and any name is taken while that bridge's device
+        list has not arrived, because then nothing is known (P4 audit, N3).
+        Bridges, split-out devices and groups are not named this way.
 
-        A name that is found brings its address, make and model with it,
-        when it is on the bridge this device uses.
+        A name that is found brings its address, make and model with it.
         """
         if (typeId == "z2mCoordinator" or typeId in SECONDARY_TYPE_IDS
                 or typeId in GROUP_TYPE_IDS or "friendly_name" not in valuesDict):
@@ -544,23 +798,36 @@ class SettingsMixin:
         own_prefix = (str(valuesDict.get("mqtt_prefix") or "").strip()
                       or str(stored_props.get("mqtt_prefix") or "").strip()
                       or self._topic_prefix())
-        matches = [d for d in self.bridge_devices.values()
+        # Judged against the device's own bridge only (P4 audit, N3): the
+        # device listens there, so a name only the other bridge has gives a
+        # device that never hears anything, and the other bridge's list says
+        # nothing about whether this one's has arrived.
+        default_prefix = self._topic_prefix()
+        own = [d for d in self.bridge_devices.values()
+               if d.get("_mqtt_prefix", default_prefix) == own_prefix]
+        if not own:
+            return ""
+        matches = [d for d in own
                    if str(d.get("friendly_name") or "").strip() == typed]
         if not matches:
+            elsewhere = sorted({d.get("_mqtt_prefix", default_prefix)
+                                for d in self.bridge_devices.values()
+                                if str(d.get("friendly_name") or "").strip() == typed})
+            if elsewhere:
+                return (f"'{typed}' is on the zigbee2mqtt at '{elsewhere[0]}', "
+                        f"but this device listens to '{own_prefix}'. Use Discover "
+                        f"& Create Devices to add it, so it gets the right bridge.")
             return (f"zigbee2mqtt has no device called '{typed}'. Check the "
                     f"spelling (capitals and spaces count), or run Refresh "
                     f"Device List from MQTT if it has only just been paired.")
-        for entry in matches:
-            if entry.get("_mqtt_prefix", self._topic_prefix()) != own_prefix:
-                continue
-            definition = entry.get("definition") or {}
-            if entry.get("ieee_address"):
-                valuesDict["ieee_address"] = entry["ieee_address"]
-            if definition.get("vendor"):
-                valuesDict["vendor"] = definition["vendor"]
-            if definition.get("model"):
-                valuesDict["model"] = definition["model"]
-            break
+        entry = matches[0]
+        definition = entry.get("definition") or {}
+        if entry.get("ieee_address"):
+            valuesDict["ieee_address"] = entry["ieee_address"]
+        if definition.get("vendor"):
+            valuesDict["vendor"] = definition["vendor"]
+        if definition.get("model"):
+            valuesDict["model"] = definition["model"]
         return ""
 
     def closedDeviceConfigUi(self, valuesDict, userCancelled, typeId, devId):
@@ -577,6 +844,8 @@ class SettingsMixin:
             dev = indigo.devices[devId]
         except Exception:
             return
+        # Whatever was saved, every drift count for the device starts afresh.
+        self._forget_drift(dev.id)
         try:
             specs = {self._spec_name(s): s for s in self._managed_settings_for(dev)}
             if not specs:
@@ -588,8 +857,11 @@ class SettingsMixin:
                     continue      # not managed — say nothing to the device
                 want = self._coerce_setting(spec, raw)
                 if want is None:
+                    rule = (self._setting_rule(spec)
+                            if spec.get("type") == "numeric" else "")
+                    takes = f" It takes a number {rule}." if rule else ""
                     log(f"{dev.name}: '{prop}' value {raw!r} is not valid for this "
-                        f"setting — not applied", level="WARNING")
+                        f"setting, so it was not sent.{takes}", level="WARNING")
                     continue
                 reported = self._reported_setting(dev, spec)
                 if self._values_agree(spec, want, reported):

@@ -193,35 +193,59 @@ class PluginBase:
 
 # ── Device registry ──────────────────────────────────────────────────────────
 
+# The native states' types. The thermostat ones are as the official device
+# class reference gives them (setpointHeat, setpointCool and temperatureInput#
+# float, hvacCoolerIsOn boolean; P4 audit, N7). hvacOperationMode is left
+# unjudged: its type is the kHvacMode enumeration, and what real Indigo does
+# with a plain number or string there has not been measured.
 _NATIVE_STATE_TYPES = {
     "onOffState": "Boolean", "brightnessLevel": "Integer",
     "batteryLevel": "Integer", "curEnergyLevel": "Float",
     "accumEnergyTotal": "Float", "hvacHeaterIsOn": "Boolean",
+    "hvacCoolerIsOn": "Boolean", "setpointHeat": "Float",
+    "setpointCool": "Float", "temperatureInput1": "Float",
     "redLevel": "Float", "greenLevel": "Float", "blueLevel": "Float",
     "whiteTemperature": "Float",
 }
 _DECLARED_STATE_TYPES = {}
+# device type -> {List state id: the option values Devices.xml gives it}.
+_DECLARED_LIST_OPTIONS = {}
+
+
+def _read_declared_states():
+    import xml.etree.ElementTree as ET
+    from pathlib import Path
+    xml_path = (Path(__file__).resolve().parent.parent
+                / "Zigbee2MQTTBridge.indigoPlugin" / "Contents"
+                / "Server Plugin" / "Devices.xml")
+    for device in ET.parse(xml_path).getroot().iter("Device"):
+        types, options = {}, {}
+        for state in device.iter("State"):
+            value_type = state.find("ValueType")
+            if value_type is None:
+                continue
+            kind = (value_type.text or "").strip() or "List"
+            types[state.get("id")] = kind
+            if kind == "List":
+                options[state.get("id")] = {
+                    option.get("value") for option in value_type.iter("Option")}
+        _DECLARED_STATE_TYPES[device.get("id")] = types
+        _DECLARED_LIST_OPTIONS[device.get("id")] = options
 
 
 def declared_state_types(device_type_id):
     """{state id: 'Boolean' | 'Integer' | 'Float' | 'String' | 'List'} as
     Devices.xml declares them for one device type. Read once."""
     if not _DECLARED_STATE_TYPES:
-        import xml.etree.ElementTree as ET
-        from pathlib import Path
-        xml_path = (Path(__file__).resolve().parent.parent
-                    / "Zigbee2MQTTBridge.indigoPlugin" / "Contents"
-                    / "Server Plugin" / "Devices.xml")
-        for device in ET.parse(xml_path).getroot().iter("Device"):
-            types = {}
-            for state in device.iter("State"):
-                value_type = state.find("ValueType")
-                if value_type is None:
-                    continue
-                types[state.get("id")] = ((value_type.text or "").strip()
-                                          or "List")
-            _DECLARED_STATE_TYPES[device.get("id")] = types
+        _read_declared_states()
     return _DECLARED_STATE_TYPES.get(device_type_id, {})
+
+
+def declared_list_options(device_type_id):
+    """{List state id: set of its option values} for one device type."""
+    if not _DECLARED_STATE_TYPES:
+        _read_declared_states()
+    return _DECLARED_LIST_OPTIONS.get(device_type_id, {})
 
 
 class FakeDevice:
@@ -356,8 +380,16 @@ class FakeDevice:
         """(key, value, declared type) for the first value in a batch that
         the state's declared type cannot hold, or None. Only states declared
         in Devices.xml for this device type, and the native ones, are judged:
-        a dynamic state's type is the plugin's own to give."""
+        a dynamic state's type is the plugin's own to give, and a key nothing
+        declares is judged only under strict_states, where a test says which
+        keys its device has (P4 audit, N7).
+
+        A List state takes only one of its options: real Indigo refuses any
+        other value as an invalid enumeration value. Whether it then drops
+        the rest of the batch has not been measured, so the stub treats it as
+        it treats a wrong type, which is enough to fail the test."""
         declared = declared_state_types(self.deviceTypeId)
+        options = declared_list_options(self.deviceTypeId)
         for u in updates:
             kind = declared.get(u["key"]) or _NATIVE_STATE_TYPES.get(u["key"])
             if kind is None:
@@ -370,7 +402,10 @@ class FakeDevice:
             elif kind == "Float":
                 ok = (isinstance(value, (int, float))
                       and not isinstance(value, bool))
-            else:                               # String, List
+            elif kind == "List":
+                ok = (isinstance(value, str)
+                      and value in options.get(u["key"], {value}))
+            else:                               # String
                 ok = isinstance(value, str)
             if not ok:
                 return (u["key"], value, kind)

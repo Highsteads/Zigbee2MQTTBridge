@@ -171,7 +171,9 @@ The plugin makes the device by itself as soon as you add the first member to a n
 | **Availability** | **online** while any member is. |
 | **Scenes** | The Zigbee scenes stored for the group, with their numbers. See [Actions and triggers](actions-and-triggers.md). |
 
-zigbee2mqtt shows a group as on when any member is on, and off only when they all are. A group has no state of its own to ask for, so **Send Status Request** works it out from the members instead.
+zigbee2mqtt shows a group as on when any member is on, and off only when they all are. The plugin works a group's state out the same way from its members when zigbee2mqtt sends its list of groups, as it does when the plugin starts or reconnects, and again whenever a member turns on or off. Once zigbee2mqtt has sent the group's own state since the plugin last connected, the plugin follows that instead. Only members that are answering count, so a lamp switched off at the wall is left out the next time the state is worked out. If none is answering, the state is left as it was. A group has no state of its own to ask for, so **Send Status Request** works it out from the members too.
+
+If you delete a group in zigbee2mqtt, its Indigo device shows the error **not in zigbee2mqtt**, sends nothing, and the Event Log says so once. Delete the device, or make the group again in zigbee2mqtt and the device is used again. Its name is free meanwhile, so a device renamed to it in zigbee2mqtt takes it.
 
 ## Z2M Coordinator
 

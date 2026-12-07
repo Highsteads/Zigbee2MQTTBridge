@@ -320,7 +320,8 @@ class DeviceStatesMixin:
         write of a number carries display text, so one without has never
         been reported, whereas a true/false reading is written without and
         cannot be told from a real one. A state that has display text is
-        never touched.
+        never touched, and nor is one a report has written since the plugin
+        started, in case the host dropped its display text (P4 audit, N5).
 
         Called from deviceStartComm BEFORE the device is routed, so no report
         can arrive between the look and the write.
@@ -354,6 +355,10 @@ class DeviceStatesMixin:
                     continue
             if dev.states.get(f"{key}.ui"):
                 continue          # has display text: reported, or labelled
+            with self.maps_lock:
+                heard = (dev.id, key) in self._readings_heard
+            if heard:
+                continue          # a report wrote it since the plugin started
             updates.append({"key": key, "value": zero, "uiValue": NOT_REPORTED_UI})
         if not updates:
             return
@@ -971,11 +976,14 @@ class DeviceStatesMixin:
         if self.debug:
             log(f"Stopped device: {dev.name}")
 
-    def _hand_route_back(self, stopped, prefix, fname="", ieee="", coordinator=False):
+    def _hand_route_back(self, stopped, prefix, fname="", ieee="", coordinator=False,
+                         reason="which was bound to the same, has stopped"):
         """Give a route a stopped device held to another device that is bound
         to the same thing and still running (finding 25). The candidate is
         found without the lock; the entry is set under it, and only if
-        nothing took it meanwhile."""
+        nothing took it meanwhile. A group zigbee2mqtt no longer has is never
+        the heir, and `reason` says why the route moved (finding 27)."""
+        gone = getattr(self, "_groups_gone", {})
         try:
             others = [d for d in indigo.devices.iter(self.pluginId)
                       if d.id != stopped.id and getattr(d, "enabled", True)]
@@ -991,6 +999,8 @@ class DeviceStatesMixin:
                     break
                 continue
             if other.deviceTypeId == "z2mCoordinator" or is_secondary(other):
+                continue
+            if other.id in gone:
                 continue
             if (fname and heir_name is None and self._device_prefix(other) == prefix
                     and props.get("friendly_name", "").strip() == fname):
@@ -1010,7 +1020,7 @@ class DeviceStatesMixin:
         if heir_name is not None:
             what = f"the bridge '{prefix}'" if coordinator else f"'{fname}'"
             log(f"'{heir_name.name}' now receives the messages for {what}: "
-                f"'{stopped.name}', which was bound to the same, has stopped")
+                f"'{stopped.name}', {reason}")
 
     def _warn_shared_route(self, dev, holder_id, what):
         """deviceStartComm: say, once per pair, that this device has taken a

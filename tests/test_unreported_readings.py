@@ -150,6 +150,91 @@ def test_a_real_zero_is_never_relabelled(plugin, make_device):
     assert dev.state_writes == []
 
 
+def test_a_reading_reported_this_run_is_not_labelled_at_a_comm_restart(
+        plugin, make_device, monkeypatch):
+    """P4 audit, N5: a real zero whose display text the host has dropped is
+    still a reading. One the plugin has written from a report since it
+    started is never labelled when the device restarts."""
+    dev = _room_sensor(make_device, states={
+        "temperature": 21.0, "temperature.ui": "21.0 C",
+        "humidity": 0.0, "battery": 0})
+    plugin._apply_updates(dev, [("temperature", 0.0, "0.0 C"), ("battery", 0, "0%")])
+    del dev.states["temperature.ui"]
+    del dev.states["battery.ui"]
+    plugin._label_unreported_readings(dev, new=False)
+    assert "temperature.ui" not in dev.states
+    assert "battery.ui" not in dev.states
+    assert dev.states["humidity.ui"] == NOT_REPORTED_UI, "never reported: labelled"
+
+
+def test_a_write_that_failed_does_not_count_as_reported(plugin, make_device):
+    dev = _room_sensor(make_device, states={"temperature": 0.0, "battery": 0})
+
+    def refuse(*_a, **_k):
+        raise RuntimeError("refused")
+
+    dev.updateStatesOnServer = refuse
+    dev.updateStateOnServer = refuse
+    plugin._apply_updates(dev, [("temperature", 0.0, "0.0 C")])
+    assert (dev.id, "temperature") not in plugin._readings_heard
+
+
+def test_a_non_zero_number_with_no_display_text_is_never_labelled(
+        plugin, make_device):
+    """P4 audit N6, L2: only a zero can be Indigo's stand-in."""
+    dev = _room_sensor(make_device, states={"temperature": 19.5, "humidity": 48.0,
+                                            "battery": 87})
+    plugin._label_unreported_readings(dev, new=False)
+    plugin._label_unreported_readings(dev, new=True)
+    assert dev.state_writes == [] and dev.batch_writes == []
+    assert dev.states["temperature"] == 19.5 and dev.states["battery"] == 87
+
+
+def test_a_new_device_holding_true_is_not_labelled(plugin, make_device):
+    """P4 audit N6, L3b: a True is a report, and labelling writes the zero,
+    which would turn an open door shut."""
+    dev = make_device(5106, "Shed Door", "z2mContactSensor",
+                      pluginProps={"friendly_name": "Shed Door", "has_battery": True},
+                      states={"contact": True, "battery": 0})
+    plugin._label_unreported_readings(dev, new=True)
+    assert dev.states["contact"] is True
+    assert "contact.ui" not in dev.states
+
+
+def test_a_mains_sensor_with_a_cell_still_has_its_battery_labelled(
+        plugin, make_device):
+    """Design point 33: a device whose zigbee2mqtt definition lists a battery
+    has a cell, whatever it says about its supply, so its battery reading is
+    labelled like any other. One with no battery reading is not touched."""
+    with_cell = make_device(5107, "Hall Radar", "z2mOccupancySensor",
+                            pluginProps={"friendly_name": "Hall Radar",
+                                         "has_battery": True, "has_presence": True,
+                                         "power_source": "Mains (single phase)"},
+                            states={"battery": 0, "presence": False})
+    plugin._label_unreported_readings(with_cell, new=True)
+    assert with_cell.states["battery.ui"] == NOT_REPORTED_UI
+    assert with_cell.states["presence.ui"] == NOT_REPORTED_UI
+    no_cell = make_device(5109, "Loft Radar", "z2mOccupancySensor",
+                          pluginProps={"friendly_name": "Loft Radar",
+                                       "power_source": "Mains (single phase)"},
+                          states={"battery": 0})
+    plugin._label_unreported_readings(no_cell, new=True)
+    assert "battery.ui" not in no_cell.states
+
+
+def test_a_new_door_sensor_started_by_indigo_labels_its_contact(
+        plugin, make_device, monkeypatch):
+    """P4 audit N6, L6c: deviceStartComm passes on that the device is new."""
+    dev = make_device(5108, "Gate", "z2mContactSensor",
+                      pluginProps={"friendly_name": "Gate", "has_battery": True,
+                                   "power_source": "Battery"},
+                      states={"contact": False, "battery": 0})
+    plugin._note_new_device(PREFIX, "Gate")
+    _start(plugin, dev, monkeypatch)
+    assert dev.states["contact.ui"] == NOT_REPORTED_UI
+    assert dev.states["contact"] is False
+
+
 def test_a_state_the_device_does_not_hold_is_not_made(plugin, make_device):
     dev = _room_sensor(make_device, states={})
     plugin._label_unreported_readings(dev, new=True)

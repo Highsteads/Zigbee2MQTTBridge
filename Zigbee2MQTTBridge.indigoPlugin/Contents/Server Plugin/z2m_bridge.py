@@ -27,6 +27,7 @@ from datetime import datetime
 
 from z2m_constants import DEVICE_FOLDER_NAME, PROBE_ANSWER_WAIT
 from z2m_detection import _interview_unfinished
+from z2m_groups import is_group
 from z2m_helpers import _availability_state
 from z2m_link_health import LINK_ERROR, NOT_ANSWERING, OFFLINE_ERROR
 from z2m_secondary import is_secondary
@@ -549,7 +550,12 @@ class BridgeMixin:
 
         healed = 0
         for dev in indigo.devices.iter(self.pluginId):
-            if dev.deviceTypeId == "z2mCoordinator" or is_secondary(dev):
+            # A group has a group id, never an IEEE address. A group device
+            # still holding a name a device now has (zigbee2mqtt never lets a
+            # device and a group share one) must not take that device's
+            # address, or the device's rename lands on the group (finding 27).
+            if dev.deviceTypeId == "z2mCoordinator" or is_secondary(dev) \
+                    or is_group(dev):
                 continue
             if self._device_prefix(dev) != prefix:
                 continue
@@ -603,6 +609,15 @@ class BridgeMixin:
         with self.maps_lock:
             other = self.friendly_name_map.get((prefix, new_fname))
         if other is None or other == dev.id:
+            return False
+        try:
+            owner = indigo.devices[other]
+        except Exception:
+            owner = None
+        if owner is not None and is_group(owner):
+            # zigbee2mqtt never gives a device and a group the same name, so a
+            # group device holding the name a device now has is out of date:
+            # the device takes it (finding 27).
             return False
         warned = getattr(self, "_dup_binding_warned", None)
         if warned is None:
@@ -1140,14 +1155,30 @@ class BridgeMixin:
         # first of a burst is found from the entries themselves, oldest
         # first: an announce more than ANNOUNCE_REPEAT after the first of the
         # burst before it began a new one.
-        first = None
-        for earlier in reversed(kept):            # oldest first
-            if earlier["device"] != name:
-                continue
-            if first is None or earlier["epoch"] - first["epoch"] > ANNOUNCE_REPEAT:
-                first = earlier
-        if first is not None and abs(when - first["epoch"]) <= ANNOUNCE_REPEAT:
-            on_before = first["onBefore"]
+        #
+        # Each device's burst start (epoch and onBefore) is also kept apart
+        # from the list (P4 audit, N4): more than ANNOUNCE_KEEP announces
+        # inside the minute push the first of a burst out of the list. The
+        # list is read only when nothing is held, after a restart.
+        key = (prefix, name)
+        burst = self._announce_bursts.get(key)
+        if burst is None:
+            first = None
+            for earlier in reversed(kept):        # oldest first
+                if earlier["device"] != name:
+                    continue
+                if first is None or earlier["epoch"] - first["epoch"] > ANNOUNCE_REPEAT:
+                    first = earlier
+            if first is not None:
+                burst = (first["epoch"], first["onBefore"])
+        if burst is not None and abs(when - burst[0]) <= ANNOUNCE_REPEAT:
+            on_before = burst[1]
+        else:
+            burst = (float(when), on_before)
+        self._announce_bursts[key] = burst
+        for old_key in [k for k, (epoch, _) in self._announce_bursts.items()
+                        if abs(when - epoch) > ANNOUNCE_MAX_AGE]:
+            del self._announce_bursts[old_key]
         entries = ([{"device": name, "time": stamp, "epoch": round(float(when), 3),
                      "onBefore": on_before}] + kept)[:ANNOUNCE_KEEP]
         self._recent_announces[prefix] = entries

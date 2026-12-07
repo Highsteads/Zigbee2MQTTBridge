@@ -133,7 +133,11 @@ def test_update_is_refused_while_one_is_already_running(plugin, make_device,
 
 def test_update_starts_when_one_is_genuinely_waiting(plugin, make_device,
                                                      make_action, monkeypatch):
-    dev = _dev(plugin, make_device, states={"updateState": "available"})
+    # A device with an update waiting reports its versions: one that reports
+    # neither cannot take an update (2.20.6), and the action refuses it.
+    dev = _dev(plugin, make_device, states={"updateState": "available",
+                                            "updateInstalledVersion": "16600",
+                                            "updateLatestVersion": "16682"})
     sent = _sent(monkeypatch, plugin)
     plugin.action_update_firmware(make_action(), dev)
     assert sent == [("zigbee2mqtt/bridge/request/device/ota_update/update",
@@ -339,9 +343,11 @@ def test_an_empty_picker_says_why(plugin, make_device):
 
 def test_the_menu_starts_the_update_for_the_chosen_device(plugin, make_device,
                                                           monkeypatch):
-    dev = _dev(plugin, make_device, dev_id=914, states={"updateState": "available"})
+    dev = _dev(plugin, make_device, dev_id=914,
+               states={"updateState": "available", "updateInstalledVersion": "16600",
+                       "updateLatestVersion": "16682"})
     sent = _sent(monkeypatch, plugin)
-    plugin.menu_update_firmware({"targetDevice": str(dev.id)}, None)
+    plugin.menu_update_firmware({"targetDevice": str(dev.id), "when": "now"}, None)
     assert sent == [("zigbee2mqtt/bridge/request/device/ota_update/update",
                      {"id": "0xota1", "transaction": "0xota1"})]
 

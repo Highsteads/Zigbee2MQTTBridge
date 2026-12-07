@@ -75,16 +75,22 @@
          no device list and hands the callback no device, so every run could
          only log "no device given" (fixed 2.9.0). Coordinator and the
          split-out reading devices are left out — they are not radios that
-         take an update, and carry no firmware states. -->
+         take an update, and carry no firmware states.
+         No uiPath, on purpose (deep review 07-12-2026, finding 164): 2.6.0
+         (f69ade6) took it out so a firmware flash is not filed in Indigo's
+         Device Actions beside Turn On and Toggle, and 2.9.0 (5d5030b) put it
+         back with the deviceFilter without a word. The deviceFilter alone
+         gives the device list; uiPath only says where the action is filed,
+         so it now sits under the plugin's own name. -->
     <Action id="updateFirmware"
-            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mCover,self.z2mRepeater,self.z2mButton,self.z2mLock,self.z2mThermostat"
-            uiPath="DeviceActions">
+            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mCover,self.z2mRepeater,self.z2mButton,self.z2mLock,self.z2mThermostat">
         <Name>Update Device Firmware</Name>
         <CallbackMethod>action_update_firmware</CallbackMethod>
         <ConfigUI>
-            <Field id="when" type="menu" defaultValue="now">
+            <Field id="when" type="menu" defaultValue="auto">
                 <Label>Install:</Label>
                 <List>
+                    <Option value="auto">Now for a mains device, the next time it asks for a battery device</Option>
                     <Option value="now">Now</Option>
                     <Option value="next">The next time the device asks (best for battery devices)</Option>
                 </List>

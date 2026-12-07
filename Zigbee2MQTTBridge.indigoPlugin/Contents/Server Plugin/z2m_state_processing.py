@@ -241,6 +241,12 @@ class StateProcessingMixin:
             return
 
         type_id = dev.deviceTypeId
+        if (type_id in ("z2mGroupLight", "z2mGroupRelay") and "state" in payload
+                and not self._current_retained):
+            # zigbee2mqtt's own word on the group, live: it stops the plugin
+            # working the state out from the members on this connection
+            # (finding 26).
+            self._note_group_heard(dev)
         if type_id in ("z2mLight", "z2mGroupLight"):
             self._process_light_state(dev, payload)
         elif type_id in ("z2mRelay", "z2mGroupRelay"):
@@ -1381,12 +1387,22 @@ class StateProcessingMixin:
                 entry["uiValue"] = ui_value
             batch.append(entry)
 
+        written = []
         if batch:
             try:
                 dev.updateStatesOnServer(batch, clearErrorState=False)
+                written = list(collapsed)
             except Exception:
                 for entry in batch:
-                    self._write_one_state(dev, entry)
+                    if self._write_one_state(dev, entry):
+                        written.append(entry["key"])
+        self._note_readings_heard(dev, written)
+        if "onOffState" in written:
+            try:
+                self._member_on_off_written(dev)
+            except Exception as e:
+                self.exception_handler(e, log_failing_statement=True,
+                                       context=f"groups of '{dev.name}'")
 
         # Mirror into Indigo's native attributes from this same write path, so
         # the custom state and the native one can never disagree (v2.1.0).
@@ -1405,8 +1421,20 @@ class StateProcessingMixin:
         if self.debug and batch:
             log(f"{dev.name}: updated {list(collapsed)}")
 
+    def _note_readings_heard(self, dev, keys):
+        """Remember which of this device's readings a report has written
+        since the plugin started, so a comm restart never labels one 'Not
+        reported yet' even where the host has dropped its display text (P4
+        audit, N5). Only reading keys are kept."""
+        readings = {key for key, _ in self._READING_STATES.get(dev.deviceTypeId, ())}
+        heard = [(dev.id, key) for key in keys if key in readings]
+        if heard:
+            with self.maps_lock:
+                self._readings_heard.update(heard)
+
     def _write_one_state(self, dev, entry):
-        """One state on its own: the fallback when a batch write raised."""
+        """One state on its own: the fallback when a batch write raised.
+        True when the write went through."""
         key = entry["key"]
         try:
             if "uiValue" in entry:
@@ -1414,6 +1442,7 @@ class StateProcessingMixin:
                                         clearErrorState=False)
             else:
                 dev.updateStateOnServer(key, entry["value"], clearErrorState=False)
+            return True
         except Exception as e:
             # Always visible (v1.9.23): a swallowed write failure is
             # silent data loss — but only ONCE per (device, key) so a

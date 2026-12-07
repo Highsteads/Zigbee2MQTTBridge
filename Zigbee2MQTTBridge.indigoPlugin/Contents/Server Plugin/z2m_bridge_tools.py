@@ -146,9 +146,13 @@ class BridgeToolsMixin:
         elif kind == "device/configure":
             name = request.get("name", "The device")
             if ok:
-                log(f"{name}: zigbee2mqtt has set it up again.")
+                # Setting a device up again puts its reporting back to
+                # zigbee2mqtt's defaults (finding 159, design point 7).
+                log(f"{name}: zigbee2mqtt has set it up again. Any reporting "
+                    f"you set by hand in zigbee2mqtt has gone back to the "
+                    f"default, so set it again if you changed it.")
             else:
-                log(f"{name}: zigbee2mqtt could not set it up again — {error}. "
+                log(f"{name}: zigbee2mqtt could not set it up again: {error}. "
                     f"A battery device has to be awake: press its button or "
                     f"set off its sensor, then try again.", level="WARNING")
 

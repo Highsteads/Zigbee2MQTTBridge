@@ -7,12 +7,31 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.20.11 — 7 December 2026
+
+The fifth batch of fixes from the full review, about groups, scenes, firmware updates and managed device settings.
+
+- A group device shows on when any of its members that are answering is on, and follows zigbee2mqtt's own group state once zigbee2mqtt publishes it. With no member answering, it keeps the state it had.
+- A group that zigbee2mqtt no longer lists shows "not in zigbee2mqtt", sends nothing and warns once. It works again if the group comes back, and it never blocks a device rename.
+- A group with the same name as a device can no longer be given that device's radio address.
+- A new scene waits for zigbee2mqtt's scene list, never reuses a number it has just stored, and replaces a scene with the same name.
+- Device Settings sends a setting that has drifted at most once every half hour, gives up after three tries with one warning, and ignores reports replayed by the broker.
+- Device Settings refuses nan, inf and numbers that are not on the device's step, and no longer offers a device's own controls, such as on/off, brightness or a blind's position, as settings.
+- A pin from before 2.11.0, or a pin on a control, is named once in the log and removed when the device dialog is saved. Clearing a setting in the dialog now clears it.
+- Update Device Firmware has moved out of Indigo's Device Actions and sits under the plugin's own name. It now installs at once on a mains device and the next time a battery device asks, unless you choose otherwise, and saved actions keep the choice they were saved with.
+- Update Device Firmware refuses a device with no firmware version and a second request within ten minutes, treats "already in progress" as no failure, and matches zigbee2mqtt's reply to a device only by its address or name.
+- Set Up Again now says that any reporting set by hand is back to the default.
+- Lights, switches and blinds are asked for their state at start again, whatever zigbee2mqtt says powers them. 2.20.10 had stopped asking those not on mains power.
+- A mains sensor whose state can be read is asked for it at start.
+- The device dialog checks a Friendly Name only against the device's own bridge.
+- A reading the device has sent since the plugin started is never labelled "Not reported yet" when the device restarts.
+
 ## 2.20.10 — 7 December 2026
 
 The fourth batch of fixes from the full review, about new devices, what a device shows before it has reported, and what the plugin asks at start.
 
 - A reading a device has not sent yet now shows "Not reported yet" rather than a real-looking 0, and the energy meter backfill and Energy Reset no longer take such a 0 as a reading.
-- At start the plugin no longer asks battery sensors and buttons for their state, and never asks a switch, blind or lock for a state zigbee2mqtt cannot read. A two-gang switch is asked for its own channel.
+- At start the plugin no longer asks battery sensors and buttons for their state, and never asks a switch, blind or lock for a state zigbee2mqtt cannot read. A two-gang switch is asked for its own channel. It also stopped asking lights, switches and blinds that zigbee2mqtt does not list as mains-powered, which 2.20.11 puts back.
 - A new device is no longer created when an Indigo device for the same radio already exists, disabled ones included, and a new device whose name is taken gets its bridge in brackets.
 - New devices still go to the Zigbee2MQTT folder after it has been renamed.
 - The device dialog refuses a Friendly Name that no bridge knows.

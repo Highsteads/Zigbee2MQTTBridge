@@ -20,9 +20,14 @@
 #              * zigbee2mqtt publishes a group's state when a MEMBER changes:
 #                on when any member is on, off only when all are (groups.ts,
 #                off_state "all_members_off"). A group has no state of its own
-#                to ask for, so it is never sent /get; after a restart it is
-#                worked out from its members' Indigo states until zigbee2mqtt
-#                next publishes one.
+#                to ask for, so it is never sent /get. The plugin works it out
+#                from its members' Indigo states, with the same rule, when the
+#                group list arrives and whenever a member's on/off state is
+#                written, until zigbee2mqtt publishes the group's own state
+#                live on this connection; a reconnect, or zigbee2mqtt coming
+#                back, starts that again (deep review 07-12-2026, finding 26).
+#                A publish made while the plugin was away is lost: it uses a
+#                clean MQTT session.
 #              * A group is available while any member is (availability.ts).
 #              * "default_bind_group" (id 901) is zigbee2mqtt's own, used for
 #                binding remotes — never a device.
@@ -52,6 +57,10 @@ GROUP_LIGHT = "z2mGroupLight"
 GROUP_RELAY = "z2mGroupRelay"
 GROUP_TYPE_IDS = (GROUP_LIGHT, GROUP_RELAY)
 DEFAULT_BIND_GROUP = "default_bind_group"
+
+# The error state of a group device whose group zigbee2mqtt no longer lists
+# (finding 27).
+GONE_ERROR = "not in zigbee2mqtt"
 
 
 def is_group(dev):
@@ -214,17 +223,81 @@ class GroupsMixin:
     def _refresh_group_devices(self, prefix):
         """Bring every group device on this bridge up to date: its name if
         the group was renamed in zigbee2mqtt, its members, and for a light
-        group the colour abilities of its members."""
-        groups = self.bridge_groups.get(prefix) or {}
+        group the colour abilities of its members and its on/off state
+        (finding 26).
+
+        A group the bridge's list no longer has is marked gone and lets go of
+        its name, and one that comes back is used again (finding 27). That is
+        judged only once this bridge's group list has arrived: before then
+        nothing is known, and this also runs on every device list.
+        """
+        groups = self.bridge_groups.get(prefix)
         for (dev_prefix, gid), dev in self._group_devices(prefix).items():
-            entry = groups.get(gid)
-            if entry is None:
-                continue          # gone from zigbee2mqtt — Report Orphaned Devices says so
+            entry = (groups or {}).get(gid)
             try:
+                if entry is None:
+                    if groups is not None and getattr(dev, "enabled", True):
+                        self._group_gone(dev, prefix)
+                    continue
+                self._group_back(dev, prefix)
                 self._refresh_group_device(dev, entry, prefix)
+                if getattr(dev, "enabled", True):
+                    self._seed_group_state(indigo.devices[dev.id], automatic=True)
             except Exception as e:
                 self.exception_handler(e, log_failing_statement=True,
                                        context=f"group device '{dev.name}'")
+
+    # ── A group zigbee2mqtt no longer has (finding 27) ───────────────────────
+
+    def _group_is_gone(self, dev):
+        with self.maps_lock:
+            return dev.id in self._groups_gone
+
+    def _group_gone(self, dev, prefix):
+        """The group is not in its bridge's list: let go of its name, so a
+        device zigbee2mqtt later gives that name gets its messages, mark the
+        device, and say so once until it comes back."""
+        fname = (dev.ownerProps.get("friendly_name") or "").strip()
+        with self.maps_lock:
+            held = bool(fname) and self.friendly_name_map.get((prefix, fname)) == dev.id
+            if held:
+                self.friendly_name_map.pop((prefix, fname), None)
+            first = dev.id not in self._groups_gone
+            self._groups_gone[dev.id] = prefix
+            self._group_live_conn.pop(dev.id, None)
+        if held:
+            self._hand_route_back(dev, prefix=prefix, fname=fname,
+                                  reason="is a group zigbee2mqtt no longer has")
+        if getattr(dev, "errorState", "") != GONE_ERROR:
+            try:
+                dev.setErrorStateOnServer(GONE_ERROR)
+            except Exception as e:
+                self.exception_handler(e, log_failing_statement=True,
+                                       context=f"marking group '{dev.name}'")
+        if first:
+            log(f"{dev.name}: zigbee2mqtt on '{prefix}' no longer has the group "
+                f"'{fname}', so this device sends and receives nothing. Delete "
+                f"it, or make the group again in zigbee2mqtt.", level="WARNING")
+
+    def _group_back(self, dev, prefix):
+        """The group is in its bridge's list: clear a gone mark, from this
+        run or an earlier one, and take its name back if nothing else has."""
+        with self.maps_lock:
+            was_gone = self._groups_gone.pop(dev.id, None) is not None
+        if getattr(dev, "errorState", "") == GONE_ERROR:
+            try:
+                dev.setErrorStateOnServer(None)
+            except Exception as e:
+                self.exception_handler(e, log_failing_statement=True,
+                                       context=f"clearing group '{dev.name}'")
+        if not was_gone:
+            return
+        fname = (dev.ownerProps.get("friendly_name") or "").strip()
+        if fname and getattr(dev, "enabled", True):
+            with self.maps_lock:
+                self.friendly_name_map.setdefault((prefix, fname), dev.id)
+        log(f"{dev.name}: zigbee2mqtt on '{prefix}' has the group '{fname}' "
+            f"again, so this device is used again.")
 
     def _refresh_group_device(self, dev, entry, prefix):
         old_fname = dev.ownerProps.get("friendly_name", "")
@@ -248,7 +321,10 @@ class GroupsMixin:
             dev = indigo.devices[dev.id]
         if "friendly_name" in changes:
             with self.maps_lock:
-                self.friendly_name_map.pop((prefix, old_fname), None)
+                # Only this group's own entry: a device zigbee2mqtt has since
+                # given the old name may hold it (finding 27).
+                if self.friendly_name_map.get((prefix, old_fname)) == dev.id:
+                    self.friendly_name_map.pop((prefix, old_fname), None)
                 self.friendly_name_map[(prefix, new_fname)] = dev.id
             log(f"Group renamed in zigbee2mqtt: '{old_fname}' -> '{new_fname}'")
             if dev.name == old_fname and new_fname not in indigo.devices:
@@ -290,8 +366,15 @@ class GroupsMixin:
             log(f"Group device '{dev.name}' has no friendly_name — skipping",
                 level="WARNING")
             return
-        with self.maps_lock:
-            self.friendly_name_map[(self._device_prefix(dev), fname)] = dev.id
+        prefix = self._device_prefix(dev)
+        groups = self.bridge_groups.get(prefix)
+        if groups is not None and self._group_id(dev) not in groups:
+            # Its bridge's list is here and has no such group: it must not
+            # take a name zigbee2mqtt may have given a device (finding 27).
+            self._group_gone(dev, prefix)
+        else:
+            with self.maps_lock:
+                self.friendly_name_map[(prefix, fname)] = dev.id
         self._apply_indigo_subtype(dev)
         if dev.deviceTypeId == GROUP_LIGHT:
             self._apply_light_capabilities(dev)
@@ -304,31 +387,103 @@ class GroupsMixin:
         self._clear_leftover_link_mark(dev)   # v2.20.2
         self._replay_cached_availability(dev, self._device_prefix(dev), fname)
 
-    def _seed_group_state(self, dev, announce=False):
-        """On when any member is on — zigbee2mqtt's own rule — from the
-        members' Indigo devices. Says nothing when no member is known yet."""
-        prefix = self._device_prefix(dev)
+    @staticmethod
+    def _group_id(dev):
         try:
-            entry = (self.bridge_groups.get(prefix) or {}).get(int(dev.ownerProps.get("group_id")))
+            return int(dev.ownerProps.get("group_id"))
         except (TypeError, ValueError):
-            entry = None
+            return None
+
+    def _seed_group_state(self, dev, announce=False, automatic=False):
+        """On when any member is on, off only when every one is off:
+        zigbee2mqtt's own rule, from the members' Indigo devices.
+
+        A member that is offline (any error state) or has no on/off state
+        says nothing about the group, and with no member to go by the state
+        is left as it was (finding 90). An automatic call, when the group
+        list arrives or a member changes, does nothing once zigbee2mqtt has
+        published the group's own state live on this connection, which is
+        the better word (finding 26). Only a change is written.
+        """
+        if automatic and self._group_heard_live(dev):
+            return
+        prefix = self._device_prefix(dev)
+        gid = self._group_id(dev)
+        entry = (self.bridge_groups.get(prefix) or {}).get(gid) if gid is not None else None
+        if entry is None:
+            if announce:
+                log(f"{dev.name}: its members are not known yet, so its state "
+                    f"cannot be worked out. It follows zigbee2mqtt from the next "
+                    f"change.")
+            return
         states = []
-        for ieee, _data in self._group_members(entry or {}, prefix):
+        for ieee, _data in self._group_members(entry, prefix):
             with self.maps_lock:
                 dev_id = self.ieee_map.get(ieee)
             try:
-                states.append(bool(indigo.devices[dev_id].onState))
-            except (KeyError, TypeError, AttributeError):
+                member = indigo.devices[dev_id]
+            except (KeyError, TypeError):
                 continue
+            on = getattr(member, "onState", None)
+            if getattr(member, "errorState", "") or not isinstance(on, bool):
+                continue
+            states.append(on)
         if not states:
             if announce:
-                log(f"{dev.name}: its members are not known yet, so its state "
-                    f"cannot be worked out — it follows zigbee2mqtt from the next "
-                    f"change.")
+                log(f"{dev.name}: none of its members is answering just now, so "
+                    f"its state was left as it was.")
             return
         on = any(states)
-        self._apply_updates(dev, [("onOffState", on, "on" if on else "off")])
+        if dev.states.get("onOffState") != on:
+            self._apply_updates(dev, [("onOffState", on, "on" if on else "off")])
         if announce:
             log_activity(self, f'"{dev.name}": a group has no state of its own to '
                                f'ask for, so it was worked out from its members: '
                                f'{"on" if on else "off"}')
+
+    # ── Who has the better word on a group's state (finding 26) ──────────────
+
+    def _note_group_heard(self, dev):
+        """zigbee2mqtt published the group's own state live."""
+        seq = self._conn_seq
+        if seq is not None:
+            with self.maps_lock:
+                self._group_live_conn[dev.id] = seq
+
+    def _group_heard_live(self, dev):
+        seq = self._conn_seq
+        with self.maps_lock:
+            return seq is not None and self._group_live_conn.get(dev.id) == seq
+
+    def _forget_group_publishes(self, prefix):
+        """zigbee2mqtt on `prefix` has come back: what it published before
+        may be out of date, so the members decide again."""
+        for (_prefix, _gid), dev in self._group_devices(prefix).items():
+            with self.maps_lock:
+                self._group_live_conn.pop(dev.id, None)
+
+    def _member_on_off_written(self, dev):
+        """A device's on/off state was written: work out again every group
+        it is a member of."""
+        if is_group(dev) or not self.bridge_groups:
+            return
+        ieee = str(dev.ownerProps.get("ieee_address") or "").strip()
+        if not ieee:
+            return
+        with self.maps_lock:
+            if self.ieee_map.get(ieee) != dev.id:
+                return            # a split-out channel or a copy: not the radio
+        prefix = self._device_prefix(dev)
+        gids = {gid for gid, entry in (self.bridge_groups.get(prefix) or {}).items()
+                if any(str((m or {}).get("ieee_address") or "") == ieee
+                       for m in entry.get("members") or [])}
+        if not gids:
+            return
+        for (_prefix, gid), group in self._group_devices(prefix).items():
+            if gid in gids and getattr(group, "enabled", True) \
+                    and not self._group_is_gone(group):
+                try:
+                    self._seed_group_state(group, automatic=True)
+                except Exception as e:
+                    self.exception_handler(e, log_failing_statement=True,
+                                           context=f"group device '{group.name}'")

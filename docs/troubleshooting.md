@@ -94,7 +94,7 @@ A **Device State Changed** trigger on **Button Action** runs when the kind of pr
 
 ## A setting sent to a battery device does not take
 
-Battery devices only listen while they are awake. Press the device's button or set off its sensor, then send the setting again. If you set it in the device's **Device Settings** section instead, the plugin sends it again by itself each time the device reports something different.
+Battery devices only listen while they are awake. Press the device's button or set off its sensor, then send the setting again. If you set it in the device's **Device Settings** section instead, the plugin sends it again by itself when the device reports something different, at most once every half hour, and stops after three tries. If it stops, check the device in zigbee2mqtt, then save the device's window to let it try again.
 
 ## The log keeps saying "MQTT silent" and "rebuilding connection"
 

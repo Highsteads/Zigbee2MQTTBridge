@@ -568,6 +568,31 @@ def test_the_same_name_on_the_other_bridge_carries_nothing_forward(plugin, make_
     assert _recent(garage)[0]["onBefore"] is True
 
 
+def test_a_burst_pushed_out_of_the_list_still_decides_its_repeats(
+        plugin, make_device, clock):
+    """P4 audit, N4: more than ten announces inside the minute push the first
+    of a burst out of the ten-entry list. The repeat must still take that
+    first answer, not read the lamp's own power-up report as 'was on'."""
+    coord = _coordinator(plugin, make_device)
+    _lamp(plugin, make_device, on=False)
+    _announce(plugin, "Hall Lamp")
+    plugin._process_device_state("Hall Lamp", {"state": "ON"}, prefix=HOUSE)
+    for n in range(10):
+        clock.now += 4
+        _announce(plugin, f"Sensor {n}")
+    assert "Hall Lamp" not in [e["device"] for e in _recent(coord)]
+    clock.now += 5                        # 45 s after the first
+    _announce(plugin, "Hall Lamp")
+    recent = _recent(coord)
+    assert recent[0]["device"] == "Hall Lamp"
+    assert recent[0]["onBefore"] is False
+    assert set(recent[0]) == {"device", "time", "epoch", "onBefore"}
+    assert len(recent) == 10
+    clock.now += 30                       # 75 s after the first: a new burst
+    _announce(plugin, "Hall Lamp")
+    assert _recent(coord)[0]["onBefore"] is True
+
+
 def test_a_repeat_after_a_restart_keeps_the_stored_answer(plugin, make_device, clock):
     """The list is read back from the coordinator, so the rule holds across a
     plugin restart inside the minute."""

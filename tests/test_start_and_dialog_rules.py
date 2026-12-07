@@ -43,7 +43,6 @@ def _device(make_device, dev_id, name, type_id, **props):
     ("z2mOccupancySensor", {"power_source": "Battery"}),
     ("z2mTemperatureSensor", {}),               # power source not known
     ("z2mButton", {}),
-    ("z2mRelay", {"power_source": "Battery"}),
 ])
 def test_a_device_that_cannot_answer_is_not_asked_at_start(
         plugin, make_device, monkeypatch, type_id, props):
@@ -58,6 +57,13 @@ def test_a_device_that_cannot_answer_is_not_asked_at_start(
     ("z2mCover", {}),
     ("z2mLock", {"power_source": "Battery"}),   # listens for commands
     ("z2mThermostat", {"power_source": "Battery"}),
+    # A light, switch or blind is asked at start whatever its power source,
+    # as before 2.20.10 (P4 audit, N1): a no-neutral switch module reports
+    # "Battery", and one switched while the plugin was stopped kept its old
+    # on/off state until it next reported.
+    ("z2mRelay", {"power_source": "Battery"}),
+    ("z2mLight", {"power_source": "DC Source"}),
+    ("z2mCover", {"power_source": "Battery"}),
 ])
 def test_a_device_that_can_answer_is_still_asked_at_start(
         plugin, make_device, monkeypatch, type_id, props):
@@ -76,6 +82,84 @@ def test_a_mains_sensor_is_asked_only_for_what_can_be_read(
             {"name": "presence", "property": "presence", "type": "binary",
              "access": 1}]}}
     assert _start(plugin, dev, monkeypatch) == []
+
+
+def _book(plugin, dev, monkeypatch, at_start=True):
+    """Book the request through the real rule; return what the timer would run."""
+    booked = []
+    monkeypatch.setattr(
+        plugin, "_schedule_state_request",
+        lambda dev_id, fname, type_id, prefix, dev_props=None:
+            booked.append((fname, type_id, prefix, dev_props)))
+    plugin._book_state_request(dev, dev.pluginProps["friendly_name"], PREFIX,
+                               at_start=at_start)
+    return booked
+
+
+def _fire(plugin, monkeypatch, booking):
+    """Run the timer's target with the booked arguments; return what was sent."""
+    sent = []
+    monkeypatch.setattr(plugin, "_publish",
+                        lambda topic, payload: sent.append((topic, payload)) or True)
+    plugin.mqtt_connected = True
+    fname, type_id, prefix, dev_props = booking
+    plugin._request_state(fname, type_id, prefix, dev_props)
+    return sent
+
+
+def test_a_mains_sensor_started_before_the_device_list_is_judged_when_asked(
+        plugin, make_device, monkeypatch):
+    """P4 audit, N2: at a plugin start the device list has not arrived, so a
+    mains sensor that can be read was never booked. It is booked by the type
+    and power-source rules, and what to ask is judged when the request fires."""
+    ieee = "0x00124b00deadbe73"
+    dev = _device(make_device, 7107, "Radar", "z2mOccupancySensor",
+                  power_source="Mains (single phase)", ieee_address=ieee)
+    bookings = _book(plugin, dev, monkeypatch)
+    assert [(b[0], b[1]) for b in bookings] == [("Radar", "z2mOccupancySensor")]
+    plugin.bridge_devices[ieee] = {
+        "ieee_address": ieee, "friendly_name": "Radar", "_mqtt_prefix": PREFIX,
+        "definition": {"exposes": [
+            {"name": "state", "property": "state", "type": "enum", "access": 5,
+             "values": ["idle", "busy"]}]}}
+    assert _fire(plugin, monkeypatch, bookings[0]) == [
+        (f"{PREFIX}/Radar/get", {"state": ""})]
+
+
+def test_a_mains_sensor_whose_list_never_came_is_not_asked(
+        plugin, make_device, monkeypatch):
+    """With the device list still missing when the timer fires, the old
+    fallback stands: a sensor is not asked."""
+    dev = _device(make_device, 7108, "Radar", "z2mOccupancySensor",
+                  power_source="Mains (single phase)",
+                  ieee_address="0x00124b00deadbe74")
+    bookings = _book(plugin, dev, monkeypatch)
+    assert len(bookings) == 1
+    assert _fire(plugin, monkeypatch, bookings[0]) == []
+
+
+def test_a_switch_whose_list_never_came_is_still_asked_for_its_state(
+        plugin, make_device, monkeypatch):
+    dev = _device(make_device, 7109, "Hall Switch", "z2mRelay",
+                  power_source="Battery", ieee_address="0x00124b00deadbe75")
+    bookings = _book(plugin, dev, monkeypatch)
+    assert _fire(plugin, monkeypatch, bookings[0]) == [
+        (f"{PREFIX}/Hall Switch/get", {"state": ""})]
+
+
+@pytest.mark.parametrize("at_start", [True, False])
+def test_a_sensor_whose_power_source_is_unknown_is_not_asked(
+        plugin, make_device, monkeypatch, at_start):
+    """Only a light, switch or blind is taken to be mains powered when
+    zigbee2mqtt has not said: a sensor might be asleep on a cell."""
+    ieee = "0x00124b00deadbe76"
+    dev = _device(make_device, 7112, "Odd Sensor", "z2mSensor", ieee_address=ieee)
+    plugin.bridge_devices[ieee] = {
+        "ieee_address": ieee, "friendly_name": "Odd Sensor", "_mqtt_prefix": PREFIX,
+        "definition": {"exposes": [
+            {"name": "state", "property": "state", "type": "enum", "access": 5,
+             "values": ["idle", "busy"]}]}}
+    assert _book(plugin, dev, monkeypatch, at_start=at_start) == []
 
 
 def test_a_group_is_not_asked(plugin, make_device):
@@ -202,12 +286,39 @@ def test_a_name_zigbee2mqtt_has_is_taken_and_brings_its_address(plugin):
     assert result[1]["model"] == "PLUG-1"
 
 
-def test_a_name_on_the_other_bridge_is_taken_but_lends_no_address(plugin):
+def test_a_name_only_the_other_bridge_has_is_refused(plugin):
+    """P4 audit, N3: a device made by hand listens on its own bridge, so a
+    name that only the other bridge has would give a device that never hears
+    anything."""
+    _cache(plugin, ieee="0x00124b00deadbe82", fname="Porch Lamp")
+    _cache(plugin, prefix="zigbee2mqtt_garage")
+    ok, values, errors = plugin.validateDeviceConfigUi(
+        {"friendly_name": "Hall Lamp", "mqtt_prefix": PREFIX}, "z2mRelay", 0)
+    assert ok is False
+    assert "ieee_address" not in values
+    assert "zigbee2mqtt_garage" in errors["friendly_name"]
+
+
+def test_a_name_is_taken_while_its_own_bridges_list_has_not_arrived(plugin):
+    """P4 audit, N3: the other bridge's list having arrived says nothing about
+    this one, so a new device is not refused on the strength of it."""
     _cache(plugin, prefix="zigbee2mqtt_garage")
     result = plugin.validateDeviceConfigUi(
         {"friendly_name": "Hall Lamp", "mqtt_prefix": PREFIX}, "z2mRelay", 0)
     assert result[0] is True
     assert "ieee_address" not in result[1]
+    result = plugin.validateDeviceConfigUi(
+        {"friendly_name": "Never Heard Of", "mqtt_prefix": PREFIX}, "z2mRelay", 0)
+    assert result[0] is True
+
+
+def test_a_name_on_its_own_bridge_is_taken_when_both_bridges_have_one(plugin):
+    _cache(plugin, ieee="0x00124b00deadbe83", prefix="zigbee2mqtt_garage")
+    _cache(plugin)
+    result = plugin.validateDeviceConfigUi(
+        {"friendly_name": "Hall Lamp", "mqtt_prefix": PREFIX}, "z2mRelay", 0)
+    assert result[0] is True
+    assert result[1]["ieee_address"] == "0x00124b00deadbe81"
 
 
 def test_any_name_is_taken_while_no_device_list_has_arrived(plugin):

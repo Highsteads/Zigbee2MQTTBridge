@@ -16,7 +16,7 @@ Lights, plugs, blinds, locks and radiator valves answer Indigo's standard contro
 - **Locks** — Lock and Unlock. Turn On locks and Turn Off unlocks, too.
 - **Radiator valves** — set the heat setpoint, raise or lower it, and change the mode to heat, automatic or off. Raising or lowering needs a setpoint the valve has reported, so until it has reported one the plugin sends nothing and says so in the Event Log.
 
-**Send Status Request** asks zigbee2mqtt to read the device's current state and send it. It only reads, and changes nothing on the device. A light, plug, blind, lock or valve is asked for its own state, where zigbee2mqtt says that state can be read. The plugin asks in the same way by itself when it starts and after it reconnects, and then only asks devices that can answer: a battery sensor or a button is asleep, so it is not asked. Any other device is asked for every reading zigbee2mqtt says it can read, so one that only sends its readings by itself, as most battery sensors do, is not asked at all, and the plugin's own log says so. A group has no state of its own, so the plugin works it out from the members instead. A repeater takes no other command.
+**Send Status Request** asks zigbee2mqtt to read the device's current state and send it. It only reads, and changes nothing on the device. A light, plug, blind, lock or valve is asked for its own state, where zigbee2mqtt says that state can be read. The plugin asks in the same way by itself when it starts and after it reconnects, and then only asks devices that can answer: a battery sensor or a button is asleep, so it is not asked. Any other device is asked for every reading zigbee2mqtt says it can read, so one that only sends its readings by itself, as most battery sensors do, is not asked at all, and the plugin's own log says so. A group has no state of its own, so the plugin works it out from the members that are answering instead, and leaves it as it was when none is. A repeater takes no other command.
 
 ## The plugin's own actions
 
@@ -29,7 +29,6 @@ These are under **Device Actions** when you add an action.
 | **Set Cover Position** | For a blind, sets how far open it is, from 0 (fully closed) to 100 (fully open). |
 | **Refresh Device State** | The same as **Send Status Request**: asks zigbee2mqtt to read the device's current state. |
 | **Publish Custom Payload** | Sends a device a setting, or anything else, in the form zigbee2mqtt understands, for anything the other actions do not cover — see below. |
-| **Update Device Firmware** | Starts a firmware update on the device you choose, if one is waiting — now, or the next time the device asks for one, which suits a battery device. It does nothing on a device with no update waiting — see [Firmware updates](firmware-updates.md). |
 | **Cancel Device Firmware Update** | Cancels a scheduled update, or stops one that is installing. |
 | **Stop Blind** | Stops a blind where it is, part way up or down. |
 | **Store Zigbee Scene** | For a group or a light. Saves what the lights are doing right now — on or off, brightness and colour — as a scene, in each light's own memory. Choose **A new scene** and give it a name, or choose an existing scene to replace it. |
@@ -38,10 +37,11 @@ These are under **Device Actions** when you add an action.
 | **Fade Light to Brightness** | Changes a light to the brightness you set, gradually, over the number of seconds you set. 0% fades it off. The bulb does the fading itself. One that cannot fade simply changes at once. |
 | **Set Up Zigbee Device Again** | Asks zigbee2mqtt to run the device's setup again, as it does when a device first pairs. It is the usual cure for a device that has stopped reporting. A battery device must be awake: press its button or set off its sensor first. |
 
-These are under the plugin's own name, not **Device Actions**, because they act on zigbee2mqtt itself:
+These are under the plugin's own name, not **Device Actions**. Most act on zigbee2mqtt itself. **Update Device Firmware** is here so that an update, which can leave a device unusable if it is interrupted, is not filed beside Turn On and Toggle:
 
 | Action | What it does |
 |---|---|
+| **Update Device Firmware** | Starts a firmware update on the device you choose, if one is waiting. To start with it installs now on a device that runs from the mains, and the next time a battery device asks for one. You can choose **Now** or **The next time the device asks** instead. It does nothing on a device with no update waiting. See [Firmware updates](firmware-updates.md). |
 | **Back Up zigbee2mqtt** | Saves zigbee2mqtt's settings and list of devices to the backup folder set in the plugin's **Configure** window, for one zigbee2mqtt or all of them. Run it from a schedule once a week, say. See [Settings](settings.md). |
 | **Report Zigbee Network Map** | Writes the network map report to the log — see [The plugin menu](plugin-menu.md). |
 | **Check zigbee2mqtt for Missing Routers** | Asks zigbee2mqtt whether any router it knows about has stopped answering, and writes the answer to the log and the coordinator device. |
@@ -52,6 +52,8 @@ These are under the plugin's own name, not **Device Actions**, because they act 
 A Zigbee scene is kept in the lights themselves, so recalling one is a single message and every light changes at once, however many are in the group. To make one, set the lights how you want them, then run **Store Zigbee Scene** once — from an action group, say. After that, **Recall Zigbee Scene** brings it back from a schedule, a trigger or a control page.
 
 The scenes listed are the ones zigbee2mqtt says are stored, so a new one appears a moment after you store it. A group device's **Scenes** state lists them too.
+
+**A new scene** takes the lowest number not in use. If you give it the name of a scene already stored, that scene is replaced instead, so an action group that stores **Evening** keeps one Evening however often it runs. With no name, each run makes another scene, until the lights have no room for more. Until zigbee2mqtt has sent its list of scenes, in the first moments after the plugin starts, say, the plugin cannot tell which number is free, so it stores nothing and says so in the Event Log. Replacing a scene you choose from the list works at any time.
 
 ### Publish Custom Payload
 

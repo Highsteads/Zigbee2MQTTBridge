@@ -619,10 +619,15 @@ class LinkHealthMixin:
     _REFRESH_TYPES_WITHOUT_POWER_SOURCE = ("z2mLight", "z2mRelay", "z2mCover")
 
     # Types asked when the plugin starts whatever their power source: a lock
-    # and a radiator valve run on cells but listen for commands, and were
-    # always asked at start. (After a reconnect they follow the mains rule,
-    # as they have since v2.18.0.)
-    _REFRESH_TYPES_ASKED_AT_START = ("z2mLock", "z2mThermostat")
+    # and a radiator valve run on cells but listen for commands, and a light,
+    # switch or blind listens too, whatever zigbee2mqtt calls its supply (a
+    # no-neutral switch module reports "Battery", an LED controller "DC
+    # Source"). All were asked at start before 2.20.10, and one switched while
+    # the plugin was stopped kept its old on/off state until it next reported
+    # (P4 audit, N1). After a reconnect they follow the mains rule, as they
+    # have since v2.18.0.
+    _REFRESH_TYPES_ASKED_AT_START = ("z2mLock", "z2mThermostat",
+                                     "z2mLight", "z2mRelay", "z2mCover")
 
     def _book_state_request(self, dev, fname, prefix, at_start=False):
         """Book the automatic status request for one device, if it can answer
@@ -650,7 +655,15 @@ class LinkHealthMixin:
                 return False
         elif type_id not in self._REFRESH_TYPES_WITHOUT_POWER_SOURCE:
             return False
-        if not self._get_payload(type_id, props):
+        if at_start and self._readable_keys(props) is None:
+            # Devices start before the device list arrives, so nothing is
+            # known to be readable yet. The request is booked by the rules
+            # above and judged when it fires, by when the list has usually
+            # arrived (P4 audit, N2). If it still has not, _request_state
+            # falls back as before: a switch, blind or lock is asked for its
+            # state, anything else is not asked.
+            pass
+        elif not self._get_payload(type_id, props):
             return False
         self._schedule_state_request(dev.id, fname, type_id, prefix, dev_props=props)
         return True
@@ -692,6 +705,8 @@ class LinkHealthMixin:
     def _refresh_bridge_devices(self, prefix):
         if self._refresh_due.pop(prefix, None) is None:
             return
+        # Its group publishes from before may be out of date (finding 26).
+        self._forget_group_publishes(prefix)
         asked = self._refresh_after_connect([prefix])
         if asked:
             log_activity(self, f"Asking {asked} mains device(s) on '{prefix}' for "

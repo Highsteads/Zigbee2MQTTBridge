@@ -347,6 +347,8 @@ def test_a_later_failure_fires_again(plugin, make_device, monkeypatch):
 def test_the_update_request_carries_a_transaction(plugin, make_device, monkeypatch):
     dev = _ota_light(plugin, make_device, 2153)
     dev.states["updateState"] = "available"
+    dev.states["updateInstalledVersion"] = "1"
+    dev.states["updateLatestVersion"] = "2"
     plugin.bridge_devices["0xota9"] = {"definition": {"supports_ota": True}}
     out = _published(plugin, monkeypatch)
     plugin._start_firmware_update(dev)

@@ -49,7 +49,21 @@ STATE_UPDATING  = "updating"
 STATE_SCHEDULED = "scheduled"
 WHEN_NOW  = "now"
 WHEN_NEXT = "next"
+# The default for a new action or the menu (deep review 07-12-2026, finding
+# 155, design point 19): now for a device zigbee2mqtt says runs on mains, the
+# next time it asks for anything else, which a sleeping battery device needs.
+# An action saved before this has "now" or "next" stored and keeps it.
+WHEN_AUTO = "auto"
 RELEASE_NOTES_SHOWN = 300     # characters of release notes put in the log
+
+# A request zigbee2mqtt has not yet acted on is not sent again for this long
+# (finding 91): a repeat in that window is refused by zigbee2mqtt as "already
+# in progress", which used to read as a failed update. A change in the
+# device's Firmware State, or a refusal, ends the wait at once.
+OTA_REQUEST_HOLD = 10 * 60
+# A stop that was asked for marks the end of the update it was asked about,
+# and no later one (finding 92).
+OTA_ABORT_HOLD = 15 * 60
 
 
 
@@ -89,12 +103,23 @@ class OtaMixin:
             return
 
         previous = dev.states.get("updateState")
+        was_waiting = str(dev.states.get("updateAvailable", "")).lower() == "true"
+        if state != previous:
+            # The device has moved on from whatever was asked, so a new
+            # request is not a repeat (finding 91).
+            self._ota_requested.pop(dev.id, None)
         notes = str(update.get("latest_release_notes") or "").strip()
         if notes:
             self._release_notes[dev.id] = notes
+        # A device that reports no version cannot take an update from
+        # zigbee2mqtt (v2.20.6), so nothing is waiting for it, whatever its
+        # state says (finding 93).
+        unknown = _versions_unknown(update.get("installed_version"),
+                                    update.get("latest_version"))
         updates = [
             ("updateState", state),
-            ("updateAvailable", state in (STATE_AVAILABLE, STATE_SCHEDULED)),
+            ("updateAvailable",
+             state in (STATE_AVAILABLE, STATE_SCHEDULED) and not unknown),
         ]
         for key, prop in (("updateInstalledVersion", "installed_version"),
                           ("updateLatestVersion", "latest_version")):
@@ -118,11 +143,12 @@ class OtaMixin:
         # A device that reports no version at all (installed and latest both
         # missing) cannot take an update from z2m: on 10-Oct-2026 a sensor with
         # no OTA cluster said "available (installed None, latest None)" after a
-        # re-interview, and the update then failed (v2.20.6). Say nothing.
-        if (state == STATE_AVAILABLE and previous != STATE_AVAILABLE
-                and previous not in (STATE_UPDATING, STATE_SCHEDULED)
-                and not _versions_unknown(update.get("installed_version"),
-                                          update.get("latest_version"))):
+        # re-interview, and the update then failed (v2.20.6). Say nothing,
+        # and keep Firmware Update Available clear, so the versions arriving
+        # later are news (finding 93).
+        if (state == STATE_AVAILABLE and not unknown
+                and not (previous == STATE_AVAILABLE and was_waiting)
+                and previous not in (STATE_UPDATING, STATE_SCHEDULED)):
             log(f"{dev.name}: a firmware update is available "
                 f"(installed {update.get('installed_version')}, "
                 f"latest {update.get('latest_version')})")
@@ -130,7 +156,7 @@ class OtaMixin:
                 short = " ".join(notes.split())
                 if len(short) > RELEASE_NOTES_SHOWN:
                     short = short[:RELEASE_NOTES_SHOWN].rstrip() + "..."
-                log(f"{dev.name}: release notes — {short}")
+                log(f"{dev.name}: release notes: {short}")
             self._fire_event("otaUpdateAvailable", self._device_prefix(dev), dev.name)
 
         if previous == STATE_SCHEDULED and state == STATE_UPDATING:
@@ -146,9 +172,13 @@ class OtaMixin:
         # is the state leaving `updating` that says it came back.
         if previous == STATE_UPDATING and state != STATE_UPDATING:
             now_version = update.get("installed_version")
-            if dev.id in self._ota_aborting:
+            asked = self._ota_aborting.pop(dev.id, None)
+            if (asked is not None and state != STATE_IDLE
+                    and time.monotonic() - asked < OTA_ABORT_HOLD):
                 # We asked for it to stop: a stop, not a failure (v2.16.0).
-                self._ota_aborting.discard(dev.id)
+                # Reaching idle means it finished before the stop arrived, so
+                # that is still a finished update, and a stop asked for long
+                # ago says nothing about this one (finding 92).
                 log(f"{dev.name}: firmware update stopped, as asked. The device "
                     f"is still on version {now_version if now_version is not None else 'unknown'}.")
                 return
@@ -225,7 +255,12 @@ class OtaMixin:
                 continue
             if not self._ota_supported(dev):
                 continue
-            rows.append((dev.states.get("updateState") or "unknown", dev.name,
+            state = dev.states.get("updateState") or "unknown"
+            if state == STATE_AVAILABLE and not self._update_waiting(dev):
+                # Nothing it can take (finding 93): the picker leaves it out
+                # and the action refuses it, so the report must not offer it.
+                state = "no firmware version reported, so it cannot be updated"
+            rows.append((state, dev.name,
                          dev.states.get("updateInstalledVersion") or "?",
                          dev.states.get("updateLatestVersion") or "?",
                          self._release_notes.get(dev.id, "")))
@@ -249,9 +284,9 @@ class OtaMixin:
             return
         log("  To install one: Plugins -> Zigbee2MQTT Bridge -> Update Device "
             "Firmware... and pick it from the list. Do it when the device can "
-            "be busy for a few minutes — an interrupted update can leave it "
-            "unusable. For a battery device, choose to install it the next "
-            "time the device asks.")
+            "be busy for a few minutes, as an interrupted update can leave it "
+            "unusable. A battery device installs it the next time it asks, "
+            "unless you choose otherwise.")
 
     # ── Starting an update, only ever on request ─────────────────────────────
 
@@ -262,6 +297,7 @@ class OtaMixin:
         if dev is None:
             log("Update Device Firmware: no device given", level="ERROR")
             return
+        # An action saved before 2.16.0 has no "when", and it always meant now.
         self._start_firmware_update(dev, when=action.props.get("when", WHEN_NOW))
 
     def list_devices_with_updates(self, filter="", valuesDict=None, typeId="",
@@ -276,8 +312,7 @@ class OtaMixin:
         for dev in indigo.devices.iter(self.pluginId):
             if dev.states.get("updateState") != STATE_AVAILABLE:
                 continue
-            if _versions_unknown(dev.states.get("updateInstalledVersion"),
-                                 dev.states.get("updateLatestVersion")):
+            if not self._update_waiting(dev):
                 continue        # nothing it can take: see _process_update_object
             installed = dev.states.get("updateInstalledVersion") or "?"
             latest    = dev.states.get("updateLatestVersion") or "?"
@@ -305,7 +340,7 @@ class OtaMixin:
         except (ValueError, KeyError):
             log(f"Could not find the chosen device ({chosen!r}).", level="ERROR")
             return True
-        self._start_firmware_update(dev, when=(valuesDict or {}).get("when", WHEN_NOW))
+        self._start_firmware_update(dev, when=(valuesDict or {}).get("when", WHEN_AUTO))
         return True
 
     # ── Cancelling (v2.16.0) ─────────────────────────────────────────────────
@@ -327,7 +362,7 @@ class OtaMixin:
             return
         if self._publish(f"{prefix}/bridge/request/device/ota_update/update/abort",
                          {"id": ieee, "transaction": ieee}):
-            self._ota_aborting.add(dev.id)
+            self._ota_aborting[dev.id] = time.monotonic()
             log(f"{dev.name}: asked zigbee2mqtt to stop the firmware update. The "
                 f"device stays on its old firmware.")
 
@@ -388,25 +423,69 @@ class OtaMixin:
                 level="WARNING")
             return
         if state != STATE_AVAILABLE:
-            log(f"{dev.name}: no update is available (state is {state or 'unknown'}) "
-                f"— run Check for Firmware Updates first", level="WARNING")
+            log(f"{dev.name}: no update is available (state is {state or 'unknown'}). "
+                f"Run Check for Firmware Updates first.", level="WARNING")
             return
+        if not self._update_waiting(dev):
+            # The 2.20.6 picker rule, for the action as well (findings 93, 129).
+            log(f"{dev.name}: zigbee2mqtt reports no firmware version for this "
+                f"device, so it cannot take an update and nothing was sent.",
+                level="WARNING")
+            return
+        asked = self._ota_requested.get(dev.id)
+        if asked is not None and time.monotonic() - asked < OTA_REQUEST_HOLD:
+            minutes = max(1, round((time.monotonic() - asked) / 60))
+            log(f"{dev.name}: a firmware update was already asked for {minutes} "
+                f"minute{'s' if minutes != 1 else ''} ago and zigbee2mqtt has not "
+                f"started it yet, so this request was not sent. Watch the "
+                f"device's Firmware State, or try again in ten minutes.",
+                level="WARNING")
+            return
+        # A stop asked for earlier belongs to an earlier update (finding 92).
+        self._ota_aborting.pop(dev.id, None)
+        when, why = self._when_to_install(dev, when)
         prefix = self._device_prefix(dev)
-        if str(when or WHEN_NOW) == WHEN_NEXT:
+        if when == WHEN_NEXT:
             if self._publish(f"{prefix}/bridge/request/device/ota_update/schedule",
                              {"id": ieee, "transaction": ieee}):
+                self._ota_requested[dev.id] = time.monotonic()
                 log(f"{dev.name}: asked zigbee2mqtt to install the firmware update "
-                    f"the next time the device asks for one.")
+                    f"the next time the device asks for one.{why}")
             return
         # The transaction comes back on the reply, including an error reply,
         # whose data is otherwise empty — it is how the failure is tied back
         # to this device (2.11.0).
         if self._publish(f"{prefix}/bridge/request/device/ota_update/update",
                          {"id": ieee, "transaction": ieee}):
+            self._ota_requested[dev.id] = time.monotonic()
             log(f"{dev.name}: firmware update started. It can take several "
-                f"minutes and the device will be unresponsive meanwhile — do "
-                f"not power it off. Watch its Update Progress state.")
+                f"minutes and the device will be unresponsive meanwhile, so do "
+                f"not power it off. Watch its Update Progress state.{why}")
 
+    @staticmethod
+    def _update_waiting(dev):
+        """False for a device that reports neither firmware version, which
+        cannot take an update from zigbee2mqtt (v2.20.6, findings 93, 129)."""
+        return not _versions_unknown(dev.states.get("updateInstalledVersion"),
+                                     dev.states.get("updateLatestVersion"))
+
+    def _when_to_install(self, dev, when):
+        """(now or next, a sentence saying why) for the Install choice.
+
+        "auto" installs now only on a device zigbee2mqtt says runs on mains.
+        A battery device is asleep when "now" is sent, so it fails, and one
+        whose power source is not known is treated the same way: scheduling
+        only means waiting until it asks (finding 155, design point 19).
+        """
+        when = str(when or WHEN_NOW).strip().lower()
+        if when == WHEN_NEXT:
+            return WHEN_NEXT, ""
+        if when != WHEN_AUTO:
+            return WHEN_NOW, ""
+        if self._is_mains_powered(dev.ownerProps):
+            return WHEN_NOW, " It runs on mains, so it installs now."
+        return WHEN_NEXT, (" It runs on a battery, or zigbee2mqtt has not said, "
+                           "so it waits until the device is awake.")
 
     @staticmethod
     def _format_firmware_version(value):
@@ -511,18 +590,25 @@ class OtaMixin:
         # started here), and its error text names the device by its
         # zigbee2mqtt name in quotes — try those in turn (2.11.0). Where none
         # of them identifies it, say nothing rather than invent a name.
-        who = data.get("id") or (payload.get("transaction") if status == "error" else None)
-        name = ""
+        # The id can be an address or a name (an update started from
+        # zigbee2mqtt's own page sends its name), and a transaction counts
+        # only when it is the address of a device the plugin has: anyone's
+        # reply lands on this topic, with their own transaction (finding 96).
+        who = str(data.get("id") or "")
+        name = who
         dev_id = None
-        if who:
-            with self.maps_lock:
+        with self.maps_lock:
+            if who:
                 dev_id = self.ieee_map.get(who)
-            name = who
-            if dev_id is not None:
-                try:
-                    name = indigo.devices[dev_id].name
-                except KeyError:
-                    pass
+                if dev_id is None:
+                    dev_id = self.friendly_name_map.get((prefix, who))
+            if dev_id is None and status == "error":
+                dev_id = self.ieee_map.get(str(payload.get("transaction") or ""))
+        if dev_id is not None:
+            try:
+                name = indigo.devices[dev_id].name
+            except KeyError:
+                dev_id = None
         if dev_id is None and status == "error":
             named = re.search(r"'([^']+)'", str(payload.get("error") or ""))
             if named:
@@ -536,22 +622,36 @@ class OtaMixin:
 
         if status == "error":
             reason = payload.get("error") or "no reason given"
+            prefix_text = f"{name}: " if name else ""
+            if (action in ("update", "schedule")
+                    and "already in progress" in str(reason).lower()):
+                # A repeat refused while the first request is still going:
+                # that one carries on, so nothing has failed (finding 91).
+                log(f"{prefix_text}zigbee2mqtt says a firmware update is already "
+                    f"in progress, so it carries on with that one.")
+                return
             # The demotion applies to a CHECK only. Asking a sleeping sensor
             # whether it has an update and getting no answer is routine; an
             # UPDATE you deliberately started failing is not, whatever the
             # reason given.
             expected = action == "check" and any(
                 token in str(reason).lower() for token in self._EXPECTED_OTA_FAILURES)
-            prefix_text = f"{name}: " if name else ""
             what = {"schedule": "scheduling the update",
                     "unschedule": "cancelling the scheduled update",
                     "update/abort": "stopping the update"}.get(action, f"firmware {action}")
-            log(f"{prefix_text}{what} did not complete — {reason}",
+            log(f"{prefix_text}{what} did not complete: {reason}",
                 level="INFO" if expected else "ERROR")
-            if action == "update/abort" and dev_id is not None:
-                self._ota_aborting.discard(dev_id)
-            if action == "update":
-                self._announce_update_failed(prefix, name or "unknown", dev_id=dev_id)
+            if dev_id is not None:
+                if action in ("update", "schedule"):
+                    # Refused, so asking again is not a repeat (finding 91).
+                    self._ota_requested.pop(dev_id, None)
+                if action == "update/abort":
+                    self._ota_aborting.pop(dev_id, None)
+                if action == "update":
+                    # Only for a device the reply is tied to: an update the
+                    # plugin cannot place is told by its state, if it is ours
+                    # (finding 96).
+                    self._announce_update_failed(prefix, name, dev_id=dev_id)
             return
         if action == "schedule":
             log(f"{name or 'The device'}: firmware update scheduled. It installs "

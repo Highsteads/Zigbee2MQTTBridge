@@ -378,6 +378,12 @@ class MqttMixin:
         offline is still passed on, since zigbee2mqtt may yet reach it, but the
         Event Log says once per device per outage that it may not arrive, and
         each 'sent' line says why (deep review 07-12-2026, findings 54, 135)."""
+        if dev is not None and dev.id in getattr(self, "_groups_gone", {}):
+            # Its name may be a device's now, which this would switch
+            # (finding 27).
+            log(f"{dev.name}: zigbee2mqtt no longer has this group, so {verb} "
+                f"was not sent.", level="WARNING")
+            return False
         result = getattr(self, "_publish_result", None)
         if result is not None:
             result.rc = None   # a refusal left from an earlier publish is not this one's

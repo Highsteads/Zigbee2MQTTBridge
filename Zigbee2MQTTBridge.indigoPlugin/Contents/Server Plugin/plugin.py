@@ -5,9 +5,9 @@
 #              Auto-discovers all device types (lights, relays, sensors, covers) from
 #              the zigbee2mqtt bridge and creates matching Indigo devices in a
 #              "Zigbee2MQTT" device folder via Plugins > Discover & Create Devices.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10); Claude Fable 5.2 (2.20.3)
-# Date:        07-12-2026 20:08
-# Version:     2.20.10
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11); Claude Fable 5.2 (2.20.3)
+# Date:        07-12-2026 21:10
+# Version:     2.20.11
 #
 # Release history: docs/changelog.md in the repository.
 
@@ -224,6 +224,11 @@ class Plugin(
         # state at the first announce, so a restart keeps the list. Only the
         # message thread touches it.
         self._recent_announces = {}  # type: dict[str, list]
+        # (prefix, device name) -> (epoch, onBefore) of the first announce of
+        # that device's latest burst, kept apart from the ten-entry list,
+        # which a busy minute can push it out of (P4 audit, N4). Only the
+        # message thread touches it.
+        self._announce_bursts = {}  # type: dict[tuple, tuple]
         # dev id -> when an offline or bridge-down error was last lifted. An
         # announce just after it finds an on/off from before the outage.
         self._error_lifted_at = {}  # type: dict[int, float]
@@ -260,7 +265,24 @@ class Plugin(
         # v2.16.0: release notes zigbee2mqtt sent for a device's waiting
         # update, and the devices whose running update we asked to stop.
         self._release_notes = {}
-        self._ota_aborting  = set()
+        # dev id -> monotonic time a stop was asked for (findings 92), and a
+        # request zigbee2mqtt has not yet acted on (91).
+        self._ota_aborting  = {}  # type: dict[int, float]
+        self._ota_requested = {}  # type: dict[int, float]
+        # Managed settings (deep review 07-12-2026): (dev id, setting) -> the
+        # record of a drifted setting's sends (findings 28 and 44), and the
+        # (dev id, setting) pins already named as never acted on (29, 154).
+        # Guarded by maps_lock.
+        self._drift_tries   = {}  # type: dict[tuple, dict]
+        self._setting_notes = set()  # type: set[tuple]
+        # Groups and scenes (deep review 07-12-2026), all guarded by
+        # maps_lock: group dev id -> the connection on which zigbee2mqtt last
+        # published its state live (finding 26); group dev id -> prefix, for
+        # a group zigbee2mqtt no longer lists (27); dev id -> {scene id:
+        # (monotonic time, name)} for scenes just stored (89).
+        self._group_live_conn = {}  # type: dict[int, int]
+        self._groups_gone     = {}  # type: dict[int, str]
+        self._scenes_pending  = {}  # type: dict[int, dict]
         # Per instance, not the class-level dict OtaMixin declares: a class
         # dict is shared by every Plugin made in one process, so in the tests
         # one test's "finished" silenced the next for five minutes (v2.16.0).
@@ -311,6 +333,10 @@ class Plugin(
         # (prefix, friendly_name) -> when this plugin asked Indigo to create
         # the device, so its first start can label its readings (79, 123).
         self._new_devices = {}
+        # (dev id, state key) of the readings a report has written since the
+        # plugin started: never labelled 'Not reported yet' at a comm restart
+        # (P4 audit, N5). Guarded by maps_lock.
+        self._readings_heard = set()  # type: set[tuple]
 
         # Serialises pluginProps read-modify-write cycles (dict(dev.pluginProps)
         # -> mutate -> replacePluginPropsOnServer) between the MQTT consumer

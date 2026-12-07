@@ -12,7 +12,7 @@
 # Date:        07-12-2026
 
 import pytest
-from indigo_stub import FakeDevice, declared_state_types
+from indigo_stub import FakeDevice, declared_list_options, declared_state_types
 
 HOUSE = "zigbee2mqtt"
 
@@ -73,6 +73,53 @@ def test_a_float_state_takes_a_whole_number(make_device):
     dev = make_device(9003, "Plug", "z2mRelay")
     dev.updateStatesOnServer([{"key": "power", "value": 12}])
     assert dev.dropped_batches == [] and dev.states["power"] == 12
+
+
+@pytest.mark.expects_dropped_batch
+@pytest.mark.parametrize("value", ["sideways", "Single", 1, None])
+def test_a_list_state_takes_only_one_of_its_options(make_device, value):
+    """P4 audit, N7: real Indigo refuses a List value that is not one of the
+    state's options (an invalid enumeration value)."""
+    dev = make_device(9004, "Remote", "z2mButton", states={"lastAction": "single"})
+    dev.updateStatesOnServer([{"key": "lastAction", "value": value},
+                              {"key": "pressCount", "value": 3}])
+    assert dev.states == {"lastAction": "single"}
+    assert dev.dropped_batches[0][1][0] == "lastAction"
+
+
+def test_a_list_option_is_written(make_device):
+    dev = make_device(9005, "Remote", "z2mButton")
+    assert "double" in declared_list_options("z2mButton")["lastAction"]
+    dev.updateStatesOnServer([{"key": "lastAction", "value": "double",
+                               "uiValue": "double"}])
+    assert dev.dropped_batches == [] and dev.states["lastAction"] == "double"
+
+
+@pytest.mark.expects_dropped_batch
+@pytest.mark.parametrize("key, value", [
+    ("setpointHeat", "21.5"), ("setpointHeat", None), ("setpointHeat", True),
+    ("temperatureInput1", "19.0"), ("setpointCool", "24"),
+    ("hvacCoolerIsOn", 0),
+])
+def test_a_thermostat_native_of_the_wrong_type_loses_the_batch(
+        make_device, key, value):
+    """P4 audit, N7: the thermostat natives are judged by the types the
+    official device class reference gives them."""
+    dev = make_device(9006, "Valve", "z2mThermostat")
+    dev.updateStatesOnServer([{"key": "battery", "value": 80},
+                              {"key": key, "value": value}])
+    assert dev.dropped_batches[0][1][0] == key
+    assert "battery" not in dev.states
+
+
+def test_a_well_typed_thermostat_batch_is_written(make_device):
+    dev = make_device(9007, "Valve", "z2mThermostat",
+                      pluginProps={"ShowCoolHeatEquipmentStateUI": True})
+    dev.updateStatesOnServer([{"key": "setpointHeat", "value": 21.5},
+                              {"key": "temperatureInput1", "value": 19},
+                              {"key": "hvacHeaterIsOn", "value": True}])
+    assert dev.dropped_batches == []
+    assert dev.states["setpointHeat"] == 21.5
 
 
 @pytest.mark.expects_dropped_batch

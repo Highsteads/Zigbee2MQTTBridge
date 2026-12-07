@@ -75,8 +75,9 @@ def test_a_new_scene_takes_the_lowest_free_number(plugin, make_device, make_acti
     out = _published(plugin, monkeypatch)
     plugin.action_store_scene(make_action(props={"scene": "new", "sceneName": "Film"}), dev)
     plugin.action_store_scene(make_action(props={"scene": "new", "sceneName": ""}), dev)
+    # 2 was just stored, so the second takes the next free number (finding 89).
     assert out == [(f"{PREFIX}/Lounge Lamps/set", {"scene_store": {"ID": 2, "name": "Film"}}),
-                   (f"{PREFIX}/Lounge Lamps/set", {"scene_store": {"ID": 2, "name": "Scene 2"}})]
+                   (f"{PREFIX}/Lounge Lamps/set", {"scene_store": {"ID": 4, "name": "Scene 4"}})]
 
 
 def test_overwriting_keeps_the_name_unless_given_one(plugin, make_device, make_action,

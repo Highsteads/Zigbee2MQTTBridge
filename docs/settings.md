@@ -68,7 +68,7 @@ Open these by double-clicking a Zigbee device in Indigo. The plugin fills most o
 
 | Setting | What it does |
 |---|---|
-| **Friendly Name** | The device's name in zigbee2mqtt. It must match exactly, because that is how the plugin finds the device's messages. The plugin fills it in, and changes it by itself if you rename the device in zigbee2mqtt. If you type a new name here that no zigbee2mqtt has, the window says so and does not save. |
+| **Friendly Name** | The device's name in zigbee2mqtt. It must match exactly, because that is how the plugin finds the device's messages. The plugin fills it in, and changes it by itself if you rename the device in zigbee2mqtt. If you type a new name here that the device's own zigbee2mqtt does not have, the window says so and does not save. A device you make by hand listens to the zigbee2mqtt named in **Topic Prefix**, so add a device from the second one with **Discover & Create Devices**. |
 | **IEEE Address** | The device's permanent identity number, which it was made with. It cannot be changed. |
 | **Vendor**, **Model** | The make and model zigbee2mqtt reports. |
 | **Capabilities** | A summary of what the plugin found the device can do. |
@@ -77,9 +77,11 @@ Open these by double-clicking a Zigbee device in Indigo. The plugin fills most o
 
 Some devices have a **Device Settings** section at the bottom. It lists the settings that particular device keeps in its own memory and can report back — sensitivity, delays, how often it reports, and so on — with the allowed range for a number and, where the device has reported it, what it is set to now.
 
-- Choose a value, or type one for a number, and click **Save**. The plugin sends it to the device, unless the device already has it.
-- From then on, if the device ever reports something different — after a battery change, say — the plugin writes a warning to the Event Log and sends your value again.
-- Leave a setting on **-- not managed --**, or blank, and the plugin leaves it alone. That is how every setting starts.
+- Choose a value, or type one for a number, and click **Save**. The plugin sends it to the device, unless the device already has it. A number must be in the range shown and, where the device counts in steps, such as **Range 0 to 10 in steps of 0.5**, on one of them.
+- From then on, if the device ever reports something different, after a battery change, say, the plugin writes a warning to the Event Log and sends your value again. It sends it at most once every half hour for each setting. If the device still reports something else after three tries, the plugin stops, says so in the Event Log, and leaves the setting alone until you save the device's window again or the plugin restarts. Only a fresh report from the device counts, not an old one the broker passes on when the plugin connects.
+- Leave a setting on **-- not managed --**, or blank, and the plugin leaves it alone. That is how every setting starts. To stop the plugin managing a setting you set before, set it back to **-- not managed --**, or empty the box, and click **Save**.
+- The things you switch from Indigo, such as on and off, brightness, white temperature, a blind's position or a valve's setpoint, are not listed. The plugin would put them back every time you used them.
+- A setting saved under the name an older version of the plugin used, or one of those controls saved before they were left out, is named once in the Event Log, and saving the device's window removes it.
 - A setting that belongs to a group shows the group's name first, such as **Color options: Execute if off**.
 - Some number settings also have named choices, listed under the field. A Hue bulb's **Color temp startup**, for one, takes **warm** or **previous**, and **previous** brings the bulb back at the colour it had before the power went off. Type the name or the number.
 

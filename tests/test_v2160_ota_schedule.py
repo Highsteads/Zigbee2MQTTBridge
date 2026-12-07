@@ -12,6 +12,8 @@ the transaction echoed; the device's `update` object gains state "scheduled"
 and carries latest_release_notes. A failed scheduled attempt returns to
 "scheduled"; an abort returns to "available"."""
 
+import pytest
+
 import indigo  # stub
 from indigo_stub import FakeTrigger
 
@@ -23,7 +25,8 @@ def _dev(plugin, make_device, state="available", dev_id=2601):
     dev = make_device(dev_id, "Porch Sensor", "z2mContactSensor",
                       pluginProps={"friendly_name": "Porch", "ieee_address": "0xpor",
                                    "mqtt_prefix": PREFIX},
-                      states={"updateState": state})
+                      states={"updateState": state, "updateInstalledVersion": "1",
+                              "updateLatestVersion": "2"})
     plugin.bridge_devices["0xpor"] = {"ieee_address": "0xpor", "friendly_name": "Porch",
                                       "_mqtt_prefix": PREFIX,
                                       "definition": {"supports_ota": True, "exposes": []}}
@@ -51,13 +54,16 @@ def _events(plugin):
 
 # ── scheduling ───────────────────────────────────────────────────────────────
 
+@pytest.mark.parametrize("route", ["action", "menu"])
 def test_next_time_schedules_instead_of_updating(plugin, make_device, make_action,
-                                                 monkeypatch):
+                                                 monkeypatch, route):
     dev = _dev(plugin, make_device)
     out = _published(plugin, monkeypatch)
-    plugin.action_update_firmware(make_action(props={"when": "next"}), dev)
-    plugin.menu_update_firmware({"targetDevice": str(dev.id), "when": "next"})
-    assert out == [(f"{OTA}/schedule", {"id": "0xpor", "transaction": "0xpor"})] * 2
+    if route == "action":
+        plugin.action_update_firmware(make_action(props={"when": "next"}), dev)
+    else:
+        plugin.menu_update_firmware({"targetDevice": str(dev.id), "when": "next"})
+    assert out == [(f"{OTA}/schedule", {"id": "0xpor", "transaction": "0xpor"})]
 
 
 def test_an_action_saved_before_the_choice_still_updates_now(plugin, make_device,

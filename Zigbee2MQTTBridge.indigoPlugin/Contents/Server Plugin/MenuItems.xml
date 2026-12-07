@@ -57,9 +57,10 @@
                 <Label>Device:</Label>
                 <List class="self" method="list_devices_with_updates" dynamicReload="true"/>
             </Field>
-            <Field id="when" type="menu" defaultValue="now">
+            <Field id="when" type="menu" defaultValue="auto">
                 <Label>Install:</Label>
                 <List>
+                    <Option value="auto">Now for a mains device, the next time it asks for a battery device</Option>
                     <Option value="now">Now</Option>
                     <Option value="next">The next time the device asks (best for battery devices)</Option>
                 </List>
