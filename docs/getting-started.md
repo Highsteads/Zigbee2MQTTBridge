@@ -42,9 +42,9 @@ Give the plugin a few seconds to connect and fetch zigbee2mqtt's list of devices
 
 Then choose **Plugins → Zigbee2MQTT Bridge → Discover & Create Devices**.
 
-The plugin makes an Indigo device for every Zigbee device that does not have one yet, names each one the same as in zigbee2mqtt, and puts them all in a **Zigbee2MQTT** folder in Indigo's device list. The Event Log lists each device it creates and finishes with a count, such as **Discover & Create complete: 52 created, 0 already existed**.
+The plugin makes an Indigo device for every Zigbee device that does not have one yet, names each one the same as in zigbee2mqtt, and puts them all in a **Zigbee2MQTT** folder in Indigo's device list. You can rename that folder afterwards and the plugin goes on using it. If Indigo already has a device of the same name, as can happen with a second zigbee2mqtt, the new one gets the name of its zigbee2mqtt after it in brackets, and you can rename it as you like. The Event Log lists each device it creates and finishes with a count, such as **Discover & Create complete: 52 created, 0 already existed**.
 
-You can run it again at any time — it never makes a second copy of a device.
+You can run it again at any time — it never makes a second copy of a device. A Zigbee device that already has an Indigo device is left alone even if its name in zigbee2mqtt has changed, and the Event Log names the Indigo device that has it.
 
 ## 4. Add a device for zigbee2mqtt itself (optional)
 

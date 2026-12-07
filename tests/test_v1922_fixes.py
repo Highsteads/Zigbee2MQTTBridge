@@ -269,18 +269,17 @@ def test_device_start_comm_happy_path(plugin, make_device, monkeypatch):
     monkeypatch.setattr(plugin, "_schedule_state_request",
                         lambda dev_id, fname, type_id, prefix, dev_props=None:
                         scheduled.append((dev_id, fname, type_id, prefix)))
-    dev = make_device(220, "Lounge Contact", "z2mContactSensor",
-                      pluginProps={"friendly_name": "Lounge Contact",
+    dev = make_device(220, "Lounge Plug", "z2mRelay",
+                      pluginProps={"friendly_name": "Lounge Plug",
                                    "ieee_address": "0xcc1",
-                                   "has_battery": True})
+                                   "has_power": True})
     plugin.deviceStartComm(dev)
-    assert plugin.friendly_name_map[("zigbee2mqtt", "Lounge Contact")] == dev.id
+    assert plugin.friendly_name_map[("zigbee2mqtt", "Lounge Plug")] == dev.id
     assert plugin.ieee_map["0xcc1"] == dev.id
-    assert scheduled == [(dev.id, "Lounge Contact", "z2mContactSensor",
-                          "zigbee2mqtt")]
-    # _ensure_device_states seeded the universal + gated states
+    assert scheduled == [(dev.id, "Lounge Plug", "z2mRelay", "zigbee2mqtt")]
+    # _ensure_device_states seeded the book-keeping states, and no reading
     assert "availability" in dev.states
-    assert "battery" in dev.states
+    assert "power" not in dev.states
 
 
 def test_device_start_comm_no_friendly_name_skips(plugin, make_device,
@@ -343,9 +342,8 @@ def test_ensure_states_gates_on_capabilities(plugin, make_device):
                                    "has_temperature": False})
     plugin._ensure_device_states(dev)
     seeded = set(dev.states.keys())
-    assert {"smoke", "battery", "availability", "linkQuality"} <= seeded
-    assert "temperature" not in seeded, "ungated states must stay hidden"
-    assert dev.states["smoke"] is False
+    assert seeded == {"availability", "linkQuality"}, (
+        "only book-keeping states are seeded: a reading is never invented")
 
 
 def test_ensure_states_does_not_overwrite_existing(plugin, make_device):

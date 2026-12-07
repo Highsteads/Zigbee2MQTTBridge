@@ -59,6 +59,22 @@ def _isolate_device_registry():
         indigo.device.groups.clear()
 
 
+@pytest.fixture(autouse=True)
+def _batches_are_whole_or_nothing(request, monkeypatch):
+    """Every test runs with the stub refusing a batch of state writes that
+    holds a value of the wrong type for its state, as real Indigo does (P3
+    audit, N4). A test that drops one fails, unless it is marked
+    ``expects_dropped_batch`` and asserts on the drop itself."""
+    from indigo_stub import FakeDevice
+    monkeypatch.setattr(FakeDevice, "typed_batches", True)
+    monkeypatch.setattr(FakeDevice, "all_dropped_batches", [])
+    yield
+    dropped = list(FakeDevice.all_dropped_batches)
+    if dropped and not request.node.get_closest_marker("expects_dropped_batch"):
+        pytest.fail("real Indigo would have refused a whole batch of state "
+                    f"writes: {dropped}")
+
+
 @pytest.fixture
 def plugin_mod():
     """The imported plugin module — for tests of module-level helpers."""

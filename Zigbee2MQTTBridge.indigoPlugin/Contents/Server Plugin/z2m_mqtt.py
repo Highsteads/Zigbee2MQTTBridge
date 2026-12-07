@@ -482,8 +482,16 @@ class MqttMixin:
         sensor, repeater or button is asked for "state" only when its expose
         shows one zigbee2mqtt can read, so a plugin start reads nothing new
         from a sensor and no longer asks one for a 'state' it does not have
-        (finding 74). Before the device list arrives, the payloads are as
-        they always were.
+        (finding 74); while the device list has not arrived, nothing is
+        known to be readable, so it is not asked at all (finding 80).
+
+        A switch, a blind and a lock follow the rule the user's own status
+        request does (P2 audit, N4): a switch is asked for its own key
+        (state_<channel> on a multi-channel switch with no plain state), a
+        lock for the key its expose names, a blind for its state or, where
+        that cannot be read, its position. One whose expose shows nothing
+        zigbee2mqtt can read under that key is not asked. Before the device
+        list arrives they are asked for "state", as they always were.
         """
         if device_type_id == "z2mThermostat":
             sp_key = (dev_props or {}).get("setpoint_key") or "current_heating_setpoint"
@@ -500,10 +508,21 @@ class MqttMixin:
         if device_type_id == "z2mLight":
             return {"state": "", "brightness": "", "color_temp": "", "color": "",
                     "color_mode": ""}
-        if device_type_id in ("z2mRelay", "z2mCover", "z2mLock"):
-            return {"state": ""}
         readable = self._readable_keys(dev_props or {})
-        if readable is not None and "state" not in readable:
+        if device_type_id in ("z2mRelay", "z2mCover", "z2mLock"):
+            if device_type_id == "z2mRelay":
+                wanted = (self._relay_state_key_for(dev_props),)
+            elif device_type_id == "z2mLock":
+                wanted = (self._lock_words_for(dev_props)[0],)
+            else:
+                wanted = ("state", "position")
+            if readable is None:
+                return {wanted[0]: ""}
+            for key in wanted:
+                if key in readable:
+                    return {key: ""}
+            return None
+        if readable is None or "state" not in readable:
             return None
         return {"state": ""}
 

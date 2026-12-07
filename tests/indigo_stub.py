@@ -193,6 +193,37 @@ class PluginBase:
 
 # ── Device registry ──────────────────────────────────────────────────────────
 
+_NATIVE_STATE_TYPES = {
+    "onOffState": "Boolean", "brightnessLevel": "Integer",
+    "batteryLevel": "Integer", "curEnergyLevel": "Float",
+    "accumEnergyTotal": "Float", "hvacHeaterIsOn": "Boolean",
+    "redLevel": "Float", "greenLevel": "Float", "blueLevel": "Float",
+    "whiteTemperature": "Float",
+}
+_DECLARED_STATE_TYPES = {}
+
+
+def declared_state_types(device_type_id):
+    """{state id: 'Boolean' | 'Integer' | 'Float' | 'String' | 'List'} as
+    Devices.xml declares them for one device type. Read once."""
+    if not _DECLARED_STATE_TYPES:
+        import xml.etree.ElementTree as ET
+        from pathlib import Path
+        xml_path = (Path(__file__).resolve().parent.parent
+                    / "Zigbee2MQTTBridge.indigoPlugin" / "Contents"
+                    / "Server Plugin" / "Devices.xml")
+        for device in ET.parse(xml_path).getroot().iter("Device"):
+            types = {}
+            for state in device.iter("State"):
+                value_type = state.find("ValueType")
+                if value_type is None:
+                    continue
+                types[state.get("id")] = ((value_type.text or "").strip()
+                                          or "List")
+            _DECLARED_STATE_TYPES[device.get("id")] = types
+    return _DECLARED_STATE_TYPES.get(device_type_id, {})
+
+
 class FakeDevice:
     """Sufficient for the plugin's read paths and to capture state writes.
 
@@ -200,6 +231,8 @@ class FakeDevice:
     ``self.states`` and ``self.state_writes`` (a list of every write so order-
     sensitive tests can assert on it).
     """
+
+    all_dropped_batches = []      # every refused batch in the test, any device
 
     def __init__(self, id, name, deviceTypeId, pluginProps=None, states=None,
                  onState=False, brightness=0, sensorValue=None,
@@ -216,6 +249,7 @@ class FakeDevice:
         self.states          = states or {}
         self.state_writes    = []                         # list of (key, value, ui)
         self.batch_writes    = []                         # one (keys, clearErrorState) per updateStatesOnServer call
+        self.dropped_batches = []                         # (keys, (key, value, type)) per refused batch
         self.onState         = onState
         self.brightness      = brightness
         self.sensorValue     = sensorValue
@@ -292,6 +326,14 @@ class FakeDevice:
                 raise KeyError(f"state key '{key}' not declared on {self.name} "
                                f"(real Indigo rejects this write)")
         self.states[key]    = value
+        # A state's display text lives beside it as "<key>.ui", and only
+        # while one was given: a plain write retires the old text. Without
+        # this a 'Not reported yet' label could never be seen to go when the
+        # first real reading arrived.
+        if uiValue is not None:
+            self.states[f"{key}.ui"] = str(uiValue)
+        else:
+            self.states.pop(f"{key}.ui", None)
         self.state_writes.append((key, value, uiValue))
         if key == "onOffState":
             self.onState = bool(value)
@@ -301,7 +343,46 @@ class FakeDevice:
         if clearErrorState:
             self.errorState = ""
 
+    # Real Indigo takes a batch whole or not at all: one value whose type
+    # disagrees with the state's declared type and the server refuses the
+    # lot. Applied key by key (Woad's way, and this stub's until the P3
+    # audit, N4) a handler value of the wrong type could sink a real batch
+    # and no test would see it. With typed_batches on, such a batch is
+    # dropped and recorded in dropped_batches. conftest turns it on for
+    # every test and fails any test that dropped one it did not expect.
+    typed_batches = False
+
+    def _batch_type_fault(self, updates):
+        """(key, value, declared type) for the first value in a batch that
+        the state's declared type cannot hold, or None. Only states declared
+        in Devices.xml for this device type, and the native ones, are judged:
+        a dynamic state's type is the plugin's own to give."""
+        declared = declared_state_types(self.deviceTypeId)
+        for u in updates:
+            kind = declared.get(u["key"]) or _NATIVE_STATE_TYPES.get(u["key"])
+            if kind is None:
+                continue
+            value = u["value"]
+            if kind == "Boolean":
+                ok = isinstance(value, bool)
+            elif kind == "Integer":
+                ok = isinstance(value, int) and not isinstance(value, bool)
+            elif kind == "Float":
+                ok = (isinstance(value, (int, float))
+                      and not isinstance(value, bool))
+            else:                               # String, List
+                ok = isinstance(value, str)
+            if not ok:
+                return (u["key"], value, kind)
+        return None
+
     def updateStatesOnServer(self, updates, clearErrorState=True):
+        if self.typed_batches:
+            fault = self._batch_type_fault(updates)
+            if fault is not None:
+                self.dropped_batches.append(([u["key"] for u in updates], fault))
+                FakeDevice.all_dropped_batches.append((self.name, fault))
+                return
         self.batch_writes.append(([u["key"] for u in updates], clearErrorState))
         for u in updates:
             self.updateStateOnServer(u["key"], u["value"], u.get("uiValue"),
@@ -316,6 +397,10 @@ class FakeDevice:
         return None
 
     def stateListOrDisplayStateIdChanged(self):
+        # Counted, so a test can see that a new dynamic state was announced
+        # to the server (P3 audit, D8). A no-op that could not be observed
+        # let the call be deleted with every test still green.
+        self.state_list_refreshes = getattr(self, "state_list_refreshes", 0) + 1
         return None
 
 

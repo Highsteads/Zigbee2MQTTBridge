@@ -139,3 +139,21 @@ def test_the_illuminance_secondary_takes_the_lux_figure_when_there_is_one(
     assert secondary.states["illuminance"] == 80, "alone, illuminance is the figure"
     _send(plugin, "Loft", {"illuminance": 9999, "illuminance_lux": None})
     assert secondary.states["illuminance"] == 9999
+
+
+def test_a_device_that_is_not_split_out_is_never_owned(plugin, make_device):
+    """P3 audit N5. The claim is checked on the device pointed at: a plain
+    device that happens to carry the parent's id in primary_device_id (a copy
+    of a split-out device's props, say) is not a secondary, and must not be
+    fed or retired as one."""
+    parent = _parent(plugin, make_device, 8521, "Study", "0x00124b00dead8521")
+    plain = make_device(8522, "Study Thermometer", "z2mTemperatureSensor",
+                        pluginProps={"friendly_name": "Other",
+                                     "primary_device_id": str(parent.id)})
+    assert plugin._owns_secondary(parent, plain) is False
+
+    real = make_device(8523, "Study Temperature", "z2mTemperatureSecondary",
+                       pluginProps={"friendly_name": "Study",
+                                    "primary_device_id": str(parent.id)})
+    assert plugin._owns_secondary(parent, real) is True
+    assert plugin._owns_secondary(plain, real) is False

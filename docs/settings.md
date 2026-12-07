@@ -68,7 +68,7 @@ Open these by double-clicking a Zigbee device in Indigo. The plugin fills most o
 
 | Setting | What it does |
 |---|---|
-| **Friendly Name** | The device's name in zigbee2mqtt. It must match exactly, because that is how the plugin finds the device's messages. The plugin fills it in, and changes it by itself if you rename the device in zigbee2mqtt. |
+| **Friendly Name** | The device's name in zigbee2mqtt. It must match exactly, because that is how the plugin finds the device's messages. The plugin fills it in, and changes it by itself if you rename the device in zigbee2mqtt. If you type a new name here that no zigbee2mqtt has, the window says so and does not save. |
 | **IEEE Address** | The device's permanent identity number, which it was made with. It cannot be changed. |
 | **Vendor**, **Model** | The make and model zigbee2mqtt reports. |
 | **Capabilities** | A summary of what the plugin found the device can do. |

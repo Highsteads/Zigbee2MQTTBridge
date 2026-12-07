@@ -27,6 +27,10 @@ except ImportError:
     indigo = None
 
 
+from z2m_groups import GROUP_TYPE_IDS
+from z2m_secondary import SECONDARY_TYPE_IDS
+
+
 def log(*args, **kwargs):
     return z2m_helpers.log(*args, **kwargs)
 
@@ -490,7 +494,8 @@ class SettingsMixin:
         return "\n".join(parts)
 
     def validateDeviceConfigUi(self, valuesDict, typeId, devId):
-        """Drop the settings the user left blank before Indigo stores them.
+        """Check a retyped friendly name, and drop the settings the user left
+        blank before Indigo stores them.
 
         A generated dialog offers a field per settable expose — two dozen on an
         FP300 — and Indigo stores every one, so leaving them alone buries the
@@ -502,7 +507,61 @@ class SettingsMixin:
                     if k.startswith(SETTING_PREFIX)
                     and str(valuesDict.get(k) or "").strip() == ""]:
             del valuesDict[key]
+        problem = self._check_friendly_name(valuesDict, typeId, devId)
+        if problem:
+            errors = indigo.Dict()
+            errors["friendly_name"] = problem
+            return (False, valuesDict, errors)
         return (True, valuesDict)
+
+    def _check_friendly_name(self, valuesDict, typeId, devId):
+        """The error to show for the Friendly Name typed in a device dialog,
+        or "" (deep review 07-12-2026, finding 145).
+
+        A misspelt name, or one no bridge has, used to save without a word
+        and give a device that never updated. Checked only when the name is
+        NEW to the device (a new device, or a changed name): a device whose
+        zigbee2mqtt entry has gone or is disabled there can still have its
+        other settings saved. Any name is taken while no device list has
+        arrived, because then nothing is known. Bridges, split-out devices
+        and groups are not named this way.
+
+        A name that is found brings its address, make and model with it,
+        when it is on the bridge this device uses.
+        """
+        if (typeId == "z2mCoordinator" or typeId in SECONDARY_TYPE_IDS
+                or typeId in GROUP_TYPE_IDS or "friendly_name" not in valuesDict):
+            return ""
+        typed = str(valuesDict.get("friendly_name") or "").strip()
+        if not typed or not self.bridge_devices:
+            return ""
+        try:
+            stored_props = indigo.devices[devId].pluginProps
+        except Exception:
+            stored_props = {}
+        if typed == str(stored_props.get("friendly_name") or "").strip():
+            return ""
+        own_prefix = (str(valuesDict.get("mqtt_prefix") or "").strip()
+                      or str(stored_props.get("mqtt_prefix") or "").strip()
+                      or self._topic_prefix())
+        matches = [d for d in self.bridge_devices.values()
+                   if str(d.get("friendly_name") or "").strip() == typed]
+        if not matches:
+            return (f"zigbee2mqtt has no device called '{typed}'. Check the "
+                    f"spelling (capitals and spaces count), or run Refresh "
+                    f"Device List from MQTT if it has only just been paired.")
+        for entry in matches:
+            if entry.get("_mqtt_prefix", self._topic_prefix()) != own_prefix:
+                continue
+            definition = entry.get("definition") or {}
+            if entry.get("ieee_address"):
+                valuesDict["ieee_address"] = entry["ieee_address"]
+            if definition.get("vendor"):
+                valuesDict["vendor"] = definition["vendor"]
+            if definition.get("model"):
+                valuesDict["model"] = definition["model"]
+            break
+        return ""
 
     def closedDeviceConfigUi(self, valuesDict, userCancelled, typeId, devId):
         """Publish any setting the user changed, once the dialog is saved."""

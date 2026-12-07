@@ -21,8 +21,10 @@ except ImportError:
     indigo = None
 
 import json
+import time
 
 from z2m_constants import (
+    NEW_DEVICE_WINDOW, NOT_REPORTED_UI,
     _BUTTON_ACTION_VALUES, _RESERVED_STATE_NAMES, _handled_keys_for,
 )
 from z2m_helpers import _format_last_seen
@@ -45,6 +47,10 @@ def log(*args, **kwargs):
     return z2m_helpers.log(*args, **kwargs)
 
 
+def log_activity(*args, **kwargs):
+    return z2m_helpers.log_activity(*args, **kwargs)
+
+
 class DeviceStatesMixin:
     """See the file header above."""
 
@@ -62,10 +68,17 @@ class DeviceStatesMixin:
     # Value = safe initial value (correct Python type for the ValueType)
     # Native states (onOffState, brightnessLevel, sensorValue) are NOT listed —
     # Indigo owns those and they're always present.
+    #
+    # BOOK-KEEPING states only (deep review 07-12-2026, findings 79, 86, 87,
+    # 123, 153, 163). What a device MEASURES is in _READING_STATES below and
+    # is never seeded: a seeded 0 for a battery, a temperature or a meter
+    # reads as a flat cell, a frozen room or an idle plug, and the plugin's
+    # own readers took it for one. lastAction and lastButton are not seeded
+    # either: the first is a List, which holds no "" option and registers
+    # itself, and the second is an Integer that was being handed "".
     _DEVICE_STATE_DEFAULTS = {
         "z2mLight": [
             ("colorMode",    ""),
-            ("colorTemp",    0),
             ("availability", ""),
             ("linkQuality",  0),
         ],
@@ -84,81 +97,46 @@ class DeviceStatesMixin:
             ("scenes",       ""),
         ],
         "z2mRelay": [
-            ("power",        0.0),
-            ("energy",       0.0),
             ("availability", ""),
             ("linkQuality",  0),
         ],
         "z2mContactSensor": [
-            ("contact",      False),
-            ("battery",      0),
             ("availability", ""),
             ("linkQuality",  0),
         ],
         "z2mOccupancySensor": [
-            ("motion",       False),
-            ("occupancy",    False),
-            ("presence",     False),
-            ("illuminance",  0.0),
-            ("temperature",  0.0),
-            ("humidity",     0.0),
-            ("battery",      0),
             ("availability", ""),
             ("linkQuality",  0),
         ],
         "z2mWaterLeakSensor": [
-            ("waterLeak",    False),
-            ("temperature",  0.0),
-            ("battery",      0),
             ("availability", ""),
             ("linkQuality",  0),
         ],
         "z2mTemperatureSensor": [
-            ("temperature",  0.0),
-            ("humidity",     0.0),
-            ("pressure",     0.0),
-            ("illuminance",  0.0),
-            ("battery",      0),
             ("availability", ""),
             ("linkQuality",  0),
         ],
         "z2mCover": [
             ("coverState",   ""),
-            ("tiltAngle",    0),
             ("availability", ""),
             ("linkQuality",  0),
         ],
         "z2mButton": [
-            ("lastAction",   ""),
-            ("lastButton",   ""),
             ("pressCount",   0),
-            ("battery",      0),
             ("availability", ""),
             ("linkQuality",  0),
         ],
         "z2mLock": [
             ("lockState",    ""),
-            ("battery",      0),
             ("availability", ""),
             ("linkQuality",  0),
         ],
         "z2mThermostat": [
             ("runningState", ""),
-            ("valvePosition", 0),
-            ("battery",      0),
             ("availability", ""),
             ("linkQuality",  0),
         ],
         "z2mSensor": [
-            ("temperature",  0.0),
-            ("humidity",     0.0),
-            ("contact",      False),
-            ("motion",       False),
-            ("waterLeak",    False),
-            ("smoke",        False),
-            ("battery",      0),
-            ("pressure",     0.0),
-            ("illuminance",  0.0),
             ("availability", ""),
             ("linkQuality",  0),
         ],
@@ -180,6 +158,38 @@ class DeviceStatesMixin:
             ("logLevel",        ""),
             ("lastUpdate",      ""),
         ],
+    }
+
+    # What each device type MEASURES, with the zero of its declared type.
+    # Never written as a bare value before the device has sent one: where
+    # Indigo already holds its own zero for the state, the zero is given the
+    # display text NOT_REPORTED_UI (see _label_unreported_readings), and where
+    # the state does not exist yet it is left to appear with its first report.
+    # A number is labelled on any device, because every real write of one
+    # carries display text. A true/false reading is written without display
+    # text, so it can be labelled only on a device made a moment ago.
+    _READING_STATES = {
+        "z2mLight":             [("colorTemp", 0)],
+        "z2mRelay":             [("power", 0.0), ("energy", 0.0)],
+        "z2mContactSensor":     [("contact", False), ("battery", 0)],
+        "z2mOccupancySensor":   [("motion", False), ("occupancy", False),
+                                 ("presence", False), ("illuminance", 0.0),
+                                 ("temperature", 0.0), ("humidity", 0.0),
+                                 ("battery", 0)],
+        "z2mWaterLeakSensor":   [("waterLeak", False), ("temperature", 0.0),
+                                 ("battery", 0)],
+        "z2mTemperatureSensor": [("temperature", 0.0), ("humidity", 0.0),
+                                 ("pressure", 0.0), ("illuminance", 0.0),
+                                 ("battery", 0)],
+        "z2mCover":             [("tiltAngle", 0)],
+        "z2mButton":            [("battery", 0)],
+        "z2mLock":              [("battery", 0)],
+        "z2mThermostat":        [("battery", 0)],
+        "z2mSensor":            [("temperature", 0.0), ("humidity", 0.0),
+                                 ("contact", False), ("motion", False),
+                                 ("waterLeak", False), ("smoke", False),
+                                 ("battery", 0), ("pressure", 0.0),
+                                 ("illuminance", 0.0)],
     }
 
     # Map of state-id -> (capability flag(s) that must be true for the state to be
@@ -241,17 +251,12 @@ class DeviceStatesMixin:
         return source.startswith("mains")
 
     def _ensure_device_states(self, dev):
-        """Initialise the states this device's hardware actually supports.
+        """Initialise the book-keeping states this device type carries.
 
-        Filters _DEVICE_STATE_DEFAULTS by the device's `has_*` capability flags
-        (set at create-time from zigbee2mqtt's exposes data) so the Custom States
-        panel only shows entities the physical Zigbee device reports.  States with
-        no gating in _STATE_CAPABILITY_GATE are universal (availability / linkQuality
-        / motion-mirror / etc.) and are always initialised.
-
-        Per Indigo's state-visibility rule (memory: feedback_indigo_state_visibility),
-        states that are never written never appear in the panel — so simply NOT
-        pre-initialising unsupported states is enough to hide them.
+        Guards against a state added to Devices.xml after a device was made
+        (a write to a state the device does not hold is refused). Readings
+        are not written here, whatever the capability flags say: see
+        _READING_STATES and _label_unreported_readings.
         """
         defaults = self._DEVICE_STATE_DEFAULTS.get(dev.deviceTypeId)
         if not defaults:
@@ -260,18 +265,11 @@ class DeviceStatesMixin:
         gates = self._STATE_CAPABILITY_GATE.get(dev.deviceTypeId, {})
         props = dev.ownerProps
         existing = set(dev.states.keys())
-        mains = self._is_mains_powered(props)
         to_write = []
         for key, val in defaults:
             if key in existing:
                 # State already exists on the device record.  We DO NOT clear it back
                 # to default — preserves any value already received.
-                continue
-            if key == "battery" and mains:
-                # A mains device has no cell, so seeding this to 0 would show a
-                # flat battery for ever — the exact "absent read as a reading"
-                # trap.  zigbee2mqtt's own power_source says which it is, so
-                # leave the state unwritten and therefore hidden (v2.2.0).
                 continue
             gate_prop = gates.get(key)
             if gate_prop and not props.get(gate_prop, False):
@@ -289,6 +287,85 @@ class DeviceStatesMixin:
             except Exception as e:
                 log(f"{dev.name}: could not initialise state '{key}': {e}",
                     level="WARNING")
+
+    def _note_new_device(self, prefix, fname):
+        """A device is about to be created: its first start may label its
+        readings (see _label_unreported_readings)."""
+        self._new_devices[(prefix, fname)] = time.monotonic()
+
+    def _forget_new_device(self, prefix, fname):
+        self._new_devices.pop((prefix, fname), None)
+
+    def _take_new_device(self, prefix, fname):
+        """True once, for the first start of a device this plugin created
+        within the last NEW_DEVICE_WINDOW seconds."""
+        made = self._new_devices.pop((prefix, fname), None)
+        return made is not None and time.monotonic() - made <= NEW_DEVICE_WINDOW
+
+    def _label_unreported_readings(self, dev, new=False):
+        """Say 'Not reported yet' on each reading the device has not sent.
+
+        Indigo holds a zero for every declared state from the moment a device
+        is made, so a new battery sensor read 0 %, a new room sensor 0
+        degrees and a new metering plug 0 W, each indistinguishable from a
+        real reading (deep review 07-12-2026, findings 79, 86, 87, 123). The
+        number cannot be taken away, so its display text says what it is,
+        and the plugin's own readers (_reading_reported) go by that text.
+
+        Only a state that exists, that the device's capabilities include,
+        and that still holds its zero is touched; the value written is that
+        same zero, so nothing changes but the text. On a device made a
+        moment ago (new) no report can have come, so a true/false reading
+        is labelled too. On any other device only a NUMBER is: every real
+        write of a number carries display text, so one without has never
+        been reported, whereas a true/false reading is written without and
+        cannot be told from a real one. A state that has display text is
+        never touched.
+
+        Called from deviceStartComm BEFORE the device is routed, so no report
+        can arrive between the look and the write.
+        """
+        readings = self._READING_STATES.get(dev.deviceTypeId)
+        if not readings:
+            return
+        gates = self._STATE_CAPABILITY_GATE.get(dev.deviceTypeId, {})
+        props = dev.ownerProps
+        mains = self._is_mains_powered(props)
+        updates = []
+        for key, zero in readings:
+            if key not in dev.states:
+                continue          # not there yet: its first report makes it
+            if key == "battery" and mains:
+                continue          # a mains device has no cell (v2.2.0)
+            gate_prop = gates.get(key)
+            if gate_prop and not props.get(gate_prop, False):
+                continue          # not something this device measures
+            value = dev.states.get(key)
+            if isinstance(zero, bool):
+                if not new or value not in (False, None, ""):
+                    continue
+            else:
+                if isinstance(value, bool):
+                    continue
+                try:
+                    if value not in (None, "") and float(value) != 0.0:
+                        continue  # not a zero, so not a stand-in
+                except (TypeError, ValueError):
+                    continue
+            if dev.states.get(f"{key}.ui"):
+                continue          # has display text: reported, or labelled
+            updates.append({"key": key, "value": zero, "uiValue": NOT_REPORTED_UI})
+        if not updates:
+            return
+        try:
+            dev.updateStatesOnServer(updates, clearErrorState=False)
+        except Exception as e:
+            log(f"{dev.name}: could not label its unreported readings: {e}",
+                level="WARNING")
+            return
+        log_activity(self, f"{dev.name}: {len(updates)} reading(s) not sent by the "
+                           f"device yet now say '{NOT_REPORTED_UI}': "
+                           f"{', '.join(u['key'] for u in updates)}")
 
     def _rewrite_props(self, dev, change):
         """Change a device's plugin props: read them AFRESH under props_lock,

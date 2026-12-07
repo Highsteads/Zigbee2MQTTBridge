@@ -31,6 +31,20 @@ def _interview_unfinished(device_data):
         "PENDING", "IN_PROGRESS", "FAILED")
 
 
+def _interview_gave_up(device_data):
+    """True when zigbee2mqtt says the interview FAILED, as against still
+    running. Waiting does not cure that one: the device has to be interviewed
+    again (or paired again) in zigbee2mqtt, so the log must not say 'not yet
+    interviewed' (deep review 07-12-2026, U4).
+
+    The gate itself (_interview_unfinished) is left as wide as it was. Whether
+    zigbee2mqtt ever publishes a failed interview beside a real definition was
+    not measured, and holding back a device costs one more interview, where
+    creating it from a stand-in fixes the wrong type for good.
+    """
+    return str(device_data.get("interview_state", "")).upper() == "FAILED"
+
+
 def _detect_device_type(exposes, model=""):
     """
     Determine the best Indigo device type for a zigbee2mqtt device from its
@@ -74,9 +88,14 @@ def _detect_device_type(exposes, model=""):
     for entry in exposes:
         if entry.get("type") == "light":
             return "z2mLight"
-    # Also detect lights that expose "brightness" at any nesting level
+    # Also detect lights that expose "brightness" at any nesting level. It
+    # must be WRITABLE (access bit 2), as the cover and relay rules ask: a
+    # dimmer remote reports the brightness it sends as a read-only number
+    # beside its action list, and was created as a light that nothing could
+    # dim and whose presses were lost (deep review 07-12-2026, finding 22).
     for feat in _iter_features(exposes):
-        if feat.get("name") == "brightness" and feat.get("type") == "numeric":
+        if (feat.get("name") == "brightness" and feat.get("type") == "numeric"
+                and (feat.get("access", 0) or 0) & 2):
             return "z2mLight"
 
     # Check for Thermostat/TRV (composite type "climate") — v1.10.0. Checked

@@ -32,10 +32,12 @@ except ImportError:
 
 from z2m_constants import DEVICE_FOLDER_NAME
 from z2m_groups import is_group
+from z2m_secondary import is_secondary
 from z2m_link_health import NOT_ANSWERING
 from z2m_detection import (
     _build_capabilities_display, _detect_contact_sensor_capabilities,
-    _detect_device_type, _detect_light_capabilities, _interview_unfinished,
+    _detect_device_type, _detect_light_capabilities, _interview_gave_up,
+    _interview_unfinished,
     _detect_occupancy_sensor_capabilities, _detect_relay_capabilities,
     _detect_sensor_capabilities, _detect_temperature_sensor_capabilities,
     _detect_water_leak_sensor_capabilities,
@@ -73,12 +75,53 @@ class MenusMixin:
                 names.add((self._device_prefix(dev), fn))
         return names
 
-    def _try_create_device(self, device_data, folder_id, existing_names):
+    def _existing_radios(self):
+        """{IEEE address: Indigo device name} for every radio this plugin has
+        a device for, enabled or not (deep review 07-12-2026, finding 85).
+
+        'Already exists' was decided by name alone. A device renamed in
+        zigbee2mqtt while its Indigo device was disabled is not followed (a
+        disabled device is in no map), so Discover & Create made a second
+        device for the same radio and the first, which every trigger and
+        script points at, went quietly stale. Split-out devices, channels and
+        groups carry no radio of their own and are left out.
+        """
+        radios = {}
+        for dev in indigo.devices.iter(self.pluginId):
+            if (dev.deviceTypeId == "z2mCoordinator" or is_secondary(dev)
+                    or is_group(dev)):
+                continue
+            ieee = (dev.pluginProps.get("ieee_address") or "").strip()
+            if ieee:
+                radios.setdefault(ieee, dev.name)
+        return radios
+
+    @staticmethod
+    def _free_device_name(fname, prefix):
+        """An Indigo name for a new device: the zigbee2mqtt name, or, when
+        Indigo already has a device called that, the name with its bridge and
+        then a number (finding 83). Indigo refuses a second device of the same
+        name, so a garage device named like any other device in the house
+        could never be created. Routing is by the friendly_name prop, never
+        by this name."""
+        if fname not in indigo.devices:
+            return fname
+        base = f"{fname} ({prefix})"
+        name, i = base, 2
+        while name in indigo.devices:
+            name = f"{base} #{i}"
+            i += 1
+        return name
+
+    def _try_create_device(self, device_data, folder_id, existing_names,
+                           existing_radios=None):
         """Attempt to create a single Indigo device from Z2M device_data.
 
         Returns one of: 'created', 'exists', 'coordinator', 'no_definition', 'error'.
         existing_names is a set of (prefix, friendly_name) tuples, updated
-        in-place when a device is successfully created.
+        in-place when a device is successfully created. existing_radios is
+        the {IEEE: Indigo name} of _existing_radios, read here when the caller
+        has not passed one, and updated in place likewise.
         """
         fname  = device_data.get("friendly_name", "")
         d_type = device_data.get("type", "")
@@ -88,10 +131,26 @@ class MenusMixin:
             return "coordinator"
         if (d_prefix, fname) in existing_names:
             return "exists"
+        if existing_radios is None:
+            existing_radios = self._existing_radios()
+        ieee = (device_data.get("ieee_address") or "").strip()
+        if ieee and ieee in existing_radios:
+            log(f"  not creating '{fname}': the Indigo device "
+                f"'{existing_radios[ieee]}' is already this radio ({ieee}) under "
+                f"another zigbee2mqtt name. If it was renamed in zigbee2mqtt "
+                f"while that device was disabled, put '{fname}' in its "
+                f"Friendly Name and enable it.", level="WARNING")
+            return "exists"
 
         definition = device_data.get("definition")
         if _interview_unfinished(device_data):
-            log(f"  skip (not yet interviewed by z2m): {fname}", level="WARNING")
+            if _interview_gave_up(device_data):
+                log(f"  skip: zigbee2mqtt could not finish interviewing "
+                    f"'{fname}'. Interview it again (or pair it again) in "
+                    f"zigbee2mqtt, then run Discover & Create Devices.",
+                    level="WARNING")
+            else:
+                log(f"  skip (not yet interviewed by z2m): {fname}", level="WARNING")
             return "no_definition"
 
         try:
@@ -103,9 +162,14 @@ class MenusMixin:
             device_type_id = _detect_device_type(exposes, model=definition.get("model", ""))
             plugin_props   = self._build_plugin_props(device_type_id, device_data, definition, exposes)
             plugin_props["mqtt_prefix"] = device_data.get("_mqtt_prefix", self._topic_prefix())
+            name = self._free_device_name(fname, d_prefix)
+            # Its first deviceStartComm labels the readings 'Not reported
+            # yet' (findings 79, 123). Noted BEFORE the create, because Indigo
+            # may start the device before create() returns.
+            self._note_new_device(d_prefix, fname)
             new_dev = indigo.device.create(
                 protocol=indigo.kProtocol.Plugin,
-                name=fname,
+                name=name,
                 pluginId=self.pluginId,
                 deviceTypeId=device_type_id,
                 folder=folder_id,
@@ -115,9 +179,16 @@ class MenusMixin:
             model  = definition.get("model", "")
             log(f"  created {device_type_id}: '{new_dev.name}'"
                 + (f" ({vendor} {model})" if vendor or model else ""))
+            if name != fname:
+                log(f"  Indigo already has a device called '{fname}', so the "
+                    f"new one is named '{name}'. Rename it as you like: it "
+                    f"follows zigbee2mqtt by its Friendly Name setting.")
             existing_names.add((d_prefix, fname))  # prevent duplicate creation within same pass
+            if ieee:
+                existing_radios[ieee] = new_dev.name
             return "created"
         except Exception as e:
+            self._forget_new_device(d_prefix, fname)
             log(f"  error creating '{fname}': {e}", level="ERROR")
             return "error"
 
@@ -132,13 +203,15 @@ class MenusMixin:
                 level="WARNING")
             return
 
-        folder_id      = self._ensure_device_folder(DEVICE_FOLDER_NAME)
-        existing_names = self._get_existing_friendly_names()
+        folder_id       = self._ensure_device_folder(DEVICE_FOLDER_NAME)
+        existing_names  = self._get_existing_friendly_names()
+        existing_radios = self._existing_radios()
 
         counts = {"created": 0, "exists": 0, "coordinator": 0,
                   "no_definition": 0, "error": 0}
         for device_data in self.bridge_devices.values():
-            result = self._try_create_device(device_data, folder_id, existing_names)
+            result = self._try_create_device(device_data, folder_id, existing_names,
+                                             existing_radios)
             counts[result] += 1
             if result == "exists" and self.debug:
                 log(f"  skip (exists): {device_data.get('friendly_name', '?')}")
@@ -159,7 +232,8 @@ class MenusMixin:
         if counts["coordinator"]:
             parts.append(f"{counts['coordinator']} coordinator(s) skipped")
         if counts["no_definition"]:
-            parts.append(f"{counts['no_definition']} uninterviewed device(s) skipped")
+            parts.append(f"{counts['no_definition']} device(s) zigbee2mqtt has "
+                         f"not finished interviewing skipped")
         if counts["error"]:
             parts.append(f"{counts['error']} error(s)")
         log(f"Discover & Create complete: {', '.join(parts)}")
@@ -257,7 +331,7 @@ class MenusMixin:
             if fn:
                 by_fname[(d.get("_mqtt_prefix", self._topic_prefix()), fn)] = d
 
-        changed = unchanged = missing = no_def = skipped = 0
+        changed = unchanged = missing = no_def = skipped = disabled = 0
         for dev in indigo.devices.iter(self.pluginId):
             type_id = dev.deviceTypeId
             if type_id == "z2mCoordinator":
@@ -282,14 +356,24 @@ class MenusMixin:
                 data = by_fname.get((self._device_prefix(dev), fname))
 
             if data is None:
+                if self._disabled_in_zigbee2mqtt(dev):
+                    # Still paired, only switched off there (finding 146).
+                    log(f"  {dev.name}: disabled in zigbee2mqtt - skipping")
+                    disabled += 1
+                    continue
                 log(f"  {dev.name}: not in bridge cache (ieee={ieee or '?'}, "
                     f"fname={fname or '?'}) — skipping", level="WARNING")
                 missing += 1
                 continue
 
+            # The same gate as creation (finding 21). After a failed interview
+            # zigbee2mqtt publishes a stand-in definition that exposes link
+            # quality and nothing else: read as the truth, it stripped colour
+            # from a bulb and power from a plug, and no restart put them back.
             definition = data.get("definition")
-            if definition is None:
-                log(f"  {dev.name}: no Z2M definition (uninterviewed) — skipping",
+            if _interview_unfinished(data):
+                log(f"  {dev.name}: zigbee2mqtt has not finished interviewing "
+                    f"it - skipping, its capabilities are left as they are",
                     level="WARNING")
                 no_def += 1
                 continue
@@ -385,7 +469,9 @@ class MenusMixin:
         if missing:
             parts.append(f"{missing} not in bridge cache")
         if no_def:
-            parts.append(f"{no_def} uninterviewed")
+            parts.append(f"{no_def} not interviewed by zigbee2mqtt yet")
+        if disabled:
+            parts.append(f"{disabled} disabled in zigbee2mqtt")
         if skipped:
             parts.append(f"{skipped} skipped (no detector)")
         log(f"Refresh Device Capabilities complete: {', '.join(parts)}")
@@ -474,7 +560,8 @@ class MenusMixin:
         known_fname = {(d.get("_mqtt_prefix", self._topic_prefix()),
                         (d.get("friendly_name") or "").strip())
                        for d in self.bridge_devices.values()}
-        orphans = []
+        orphans  = []
+        disabled = []
         for dev in indigo.devices.iter(self.pluginId):
             if dev.deviceTypeId == "z2mCoordinator":
                 continue
@@ -499,10 +586,25 @@ class MenusMixin:
                 continue   # the bridge's own radio — excluded from the cache by design
             if not ieee and key in known_fname:
                 continue
+            if self._disabled_in_zigbee2mqtt(dev):
+                # Switched off in zigbee2mqtt, not removed (finding 146): it
+                # is still paired, and deleting its Indigo device would lose
+                # the id every trigger and script points at.
+                disabled.append((dev.name, ieee or "-", fname or "-"))
+                continue
             orphans.append((dev.name, ieee or "-", fname or "-"))
+        if disabled:
+            log(f"{len(disabled)} device(s) disabled in zigbee2mqtt - still "
+                f"paired, so not orphaned. Nothing to delete:")
+            for name, ieee, fname in sorted(disabled):
+                log(f"  {name}  (ieee={ieee}, friendly_name={fname})")
         if not orphans:
-            log(f"No orphaned devices — all {sum(1 for _ in indigo.devices.iter(self.pluginId))} "
-                f"plugin devices match the bridge cache")
+            total = sum(1 for _ in indigo.devices.iter(self.pluginId))
+            if disabled:
+                log(f"No orphaned devices among the {total} plugin devices")
+            else:
+                log(f"No orphaned devices — all {total} "
+                    f"plugin devices match the bridge cache")
             return
         log(f"{len(orphans)} orphaned device(s) — in Indigo but no longer known "
             f"to zigbee2mqtt (removed/re-paired?). Review and delete manually "

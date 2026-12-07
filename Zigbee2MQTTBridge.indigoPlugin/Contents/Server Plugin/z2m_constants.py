@@ -34,6 +34,15 @@ BRIDGE_REFRESH_DELAY = 30   # seconds after a bridge comes back before its mains
 # v2.19.0 (z2m_availability_config.py):
 AVAILABILITY_WAIT    = 600  # seconds after connecting with no availability message before warning it is off
 DEVICE_FOLDER_NAME   = "Zigbee2MQTT"
+# Plugin pref holding the id of the folder new devices go in, so a renamed
+# folder is still found (deep review 07-12-2026, finding 171).
+PREF_DEVICE_FOLDER   = "newDeviceFolderId"
+# What a reading says while the device has not sent one. Indigo holds a zero
+# for every declared state from the moment a device is made, so the number
+# cannot be left out: the display text is what tells it from a real reading,
+# and the plugin's own readers go by it (findings 79, 86, 87, 123).
+NOT_REPORTED_UI      = "Not reported yet"
+NEW_DEVICE_WINDOW    = 120  # seconds after creating a device in which its first start counts as new
 
 # Declared lastAction enum Option values (must stay in sync with the z2mButton
 # <State id="lastAction"> <List> in Devices.xml). _normalise_action maps any token

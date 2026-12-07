@@ -35,9 +35,11 @@ def test_a_device_with_a_battery_reading_is_not_mains(plugin_mod):
 
 
 def test_it_is_given_a_battery_state(plugin, make_device):
-    dev = _sensor(make_device)
-    plugin._ensure_device_states(dev)
-    assert "battery" in dev.states
+    """Its battery state is treated as a cell's: the zero Indigo holds for it
+    says 'Not reported yet', where a mains device's is left alone."""
+    dev = _sensor(make_device, states={"battery": 0})
+    plugin._label_unreported_readings(dev)
+    assert dev.states["battery.ui"] == "Not reported yet"
 
 
 def test_a_wrong_mains_label_is_replaced(plugin, make_device):

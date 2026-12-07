@@ -618,16 +618,52 @@ class LinkHealthMixin:
     # power_source zigbee2mqtt has not reported yet.
     _REFRESH_TYPES_WITHOUT_POWER_SOURCE = ("z2mLight", "z2mRelay", "z2mCover")
 
+    # Types asked when the plugin starts whatever their power source: a lock
+    # and a radiator valve run on cells but listen for commands, and were
+    # always asked at start. (After a reconnect they follow the mains rule,
+    # as they have since v2.18.0.)
+    _REFRESH_TYPES_ASKED_AT_START = ("z2mLock", "z2mThermostat")
+
+    def _book_state_request(self, dev, fname, prefix, at_start=False):
+        """Book the automatic status request for one device, if it can answer
+        and there is something to ask. True when one was booked.
+
+        ONE rule for the request made when a device starts and the ones made
+        after a reconnect or a bridge's return (deep review 07-12-2026,
+        finding 80): the start used to ask every device, so each plugin start
+        sent a /get for "state" to every sleeping battery sensor and button,
+        which cannot answer, and zigbee2mqtt logged an error for each.
+
+        Battery devices are skipped: they are asleep. Groups are skipped:
+        their state follows from their members' answers. A device with
+        nothing zigbee2mqtt can read (_get_payload) is skipped. A /get reads;
+        nothing is ever set.
+        """
+        type_id = dev.deviceTypeId
+        if type_id in ("z2mGroupLight", "z2mGroupRelay"):
+            return False
+        props = dict(dev.pluginProps)
+        if at_start and type_id in self._REFRESH_TYPES_ASKED_AT_START:
+            pass
+        elif props.get("power_source"):
+            if not self._is_mains_powered(props):
+                return False
+        elif type_id not in self._REFRESH_TYPES_WITHOUT_POWER_SOURCE:
+            return False
+        if not self._get_payload(type_id, props):
+            return False
+        self._schedule_state_request(dev.id, fname, type_id, prefix, dev_props=props)
+        return True
+
     def _refresh_after_connect(self, prefixes):
         """Ask every started mains device on these prefixes for its state.
 
         zigbee2mqtt does not retain device state by default, so after the
-        broker link drops nothing tells us what changed meanwhile. Battery
-        devices are skipped: they are asleep, cannot answer a /get, and
-        zigbee2mqtt logs an error for each one asked. Groups are skipped too:
-        their state follows from their members' answers.
+        broker link drops nothing tells us what changed meanwhile. Which
+        devices are asked is _book_state_request's rule.
 
-        Returns how many devices were asked.
+        Returns how many requests were booked: a device with nothing to ask
+        is not counted (P2 audit, N5).
         """
         wanted = set(prefixes)
         with self.maps_lock:
@@ -639,18 +675,8 @@ class LinkHealthMixin:
                 dev = indigo.devices[dev_id]
             except KeyError:
                 continue
-            type_id = dev.deviceTypeId
-            if type_id in ("z2mGroupLight", "z2mGroupRelay"):
-                continue
-            props = dev.pluginProps
-            if props.get("power_source"):
-                if not self._is_mains_powered(props):
-                    continue
-            elif type_id not in self._REFRESH_TYPES_WITHOUT_POWER_SOURCE:
-                continue
-            self._schedule_state_request(dev_id, fname, type_id, prefix,
-                                         dev_props=dict(props))
-            asked += 1
+            if self._book_state_request(dev, fname, prefix):
+                asked += 1
         return asked
 
     # ── finding 136: refresh after one zigbee2mqtt comes back ────────────────
@@ -668,5 +694,5 @@ class LinkHealthMixin:
             return
         asked = self._refresh_after_connect([prefix])
         if asked:
-            log_activity(self, f"Asked {asked} mains device(s) on '{prefix}' for "
+            log_activity(self, f"Asking {asked} mains device(s) on '{prefix}' for "
                                f"their current state after zigbee2mqtt came back")

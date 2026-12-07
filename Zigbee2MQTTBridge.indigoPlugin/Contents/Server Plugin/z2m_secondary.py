@@ -129,7 +129,13 @@ class SecondaryDevicesMixin:
         bridge cache, so it is "state" until zigbee2mqtt's device list has
         arrived — which is also what was sent before 2.12.0.
         """
-        ieee = (dev.ownerProps.get("ieee_address") or "").strip()
+        return self._relay_state_key_for(dev.ownerProps)
+
+    def _relay_state_key_for(self, props):
+        """_relay_state_key from a device's props alone, for the automatic
+        status request, whose timer thread holds a copy of the props and
+        must not read a live Indigo object (P2 audit, N4)."""
+        ieee = ((props or {}).get("ieee_address") or "").strip()
         entry = self.bridge_devices.get(ieee) if ieee else None
         exposes = (((entry or {}).get("definition") or {}).get("exposes")) or []
         return _switch_layout(exposes)[0]

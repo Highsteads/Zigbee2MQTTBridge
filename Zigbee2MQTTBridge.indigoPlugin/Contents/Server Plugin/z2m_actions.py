@@ -125,7 +125,11 @@ class ActionsMixin:
         lock with endpoints). Until zigbee2mqtt's device list has arrived the
         usual "state", "LOCK" and "UNLOCK" are used, as before.
         """
-        ieee = (dev.ownerProps.get("ieee_address") or "").strip()
+        return self._lock_words_for(dev.ownerProps)
+
+    def _lock_words_for(self, props):
+        """_lock_words from a device's props alone (see _relay_state_key_for)."""
+        ieee = ((props or {}).get("ieee_address") or "").strip()
         entry = self.bridge_devices.get(ieee) if ieee else None
         exposes = (((entry or {}).get("definition") or {}).get("exposes")) or []
         for item in exposes:
@@ -360,7 +364,11 @@ class ActionsMixin:
             # from here, so rebase Indigo's accumulator against the current
             # raw reading instead.  Writing accumEnergyTotal to 0.0 on its own
             # would be undone by the next payload.
-            raw = self._coerce_meter_value(dev.states.get("energy"))
+            # A zero the device never sent is no reading to count from: the
+            # next payload would show its whole lifetime total as use since
+            # the reset (deep review 07-12-2026, finding 86).
+            raw = (self._coerce_meter_value(dev.states.get("energy"))
+                   if self._reading_reported(dev, "energy") else None)
             if raw is None:
                 log(f"{dev.name}: cannot reset the energy total — no energy "
                     f"reading has arrived from zigbee2mqtt yet", level="WARNING")

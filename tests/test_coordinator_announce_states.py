@@ -460,18 +460,56 @@ def test_a_repeat_announce_after_the_on_report_keeps_the_first_answer(
     assert recent[0]["epoch"] - recent[1]["epoch"] == 7
 
 
-def test_the_first_announce_of_a_burst_decides_for_every_repeat(plugin, make_device,
-                                                                clock):
-    """Each repeat is within 60 s of the one before, though the last is more
-    than 60 s after the first."""
+def test_the_first_announce_of_a_burst_decides_for_every_repeat_inside_its_minute(
+        plugin, make_device, clock):
+    """Three announces inside the minute that begins with the first: the
+    second and the third both take the first one's answer."""
     coord = _coordinator(plugin, make_device)
     _lamp(plugin, make_device, on=False)
     _announce(plugin, "Hall Lamp")
     plugin._process_device_state("Hall Lamp", {"state": "ON"}, prefix=HOUSE)
-    for _ in range(3):
-        clock.now += 45
-        _announce(plugin, "Hall Lamp")
-    assert [e["onBefore"] for e in _recent(coord)] == [False] * 4
+    clock.now += 25
+    _announce(plugin, "Hall Lamp")
+    clock.now += 25
+    _announce(plugin, "Hall Lamp")
+    assert [e["onBefore"] for e in _recent(coord)] == [False, False, False]
+
+
+def test_the_minute_is_counted_from_the_first_announce_not_the_latest(
+        plugin, make_device, clock):
+    """P3 audit N2. Each announce is within a minute of the one before, but
+    the third is 90 s after the first. The lamp was switched on by hand in
+    between, so the third must say it was on, not carry the first one's
+    'off' along a chain. The fourth is in the third's minute and takes its
+    answer."""
+    coord = _coordinator(plugin, make_device)
+    _lamp(plugin, make_device, on=False)
+    _announce(plugin, "Hall Lamp")
+    clock.now += 45
+    _announce(plugin, "Hall Lamp")
+    plugin._process_device_state("Hall Lamp", {"state": "ON"}, prefix=HOUSE)
+    clock.now += 45
+    _announce(plugin, "Hall Lamp")
+    plugin._process_device_state("Hall Lamp", {"state": "OFF"}, prefix=HOUSE)
+    clock.now += 45
+    _announce(plugin, "Hall Lamp")
+    recent = _recent(coord)
+    assert [e["onBefore"] for e in recent] == [True, True, False, False]
+    assert all(set(e) == {"device", "time", "epoch", "onBefore"} for e in recent)
+
+
+def test_a_chain_whose_first_announce_is_long_past_reads_the_state_as_it_is(
+        plugin, make_device, clock):
+    coord = _coordinator(plugin, make_device)
+    _lamp(plugin, make_device, on=False)
+    _announce(plugin, "Hall Lamp")
+    for _ in range(2):
+        clock.now += 50
+        _announce(plugin, "Hall Lamp")      # 50 s: carried. 100 s: a new burst
+    plugin._process_device_state("Hall Lamp", {"state": "ON"}, prefix=HOUSE)
+    clock.now += 70                         # 170 s: past the 100 s burst too
+    _announce(plugin, "Hall Lamp")
+    assert [e["onBefore"] for e in _recent(coord)] == [True, False, False, False]
 
 
 def test_a_null_is_carried_forward_too(plugin, make_device, clock):

@@ -183,3 +183,51 @@ def test_detect_relay_wins_over_button_with_writable_state(plugin_mod):
 def test_detect_none_exposes_is_sensor(plugin_mod):
     """Robust against ``exposes=None`` — empty/None falls through to z2mSensor."""
     assert plugin_mod._detect_device_type(None) == "z2mSensor"
+
+
+# ── a remote that reports the brightness it sends (deep review 07-12-2026) ───
+
+def test_a_dimmer_remote_with_a_read_only_brightness_is_a_button(plugin_mod):
+    """Finding 22: a remote lists the brightness it sends as a number that
+    can only be read. It was created as a light nothing could dim, and its
+    presses were lost."""
+    exposes = [
+        {"name": "action", "type": "enum", "access": 1,
+         "values": ["on", "off", "brightness_move_up", "brightness_stop"]},
+        {"name": "brightness", "type": "numeric", "access": 1},
+        {"name": "battery", "type": "numeric", "access": 1},
+        {"name": "linkquality", "type": "numeric", "access": 1},
+    ]
+    assert plugin_mod._detect_device_type(exposes) == "z2mButton"
+
+
+def test_a_brightness_with_no_access_given_is_not_a_light(plugin_mod):
+    exposes = [{"name": "brightness", "type": "numeric"},
+               {"name": "linkquality", "type": "numeric", "access": 1}]
+    assert plugin_mod._detect_device_type(exposes) != "z2mLight"
+
+
+def test_a_writable_brightness_beside_an_action_list_is_still_a_light(plugin_mod):
+    exposes = [
+        {"name": "state", "type": "binary", "access": 7},
+        {"name": "brightness", "type": "numeric", "access": 7},
+        {"name": "action", "type": "enum", "access": 1, "values": ["on", "off"]},
+    ]
+    assert plugin_mod._detect_device_type(exposes) == "z2mLight"
+
+
+def test_an_alarm_or_door_sensor_with_a_button_is_not_a_button(plugin_mod):
+    """Finding 82: a leak, smoke or door sensor that also lists an action is
+    the sensor. As a button it would never show its alarm."""
+    import pytest
+    for reading, wanted in (("water_leak", "z2mWaterLeakSensor"),
+                            ("smoke", "z2mSensor"),
+                            ("contact", "z2mContactSensor")):
+        exposes = [
+            {"name": reading, "type": "binary", "access": 1},
+            {"name": "action", "type": "enum", "access": 1, "values": ["single"]},
+            {"name": "battery", "type": "numeric", "access": 1},
+        ]
+        got = plugin_mod._detect_device_type(exposes)
+        if got != wanted:
+            pytest.fail(f"{reading} with an action list was made {got}")

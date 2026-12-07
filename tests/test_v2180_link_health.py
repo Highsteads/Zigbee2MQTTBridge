@@ -238,8 +238,16 @@ def test_refresh_skips_battery_devices_and_groups(plugin, make_device, monkeypat
         (9303, "Leak",   "z2mWaterLeakSensor", {"power_source": "Battery"}),
         (9304, "Motion", "z2mOccupancySensor", {}),                              # unknown sensor => skip
         (9305, "Group",  "z2mGroupLight",      {}),
+        # A mains sensor is asked only for a state zigbee2mqtt can read
+        # (P2 audit N5: one with nothing to ask is not counted as asked).
         (9306, "Radar",  "z2mOccupancySensor", {"power_source": "Mains (single phase)"}),
+        (9307, "Siren",  "z2mSensor",          {"power_source": "Mains (single phase)",
+                                                "ieee_address": "0x00124b00deadbe07"}),
     ]
+    plugin.bridge_devices["0x00124b00deadbe07"] = {
+        "ieee_address": "0x00124b00deadbe07", "friendly_name": "Siren",
+        "_mqtt_prefix": "zigbee2mqtt", "definition": {"exposes": [
+            {"name": "state", "property": "state", "type": "binary", "access": 5}]}}
     for dev_id, name, type_id, props in devs:
         make_device(dev_id, name, type_id, pluginProps={"friendly_name": name, **props})
         plugin.friendly_name_map[("zigbee2mqtt", name)] = dev_id
@@ -247,7 +255,7 @@ def test_refresh_skips_battery_devices_and_groups(plugin, make_device, monkeypat
     monkeypatch.setattr(plugin, "_schedule_state_request",
                         lambda dev_id, fname, *a, **k: asked.append(fname))
     assert plugin._refresh_after_connect(["zigbee2mqtt"]) == 3
-    assert sorted(asked) == ["Bulb", "Plug", "Radar"]
+    assert sorted(asked) == ["Bulb", "Plug", "Siren"]
 
 
 def test_refresh_only_covers_the_prefixes_that_connected(plugin, make_device,

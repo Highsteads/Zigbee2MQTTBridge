@@ -207,3 +207,87 @@ def test_same_name_on_the_other_bridge_is_a_different_route(plugin, make_device,
     plugin.deviceStopComm(garage)
     assert plugin.friendly_name_map[(HOUSE, "Switch")] == house.id
     assert (GARAGE, "Switch") not in plugin.friendly_name_map
+
+
+# ── a stop touches only the stopping device's own entries ────────────────────
+# (P3 audit N5: with a twin in the house the hand-back put a wrongly removed
+# entry straight back, so these have no second device to hide behind.)
+
+def test_stopping_a_device_leaves_a_route_it_does_not_hold(plugin, make_device):
+    dev = make_device(8841, "Lamp", "z2mRelay",
+                      pluginProps={"friendly_name": "Lamp", "ieee_address": IEEE,
+                                   "mqtt_prefix": HOUSE})
+    plugin.friendly_name_map[(HOUSE, "Lamp")] = 555     # some other holder
+    plugin.ieee_map[IEEE] = 555
+    plugin.deviceStopComm(dev)
+    assert plugin.friendly_name_map[(HOUSE, "Lamp")] == 555
+    assert plugin.ieee_map[IEEE] == 555
+
+
+def test_stopping_a_device_that_holds_only_the_name_leaves_the_address(
+        plugin, make_device):
+    dev = make_device(8842, "Lamp", "z2mRelay",
+                      pluginProps={"friendly_name": "Lamp", "ieee_address": IEEE,
+                                   "mqtt_prefix": HOUSE})
+    plugin.friendly_name_map[(HOUSE, "Lamp")] = dev.id
+    plugin.ieee_map[IEEE] = 555
+    plugin.deviceStopComm(dev)
+    assert (HOUSE, "Lamp") not in plugin.friendly_name_map
+    assert plugin.ieee_map[IEEE] == 555
+
+
+def test_stopping_a_coordinator_leaves_a_bridge_it_does_not_hold(plugin, make_device):
+    tile = make_device(8843, "Bridge", "z2mCoordinator",
+                       pluginProps={"mqtt_prefix": HOUSE})
+    plugin.coordinator_map[HOUSE] = 555
+    plugin.deviceStopComm(tile)
+    assert plugin.coordinator_map[HOUSE] == 555
+
+
+def test_a_hand_back_never_replaces_a_holder_that_is_already_there(
+        plugin, make_device):
+    """Between the stop and the hand-back another device may have started
+    and taken the route. It keeps it."""
+    stopped = make_device(8844, "Lamp", "z2mRelay",
+                          pluginProps={"friendly_name": "Lamp", "ieee_address": IEEE,
+                                       "mqtt_prefix": HOUSE})
+    heir = make_device(8845, "Lamp copy", "z2mRelay",
+                       pluginProps={"friendly_name": "Lamp", "ieee_address": IEEE,
+                                    "mqtt_prefix": HOUSE})
+    plugin.friendly_name_map[(HOUSE, "Lamp")] = 555
+    plugin.ieee_map[IEEE] = 555
+    plugin._hand_route_back(stopped, prefix=HOUSE, fname="Lamp", ieee=IEEE)
+    assert plugin.friendly_name_map[(HOUSE, "Lamp")] == 555
+    assert plugin.ieee_map[IEEE] == 555
+    del plugin.friendly_name_map[(HOUSE, "Lamp")], plugin.ieee_map[IEEE]
+    plugin._hand_route_back(stopped, prefix=HOUSE, fname="Lamp", ieee=IEEE)
+    assert plugin.friendly_name_map[(HOUSE, "Lamp")] == heir.id
+    assert plugin.ieee_map[IEEE] == heir.id
+
+
+def test_a_coordinator_hand_back_never_replaces_a_holder_either(plugin, make_device):
+    stopped = make_device(8846, "Bridge", "z2mCoordinator",
+                          pluginProps={"mqtt_prefix": HOUSE})
+    make_device(8847, "Bridge copy", "z2mCoordinator",
+                pluginProps={"mqtt_prefix": HOUSE})
+    plugin.coordinator_map[HOUSE] = 555
+    plugin._hand_route_back(stopped, prefix=HOUSE, coordinator=True)
+    assert plugin.coordinator_map[HOUSE] == 555
+
+
+def test_stopping_a_parent_does_not_hand_its_route_to_its_split_out_device(
+        plugin, make_device):
+    """A split-out device carries its parent's name and address but is not a
+    radio. Handed the route, it would get reports it has no handler for."""
+    parent = make_device(8848, "Hall", "z2mOccupancySensor",
+                         pluginProps={"friendly_name": "Hall", "ieee_address": IEEE,
+                                      "mqtt_prefix": HOUSE})
+    make_device(8849, "Hall Temperature", "z2mTemperatureSecondary",
+                pluginProps={"friendly_name": "Hall", "ieee_address": IEEE,
+                             "mqtt_prefix": HOUSE,
+                             "primary_device_id": str(parent.id)})
+    plugin.friendly_name_map[(HOUSE, "Hall")] = parent.id
+    plugin.ieee_map[IEEE] = parent.id
+    plugin.deviceStopComm(parent)
+    assert (HOUSE, "Hall") not in plugin.friendly_name_map
+    assert IEEE not in plugin.ieee_map

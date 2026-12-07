@@ -318,12 +318,13 @@ def test_the_start_up_refresh_of_switches_is_unchanged(plugin):
 
 
 @pytest.mark.parametrize("type_id", ["z2mRelay", "z2mCover", "z2mLock"])
-def test_the_start_up_refresh_asks_a_switch_blind_or_lock_whatever_its_expose_says(
+def test_the_start_up_refresh_asks_no_switch_blind_or_lock_for_a_state_it_cannot_read(
         plugin, type_id):
-    """Only sensors, repeaters and buttons are judged by what zigbee2mqtt says
-    it can read. A switch, blind or lock whose expose shows no readable
-    'state' (a Tuya plug's is published only, a lock's is called something
-    else) is still asked, as it always was."""
+    """The automatic request follows the rule the user's own does (P2 audit,
+    N4). A switch, blind or lock whose expose shows no 'state' zigbee2mqtt
+    can read (a Tuya plug's is published only) is not asked, as finding 74
+    already had it for a sensor. Until P4 it was asked whatever its expose
+    said."""
     sent = _connected_recorder(plugin)
     ieee = "0x00124b00deadbe61"
     _with_exposes(plugin, ieee, "Odd One", [
@@ -331,8 +332,56 @@ def test_the_start_up_refresh_asks_a_switch_blind_or_lock_whatever_its_expose_sa
         {"name": "linkquality", "property": "linkquality", "type": "numeric", "access": 1},
     ])
     assert plugin._request_state("Odd One", type_id, PREFIX,
+                                 {"ieee_address": ieee}) is None
+    assert sent == []
+
+
+@pytest.mark.parametrize("type_id", ["z2mRelay", "z2mCover", "z2mLock"])
+def test_the_start_up_refresh_asks_one_whose_state_can_be_read(plugin, type_id):
+    sent = _connected_recorder(plugin)
+    ieee = "0x00124b00deadbe63"
+    _with_exposes(plugin, ieee, "Plain One", [
+        {"name": "state", "property": "state", "type": "binary", "access": 7},
+        {"name": "linkquality", "property": "linkquality", "type": "numeric", "access": 1},
+    ])
+    assert plugin._request_state("Plain One", type_id, PREFIX,
                                  {"ieee_address": ieee}) is True
-    assert sent == [(f"{PREFIX}/Odd One/get", {"state": ""})]
+    assert sent == [(f"{PREFIX}/Plain One/get", {"state": ""})]
+
+
+def test_the_start_up_refresh_asks_a_two_gang_switch_for_its_first_channel(plugin):
+    """P2 audit N4: the automatic request asked a multi-channel switch for
+    'state', which it does not have; only the user's request knew better."""
+    sent = _connected_recorder(plugin)
+    ieee = "0x00124b00deadbe64"
+    _with_exposes(plugin, ieee, "Landing", [_switch("l1"), _switch("l2")])
+    assert plugin._request_state("Landing", "z2mRelay", PREFIX,
+                                 {"ieee_address": ieee}) is True
+    assert sent == [(f"{PREFIX}/Landing/get", {"state_l1": ""})]
+
+
+def test_the_start_up_refresh_asks_a_lock_for_the_key_its_expose_names(plugin):
+    sent = _connected_recorder(plugin)
+    ieee = "0x00124b00deadbe65"
+    _with_exposes(plugin, ieee, "Side Door", [{"type": "lock", "features": [
+        {"name": "state", "property": "state_main", "type": "binary", "access": 7,
+         "value_on": "LOCK", "value_off": "UNLOCK"}]}])
+    assert plugin._request_state("Side Door", "z2mLock", PREFIX,
+                                 {"ieee_address": ieee}) is True
+    assert sent == [(f"{PREFIX}/Side Door/get", {"state_main": ""})]
+
+
+def test_the_start_up_refresh_asks_a_blind_for_its_position_when_that_is_what_reads(
+        plugin):
+    sent = _connected_recorder(plugin)
+    ieee = "0x00124b00deadbe66"
+    _with_exposes(plugin, ieee, "Blind", [{"type": "cover", "features": [
+        {"name": "state", "property": "state", "type": "enum", "access": 3,
+         "values": ["OPEN", "CLOSE", "STOP"]},
+        {"name": "position", "property": "position", "type": "numeric", "access": 7}]}])
+    assert plugin._request_state("Blind", "z2mCover", PREFIX,
+                                 {"ieee_address": ieee}) is True
+    assert sent == [(f"{PREFIX}/Blind/get", {"position": ""})]
 
 
 def test_a_sensor_with_the_same_expose_is_not_asked(plugin):

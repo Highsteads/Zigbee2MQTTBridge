@@ -5,9 +5,9 @@
 #              Auto-discovers all device types (lights, relays, sensors, covers) from
 #              the zigbee2mqtt bridge and creates matching Indigo devices in a
 #              "Zigbee2MQTT" device folder via Plugins > Discover & Create Devices.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9); Claude Fable 5.2 (2.20.3)
-# Date:        07-12-2026 19:42
-# Version:     2.20.9
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10); Claude Fable 5.2 (2.20.3)
+# Date:        07-12-2026 20:08
+# Version:     2.20.10
 #
 # Release history: docs/changelog.md in the repository.
 
@@ -77,7 +77,7 @@ except ImportError:
 from z2m_constants import (          # noqa: F401
     PLUGIN_ID, PLUGIN_NAME,
     RECONNECT_DELAY, MQTT_SILENCE_LIMIT, MQTT_WATCHDOG_EVERY,
-    STATE_REQUEST_DELAY, DEVICE_FOLDER_NAME,
+    STATE_REQUEST_DELAY, DEVICE_FOLDER_NAME, PREF_DEVICE_FOLDER,
     _BUTTON_ACTION_VALUES, _ALWAYS_CONSUMED_KEYS, _HANDLED_KEYS_BY_TYPE,
     _HANDLED_KEYS_FALLBACK, _handled_keys_for, _RESERVED_STATE_NAMES,
 )
@@ -304,6 +304,13 @@ class Plugin(
         # coordinator radio's repeater tile as orphaned (live false positive:
         # the SLZB-06P7 house radio).
         self._coordinator_ieees = set()
+        # prefix -> {IEEE: friendly_name} of the devices that bridge's latest
+        # list marks disabled. Left out of the cache, but not "removed"
+        # (deep review 07-12-2026, finding 146).
+        self._disabled_devices = {}
+        # (prefix, friendly_name) -> when this plugin asked Indigo to create
+        # the device, so its first start can label its readings (79, 123).
+        self._new_devices = {}
 
         # Serialises pluginProps read-modify-write cycles (dict(dev.pluginProps)
         # -> mutate -> replacePluginPropsOnServer) between the MQTT consumer
@@ -640,6 +647,12 @@ class Plugin(
             log(f"Device '{dev.name}' has no friendly_name — skipping", level="WARNING")
             return
 
+        # Readings the device has not sent say so, and are not shown as a
+        # zero. Done BEFORE the device is routed: no report can reach it yet,
+        # so a real reading can never be written over (findings 79, 86, 87).
+        self._label_unreported_readings(
+            dev, new=self._take_new_device(self._device_prefix(dev), fname))
+
         ieee = props.get("ieee_address", "")
         with self.maps_lock:
             holder = self.friendly_name_map.get((self._device_prefix(dev), fname))
@@ -724,28 +737,39 @@ class Plugin(
         # v1.9.12 one-time migration: lastAction became a List enumeration, so
         # Indigo now auto-generates lastAction.<value> boolean sub-states. A
         # device created before the change keeps its old (String) cached state
-        # list until we refresh it. Detect by the absence of a known sub-state:
+        # list until we refresh it. Detect by the absence of a sub-state:
         # stateListOrDisplayStateIdChanged() surfaces the sub-states and they
         # persist on the device record, so this skips on subsequent starts.
         # (A guard pluginProp is NOT used — replacePluginPropsOnServer during
         # deviceStartComm doesn't reliably persist.)
-        if dev.deviceTypeId == "z2mButton" and "lastAction.single" not in dev.states:
-            try:
-                dev.stateListOrDisplayStateIdChanged()
-                log(f"{dev.name}: migrated lastAction to enumeration — per-action "
-                    f"sub-states (lastAction.single/.double/.hold/...) now "
-                    f"available; the matching one goes true on the next press")
-            except Exception as e:
-                log(f"{dev.name}: lastAction enum state-list refresh failed: {e}",
-                    level="WARNING")
+        # EVERY declared option is checked, not only "single" (deep review
+        # 07-12-2026, finding 88): Indigo keeps each device's own list and
+        # refuses a value that list does not hold, so a button made after
+        # 1.9.12 but before a later option was added would have had that
+        # option's presses refused.
+        if dev.deviceTypeId == "z2mButton":
+            missing = sorted(v for v in _BUTTON_ACTION_VALUES
+                             if f"lastAction.{v}" not in dev.states)
+            if missing:
+                try:
+                    dev.stateListOrDisplayStateIdChanged()
+                    dev.refreshFromServer()
+                    log(f"{dev.name}: refreshed its list of button actions: "
+                        f"{len(missing)} per-action sub-state(s) (lastAction."
+                        f"{missing[0]} and the like) are now available; the "
+                        f"matching one goes true on the next press")
+                except Exception as e:
+                    log(f"{dev.name}: lastAction enum state-list refresh failed: {e}",
+                        level="WARNING")
 
         if self.debug:
             log(f"Started device: {dev.name} (type={dev.deviceTypeId}, name={fname})")
 
-        # Request current state after brief delay (MQTT needs time to settle)
-        prefix = self._device_prefix(dev)
-        self._schedule_state_request(dev.id, fname, dev.deviceTypeId, prefix,
-                                     dev_props=dict(dev.pluginProps))
+        # Request current state after brief delay (MQTT needs time to settle).
+        # Only from a device that can answer and has something zigbee2mqtt
+        # can read (finding 80): a sleeping battery sensor or button was
+        # asked for a "state" it does not have at every plugin start.
+        self._book_state_request(dev, fname, self._device_prefix(dev), at_start=True)
 
     def _schedule_state_request(self, dev_id, fname, device_type_id, prefix,
                                 dev_props=None):
@@ -775,13 +799,36 @@ class Plugin(
     # ── Auto-create helpers ───────────────────────────────────────────────────
 
     def _ensure_device_folder(self, name):
-        """Return id of named device folder, creating it if absent."""
-        for folder in indigo.devices.folders:
+        """Return the id of the folder new devices go in, creating it if absent.
+
+        The folder is remembered by its id (deep review 07-12-2026, finding
+        171), so one the user has renamed is still used. It was found by its
+        name alone, and a fresh 'Zigbee2MQTT' folder appeared the next time a
+        device paired. The name is the fallback: for the first time, and when
+        the remembered folder has been deleted.
+        """
+        folders = list(indigo.devices.folders)
+        try:
+            stored = int(self.pluginPrefs.get(PREF_DEVICE_FOLDER) or 0)
+        except (TypeError, ValueError):
+            stored = 0
+        if stored and any(folder.id == stored for folder in folders):
+            return stored
+        for folder in folders:
             if folder.name == name:
+                self._remember_device_folder(folder.id)
                 return folder.id
         new_folder = indigo.devices.folder.create(name)
         log(f"Created device folder: '{name}'")
+        self._remember_device_folder(new_folder.id)
         return new_folder.id
+
+    def _remember_device_folder(self, folder_id):
+        try:
+            self.pluginPrefs[PREF_DEVICE_FOLDER] = int(folder_id)
+        except Exception as e:
+            if self.debug:
+                log(f"could not remember the device folder: {e}")
 
     def _build_plugin_props(self, device_type_id, device_data, definition, exposes):
         """Build the pluginProps dict for a new auto-created device."""
@@ -958,7 +1005,13 @@ class Plugin(
                             or props.get("has_humidity",    False)
                             or props.get("has_pressure",    False)
                             or props.get("has_illuminance", False))
-            if has_contact and not has_occ and not has_leak:
+            if props.get("has_smoke", False):
+                # A smoke alarm is a smoke alarm whatever else it measures:
+                # one that also reports temperature was presented to
+                # HomeKitLink and control pages as a thermometer (deep
+                # review 07-12-2026, finding 81).
+                target = indigo.kSensorDeviceSubType.Smoke
+            elif has_contact and not has_occ and not has_leak:
                 target = indigo.kSensorDeviceSubType.DoorWindow
             elif has_occ and not has_contact and not has_leak:
                 target = indigo.kSensorDeviceSubType.Motion
@@ -995,8 +1048,11 @@ class Plugin(
 
         # Always call replacePluginPropsOnServer when capability data is present.
         # Indigo only propagates native attributes to the device via this call.
-        with self.props_lock:   # atomic RMW vs the other props writers
-            new_props = dict(dev.pluginProps)
-            new_props.update(self._compute_light_native_flags(has_col, has_ct))
-            dev.replacePluginPropsOnServer(new_props)
+        # The props written are the server's copy, read inside the lock, with
+        # the four flags added (deep review 07-12-2026, finding 84). The copy
+        # handed to deviceStartComm was written back whole, so a prop the
+        # message thread had stored since (a newly seen payload field) was
+        # put back as it had been.
+        flags = self._compute_light_native_flags(has_col, has_ct)
+        self._rewrite_props(dev, lambda new_props: new_props.update(flags))
 

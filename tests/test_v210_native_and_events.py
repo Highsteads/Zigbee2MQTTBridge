@@ -16,6 +16,7 @@
 # Version:     1.0
 
 import indigo  # stub
+import pytest
 from indigo_stub import FakeTrigger
 
 
@@ -37,6 +38,9 @@ def test_native_battery_carries_a_percent_ui_value(plugin, make_device):
     assert ui == "42%"
 
 
+# The value is one no handler makes; it is handed straight to the writer to
+# test the native mirror, and real Indigo would refuse the custom-state write.
+@pytest.mark.expects_dropped_batch
 def test_absent_battery_never_becomes_zero(plugin, make_device):
     """None is 'no reading', not 'flat' — reporting 0 would be a false alert."""
     dev = make_device(702, "Quiet Sensor", "z2mSensor")
@@ -45,12 +49,18 @@ def test_absent_battery_never_becomes_zero(plugin, make_device):
     assert dev.pluginProps.get("SupportsBatteryLevel") is not True
 
 
+# The value is one no handler makes; it is handed straight to the writer to
+# test the native mirror, and real Indigo would refuse the custom-state write.
+@pytest.mark.expects_dropped_batch
 def test_unparseable_battery_is_ignored(plugin, make_device):
     dev = make_device(703, "Odd Sensor", "z2mSensor")
     plugin._apply_updates(dev, [("battery", "not a number")])
     assert "batteryLevel" not in dev.states
 
 
+# The value is one no handler makes; it is handed straight to the writer to
+# test the native mirror, and real Indigo would refuse the custom-state write.
+@pytest.mark.expects_dropped_batch
 def test_boolean_battery_is_ignored(plugin, make_device):
     """True would otherwise coerce to 1% and read as a nearly-flat cell."""
     dev = make_device(704, "Odd Sensor", "z2mSensor")
@@ -96,6 +106,9 @@ def test_power_and_energy_reach_the_native_attributes(plugin, make_device):
     assert dev.states.get("accumEnergyTotal") == 6.84
 
 
+# The value is one no handler makes; it is handed straight to the writer to
+# test the native mirror, and real Indigo would refuse the custom-state write.
+@pytest.mark.expects_dropped_batch
 def test_null_energy_after_a_z2m_restart_is_ignored(plugin, make_device):
     dev = make_device(711, "Salus Plug", "z2mRelay")
     plugin._apply_updates(dev, [("power", None), ("energy", None)])
@@ -551,6 +564,9 @@ def test_mains_device_is_not_seeded_a_battery_state(plugin, make_device):
                                    "has_battery": False})
     plugin._ensure_device_states(dev)
     assert "battery" not in dev.states
+    dev.states["battery"] = 0            # Indigo's own zero for the state
+    plugin._label_unreported_readings(dev, new=True)
+    assert "battery.ui" not in dev.states, "no cell, so nothing to wait for"
 
 
 def test_battery_device_still_gets_its_state(plugin, make_device):
@@ -559,7 +575,11 @@ def test_battery_device_still_gets_its_state(plugin, make_device):
                                    "power_source": "Battery",
                                    "has_battery": True, "has_contact": True})
     plugin._ensure_device_states(dev)
-    assert "battery" in dev.states
+    assert "battery" not in dev.states, "a reading is never seeded"
+    # Indigo itself holds a zero for the declared state: that one is labelled.
+    dev.states["battery"] = 0
+    plugin._label_unreported_readings(dev)
+    assert dev.states["battery.ui"] == "Not reported yet"
 
 
 def test_unknown_power_source_is_not_treated_as_mains(plugin, make_device):
@@ -567,9 +587,10 @@ def test_unknown_power_source_is_not_treated_as_mains(plugin, make_device):
     would hide a genuinely flat cell — the costlier of the two mistakes."""
     dev = make_device(762, "Mystery Sensor", "z2mContactSensor",
                       pluginProps={"friendly_name": "Mystery Sensor",
-                                   "has_battery": True, "has_contact": True})
-    plugin._ensure_device_states(dev)
-    assert "battery" in dev.states
+                                   "has_battery": True, "has_contact": True},
+                      states={"battery": 0})
+    plugin._label_unreported_readings(dev)
+    assert dev.states["battery.ui"] == "Not reported yet"
 
 
 def test_is_mains_powered_reads_only_an_explicit_answer(plugin_mod):

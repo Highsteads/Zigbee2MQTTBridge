@@ -158,8 +158,18 @@ def test_request_state_default_uses_state_get(plugin, monkeypatch):
     plugin.mqtt_connected = True   # /get is a quiet no-op offline since v2.0.0
     sent = []
     monkeypatch.setattr(plugin, "_publish", lambda t, p: sent.append((t, p)))
-    plugin._request_state("Door", device_type_id="z2mContactSensor")
-    assert sent == [("zigbee2mqtt/Door/get", {"state": ""})]
+    plugin._request_state("Plug", device_type_id="z2mRelay")
+    assert sent == [("zigbee2mqtt/Plug/get", {"state": ""})]
+
+
+def test_request_state_asks_no_sensor_whose_expose_is_not_known(plugin, monkeypatch):
+    """Nothing is known to be readable until the device list has arrived, so
+    the automatic request asks a sensor for nothing (finding 80)."""
+    plugin.mqtt_connected = True
+    sent = []
+    monkeypatch.setattr(plugin, "_publish", lambda t, p: sent.append((t, p)))
+    assert plugin._request_state("Door", device_type_id="z2mContactSensor") is None
+    assert sent == []
 
 
 def test_request_state_light_includes_extras(plugin, monkeypatch):
@@ -177,7 +187,8 @@ def test_request_state_uses_provided_prefix(plugin, monkeypatch):
     plugin.mqtt_connected = True   # /get is a quiet no-op offline since v2.0.0
     sent = []
     monkeypatch.setattr(plugin, "_publish", lambda t, p: sent.append((t, p)))
-    plugin._request_state("Garage Door", prefix="zigbee2mqtt_garage")
+    plugin._request_state("Garage Door", device_type_id="z2mRelay",
+                          prefix="zigbee2mqtt_garage")
     assert sent[0][0] == "zigbee2mqtt_garage/Garage Door/get"
 
 

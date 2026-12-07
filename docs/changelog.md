@@ -7,6 +7,20 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.20.10 — 7 December 2026
+
+The fourth batch of fixes from the full review, about new devices, what a device shows before it has reported, and what the plugin asks at start.
+
+- A reading a device has not sent yet now shows "Not reported yet" rather than a real-looking 0, and the energy meter backfill and Energy Reset no longer take such a 0 as a reading.
+- At start the plugin no longer asks battery sensors and buttons for their state, and never asks a switch, blind or lock for a state zigbee2mqtt cannot read. A two-gang switch is asked for its own channel.
+- A new device is no longer created when an Indigo device for the same radio already exists, disabled ones included, and a new device whose name is taken gets its bridge in brackets.
+- New devices still go to the Zigbee2MQTT folder after it has been renamed.
+- The device dialog refuses a Friendly Name that no bridge knows.
+- A device disabled in zigbee2mqtt is listed as disabled, not as missing or orphaned.
+- A remote whose brightness can only be read is created as a button, not a light, and a smoke alarm that also reads temperature is shown as a smoke sensor. Devices that already exist keep their type.
+- Refresh Device Capabilities leaves a device alone while zigbee2mqtt is still interviewing it.
+- A device that announces itself several times within a minute keeps what was known before the first announcement.
+
 ## 2.20.9 — 7 December 2026
 
 The third batch of fixes from the full review, about sensors, buttons and how each message reaches Indigo.
@@ -17,7 +31,7 @@ The third batch of fixes from the full review, about sensors, buttons and how ea
 - A device is turned into a button only on complete evidence from its own zigbee2mqtt (a live message, a finished interview and an action in its description), and never if it reports presence, contact or an alarm.
 - A Zigbee device listed by both bridges stays with the bridge its Indigo device is set up on, and the plugin says so once. Stopping one Indigo device no longer cuts off another set up for the same Zigbee device, and two Indigo devices set up for one Zigbee device get one warning.
 - A split-out device is fed only by the device it was split from, so a copy of a device no longer writes into another's split-out devices. The illuminance device now reads illuminance_lux when the sensor sends it.
-- A new number field is created as a decimal number. Indigo cannot change a state's type once it exists, so a value that does not fit an existing state, such as a word sent to an on/off state, is skipped with one warning rather than written wrongly.
+- A new number field is created as a decimal number. Indigo cannot change a state's type once it exists, so a fraction sent to a whole-number state is rounded, and a word sent to an on/off state is skipped, each with one warning, rather than written wrongly.
 - Each message is now written to Indigo in one go, so a trigger never sees half a message, and SQL Logger records one row per message rather than one for each state.
 - A motion source stops counting only when the device no longer lists it. An occupancy sensor that sends pir now shows it as a state.
 - Settings the plugin writes to a device are read fresh first, so two writes at once no longer undo each other.

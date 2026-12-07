@@ -217,10 +217,17 @@
     </Device>
 
     <!-- ================================================================
-         z2mSensor — Zigbee sensor (sensor class)
-         Native states: onOffState, sensorValue
-         onOffState assignment priority: waterLeak > occupancy > contact
-         sensorValue priority: temperature > illuminance > humidity > pressure
+         z2mSensor — Zigbee sensor (sensor class), the catch-all type
+         Native state: onOffState only. It is ON while any alarm the device
+         has (smoke, carbon monoxide, gas, water leak) is raised; a device
+         with no alarm follows its motion or presence, else its contact
+         (ON = open).
+         There is NO native sensorValue: the plugin does not set
+         SupportsSensorValue on this type, so Indigo gives the device none
+         and nothing writes one. Temperature, humidity, pressure and
+         illuminance are custom states of those names. The same holds for
+         z2mTemperatureSensor below, which shows its custom temperature state
+         in the device list through UiDisplayStateId.
          ================================================================ -->
     <Device type="sensor" id="z2mSensor">
         <Name>Z2M Sensor</Name>

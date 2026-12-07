@@ -132,7 +132,7 @@ class BridgeMixin:
             self._start_availability_wait(prefixes)
             asked = self._refresh_after_connect(prefixes)
             if asked:
-                log_activity(self, f"Asked {asked} mains device(s) for their "
+                log_activity(self, f"Asking {asked} mains device(s) for their "
                                    f"current state after connecting")
             return
         if topic == "__disconnected__":
@@ -264,8 +264,15 @@ class BridgeMixin:
         # Preserve entries from the other prefix; replace only entries for this prefix
         new_cache = {ieee: d for ieee, d in self.bridge_devices.items()
                      if d.get("_mqtt_prefix") != prefix}
+        # Devices this bridge lists as disabled: left out of the cache as
+        # before, but remembered, so the orphan report and the capability
+        # refresh can say "disabled in zigbee2mqtt" and not "removed"
+        # (deep review 07-12-2026, finding 146). Rebuilt from every list.
+        disabled_here = {}
         for d in payload:
             ieee = d.get("ieee_address", "")
+            if ieee and d.get("disabled", False) and d.get("type") != "Coordinator":
+                disabled_here[ieee] = str(d.get("friendly_name") or "").strip()
             if not ieee or d.get("disabled", False):
                 continue
             if d.get("type") == "Coordinator":
@@ -282,6 +289,7 @@ class BridgeMixin:
                 continue      # listed by both bridges: the device's own one stands
             new_cache[ieee] = entry
         self.bridge_devices = new_cache
+        self._disabled_devices[prefix] = disabled_here
         count = len(self.bridge_devices)
         if self.debug or count != old_count:
             label = f" [{prefix}]" if prefix != self._topic_prefix() else ""
@@ -328,10 +336,12 @@ class BridgeMixin:
                              or (ieee in pending
                                  and not _interview_unfinished(new_cache[ieee])))}
             if new_ieee:
-                folder_id      = self._ensure_device_folder(DEVICE_FOLDER_NAME)
-                existing_names = self._get_existing_friendly_names()
+                folder_id       = self._ensure_device_folder(DEVICE_FOLDER_NAME)
+                existing_names  = self._get_existing_friendly_names()
+                existing_radios = self._existing_radios()
                 for ieee in new_ieee:
-                    self._try_create_device(new_cache[ieee], folder_id, existing_names)
+                    self._try_create_device(new_cache[ieee], folder_id,
+                                            existing_names, existing_radios)
 
         # Backfill power_source onto devices created before v2.2.0 stored it.
         # Done HERE rather than in deviceStartComm because the cache is empty at
@@ -347,6 +357,19 @@ class BridgeMixin:
         self._update_coordinator(prefix, deviceCount=sum(
             1 for d in self.bridge_devices.values()
             if d.get("_mqtt_prefix") == prefix))
+
+    def _disabled_in_zigbee2mqtt(self, dev):
+        """True when a bridge's latest device list shows this device's radio,
+        or its name on its own bridge, as disabled there (finding 146)."""
+        ieee  = (dev.pluginProps.get("ieee_address") or "").strip()
+        fname = (dev.pluginProps.get("friendly_name") or "").strip()
+        for prefix, entries in self._disabled_devices.items():
+            if ieee and ieee in entries:
+                return True
+            if (not ieee and fname and prefix == self._device_prefix(dev)
+                    and fname in entries.values()):
+                return True
+        return False
 
     def _keep_other_bridges_entry(self, ieee, prefix, other_prefix, fname):
         """An IEEE address that BOTH bridges list: True to keep the entry
@@ -1106,14 +1129,25 @@ class BridgeMixin:
         # A device can announce more than once in one power-up, and a repeat
         # can land after its own report of coming on. Read then, its on/off
         # would say "was on" for a lamp that lit itself. So a repeat within
-        # ANNOUNCE_REPEAT of the same device's last announce carries that
-        # entry's onBefore forward, null included, and the first announce of
-        # the burst decides for all of them (P2 audit N1).
-        for earlier in kept:                      # newest first
-            if earlier["device"] == name:
-                if abs(when - earlier["epoch"]) <= ANNOUNCE_REPEAT:
-                    on_before = earlier["onBefore"]
-                break
+        # ANNOUNCE_REPEAT of the FIRST announce of its burst carries that
+        # entry's onBefore forward, null included, and the first announce
+        # decides for all of them (P2 audit N1).
+        #
+        # The window is pinned to that first announce, the one whose onBefore
+        # was read and not carried (P3 audit N2). Measured from the newest
+        # earlier entry it rolled: a lamp switched by hand between announces
+        # each under a minute apart kept an onBefore from long before. The
+        # first of a burst is found from the entries themselves, oldest
+        # first: an announce more than ANNOUNCE_REPEAT after the first of the
+        # burst before it began a new one.
+        first = None
+        for earlier in reversed(kept):            # oldest first
+            if earlier["device"] != name:
+                continue
+            if first is None or earlier["epoch"] - first["epoch"] > ANNOUNCE_REPEAT:
+                first = earlier
+        if first is not None and abs(when - first["epoch"]) <= ANNOUNCE_REPEAT:
+            on_before = first["onBefore"]
         entries = ([{"device": name, "time": stamp, "epoch": round(float(when), 3),
                      "onBefore": on_before}] + kept)[:ANNOUNCE_KEEP]
         self._recent_announces[prefix] = entries

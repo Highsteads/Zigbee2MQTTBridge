@@ -500,7 +500,8 @@ def test_first_device_after_a_coordinator_only_list_is_created(plugin, monkeypat
     created = []
     monkeypatch.setattr(plugin, "_ensure_device_folder", lambda name: 1)
     monkeypatch.setattr(plugin, "_try_create_device",
-                        lambda entry, folder, existing: created.append(entry["ieee_address"]))
+                        lambda entry, folder, existing, radios=None:
+                        created.append(entry["ieee_address"]))
     coordinator = {"ieee_address": "0x00", "type": "Coordinator"}
     first = {"ieee_address": "0x01", "type": "EndDevice", "friendly_name": "First",
              "definition": {"exposes": []}}
@@ -512,7 +513,8 @@ def test_first_device_after_a_coordinator_only_list_is_created(plugin, monkeypat
 def test_the_startup_list_is_still_not_auto_created(plugin, monkeypatch):
     created = []
     monkeypatch.setattr(plugin, "_try_create_device",
-                        lambda entry, folder, existing: created.append(entry["ieee_address"]))
+                        lambda entry, folder, existing, radios=None:
+                        created.append(entry["ieee_address"]))
     plugin._process_bridge_devices([{"ieee_address": "0x05", "type": "EndDevice",
                                      "friendly_name": "Old",
                                      "definition": {"exposes": []}}], PREFIX)

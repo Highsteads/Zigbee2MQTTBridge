@@ -306,3 +306,91 @@ def test_no_value_of_the_wrong_type_ever_reaches_the_server(plugin, make_device)
         plugin._capture_raw_fields(dev, payload)
     assert dev.dropped == []
     assert inner.states == {"a": 2.0, "b": False, "c": False, "d": "[1,2]"}
+
+
+# ── a new field is announced to the server, and a failure undoes only itself ─
+
+def _thing(plugin, make_device, dev_id=8950, **props):
+    base = {"friendly_name": "Thing", "mqtt_prefix": "zigbee2mqtt",
+            "ieee_address": f"0x00124b00dead{dev_id:04d}"}
+    base.update(props)
+    dev = make_device(dev_id, "Thing", "z2mRelay", pluginProps=base)
+    plugin.friendly_name_map[("zigbee2mqtt", "Thing")] = dev.id
+    return dev
+
+
+def _say(plugin, payload):
+    plugin.msg_queue.put(("zigbee2mqtt/Thing", payload, False))
+    plugin._drain_queue()
+
+
+def test_a_new_field_refreshes_the_devices_state_list_once(plugin, make_device,
+                                                           monkeypatch):
+    """P3 audit N5 (D8). Indigo refuses a write to a state the device's own
+    list does not hold, so the list is refreshed before the first write of a
+    new field, and not again for a field already known."""
+    monkeypatch.setattr(plugin, "_check_setting_drift", lambda *a, **k: None)
+    dev = _thing(plugin, make_device)
+    order = []
+    real_refresh = dev.stateListOrDisplayStateIdChanged
+    real_write = dev.updateStatesOnServer
+
+    def refresh():
+        order.append("refresh")
+        return real_refresh()
+
+    def write(updates, clearErrorState=True):
+        if any(u["key"] == "childLock" for u in updates):
+            order.append("write")
+        return real_write(updates, clearErrorState=clearErrorState)
+
+    dev.stateListOrDisplayStateIdChanged = refresh
+    dev.updateStatesOnServer = write
+    _say(plugin, {"state": "ON", "child_lock": "LOCK"})
+    assert dev.state_list_refreshes == 1
+    assert order == ["refresh", "write"]
+    assert dev.states["childLock"] == "LOCK"
+    _say(plugin, {"state": "ON", "child_lock": "UNLOCK"})
+    assert dev.state_list_refreshes == 1
+    assert dev.states["childLock"] == "UNLOCK"
+
+
+def test_a_failed_refresh_puts_back_only_the_two_keys_it_wrote(
+        plugin, make_device, monkeypatch, logs):
+    """P3 audit N5 (P4). The rollback must not write back a whole copy of the
+    props as they were: a prop saved meanwhile would be undone with it."""
+    monkeypatch.setattr(plugin, "_check_setting_drift", lambda *a, **k: None)
+    dev = _thing(plugin, make_device, dev_id=8951, seenDynamicKeys="oldField",
+                 dynamicKeyTypes='{"oldField":"str"}', keep_me="as it was")
+
+    def refuse():
+        # Another writer saves a prop, and changes one, before the failure.
+        props = dict(dev.pluginProps)
+        props["saved_since"] = "yes"
+        props["keep_me"] = "changed since"
+        dev.replacePluginPropsOnServer(props)
+        raise RuntimeError("server said no")
+
+    dev.stateListOrDisplayStateIdChanged = refuse
+    _say(plugin, {"state": "ON", "child_lock": "LOCK"})
+    assert logs.event_has("rolling back", level="ERROR")
+    assert dev.pluginProps["seenDynamicKeys"] == "oldField"
+    assert dev.pluginProps["dynamicKeyTypes"] == '{"oldField":"str"}'
+    assert dev.pluginProps["saved_since"] == "yes"
+    assert dev.pluginProps["keep_me"] == "changed since"
+    assert "childLock" not in dev.states
+
+
+def test_a_failed_first_field_leaves_no_trace_of_the_two_keys(
+        plugin, make_device, monkeypatch, logs):
+    monkeypatch.setattr(plugin, "_check_setting_drift", lambda *a, **k: None)
+    dev = _thing(plugin, make_device, dev_id=8952)
+
+    def refuse():
+        raise RuntimeError("server said no")
+
+    dev.stateListOrDisplayStateIdChanged = refuse
+    _say(plugin, {"state": "ON", "child_lock": "LOCK"})
+    assert "seenDynamicKeys" not in dev.pluginProps
+    assert "dynamicKeyTypes" not in dev.pluginProps
+    assert dev.pluginProps["friendly_name"] == "Thing"
