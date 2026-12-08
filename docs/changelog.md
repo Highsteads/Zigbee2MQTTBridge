@@ -7,6 +7,17 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.25.0 — 8 December 2026
+
+A feature release with the last four parts of the comparison with other zigbee2mqtt integrations. Each is built from zigbee2mqtt's documents and not yet proven on real hardware, so a report of how it behaves is welcome.
+
+- More than two zigbee2mqtt networks. More Topic Prefixes in Configure takes a third and beyond, up to eight in all, and each network can have a name that menus and log lines show in place of its topic. A save that only changes a name keeps MQTT connected, and the two existing prefix fields work exactly as before.
+- Replace a Device..., in the plugin's menu and as an action. When a Zigbee device fails and a new one is paired in its place, the old Indigo device is kept, with its id, name, triggers and settings, and pointed at the new one. The Indigo device made for the newcomer, if there is one, is switched off and renamed "(replaced, safe to delete)", never deleted, and nothing is sent to zigbee2mqtt.
+- zigbee2mqtt Device Options..., in the plugin's menu, and the Set zigbee2mqtt Device Option action. They change one of the settings zigbee2mqtt keeps about a device, such as a temperature offset or how long occupancy is held, from a list that shows each one's present value, and the log says what zigbee2mqtt changed and whether it needs a restart.
+- Thermostats that can cool, have a fan or have presets now get Indigo's Cool mode, cool setpoint and fan modes, and a Set Thermostat Preset action, each only where zigbee2mqtt lists it. Radiator valves that only heat are unchanged. Two new states, Preset and Device Fan Mode, show the device's own words.
+- A device's native battery or energy reading is written only when the device has that state, so a server that never gives a device one no longer logs an error for every report.
+- A feature named preset is no longer marked as one that may restart or reset the device.
+
 ## 2.24.1 — 8 December 2026
 
 A patch with fixes from the audit of 2.24.0, all in the two new features.

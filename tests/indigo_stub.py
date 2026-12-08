@@ -429,6 +429,7 @@ class FakeDevice:
         self.pluginProps     = Dict(pluginProps or {})
         self.ownerProps      = self.pluginProps           # alias used by plugin code
         self.states          = states or {}
+        self._add_native_states()   # Indigo gives them at creation too (v2.25.0)
         self.state_writes    = []                         # list of (key, value, ui)
         self.batch_writes    = []                         # one (keys, clearErrorState) per updateStatesOnServer call
         self.dropped_batches = []                         # (keys, (key, value, type)) per refused batch
@@ -592,6 +593,22 @@ class FakeDevice:
         # Indigo stores it, so a key Indigo would refuse fails the test.
         self.pluginProps = Dict(new_props)
         self.ownerProps  = self.pluginProps
+        # Indigo gives the device a native state once its Supports* property
+        # is set (conditional inheritance); Woad does not. A test sets
+        # dev.server_adds_native_states = False to model a server that never
+        # adds them (v2.25.0).
+        self._add_native_states()
+
+    def _add_native_states(self):
+        if getattr(self, "server_adds_native_states", True):
+            for key, gate in self._CONDITIONAL_NATIVE_STATES.items():
+                if self.pluginProps.get(gate, False) and key not in self.states:
+                    self.states[key] = self._NATIVE_START.get(key, 0)
+
+    _NATIVE_START = {"batteryLevel": 0, "curEnergyLevel": 0.0,
+                     "accumEnergyTotal": 0.0, "hvacHeaterIsOn": False,
+                     "hvacCoolerIsOn": False, "setpointCool": 0.0,
+                     "hvacFanMode": 0}
 
     def replaceOnServer(self):
         return None

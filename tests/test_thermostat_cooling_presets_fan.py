@@ -381,7 +381,7 @@ def test_a_stray_cooling_report_does_not_reach_a_heat_only_valve(plugin, make_de
     assert "setpointCool" not in written and "hvacFanMode" not in written
     assert "hvacCoolerIsOn" not in written and "hvacHeaterIsOn" not in written
     assert dev.states["temperatureInput1"] == 20.5
-    assert dev.states["runningState"] == "cool" and dev.states["fanMode"] == "auto"
+    assert dev.states["runningState"] == "cool" and dev.states["deviceFanMode"] == "auto"
     assert logs.at("WARNING") == [] and logs.at("ERROR") == []
 
 
@@ -416,7 +416,8 @@ def test_the_cool_setpoint_is_set_and_stepped_from_what_was_reported(
     out = _published(plugin, monkeypatch)
     _do(plugin, dev, indigo.kThermostatAction.SetCoolSetpoint, "24.26")
     assert out == [(f"{HOUSE}/{dev.name}/set", {"occupied_cooling_setpoint": 24.3})]
-    assert "setpointCool" not in dev.states, "the state waits for the device's own report"
+    assert "setpointCool" not in [w[0] for w in dev.state_writes], \
+        "the state waits for the device's own report"
 
     plugin._process_thermostat_state(dev, {"occupied_cooling_setpoint": 25})
     assert dev.states["setpointCool"] == 25.0
@@ -607,7 +608,7 @@ def test_the_report_sets_mode_setpoint_fan_and_preset(plugin, make_device):
     assert dev.states["hvacOperationMode"] == indigo.kHvacMode.Cool
     assert dev.states["setpointCool"] == 24.5 and dev.states["setpointHeat"] == 19.0
     assert dev.states["hvacFanMode"] == indigo.kFanMode.AlwaysOn
-    assert dev.states["fanMode"] == "on" and dev.states["preset"] == "hold"
+    assert dev.states["deviceFanMode"] == "on" and dev.states["preset"] == "hold"
     assert dev.states["hvacCoolerIsOn"] is True and dev.states["hvacHeaterIsOn"] is False
     assert dev.states["runningState"] == "cool"
 
@@ -626,7 +627,7 @@ def test_a_fan_word_indigo_has_no_mode_for_is_shown_and_not_guessed(plugin, make
     dev = _made(plugin, make_device, "air con")
     plugin._process_thermostat_state(dev, {"fan_mode": "auto"})
     plugin._process_thermostat_state(dev, {"fan_mode": "medium"})
-    assert dev.states["fanMode"] == "medium"
+    assert dev.states["deviceFanMode"] == "medium"
     assert dev.states["hvacFanMode"] == indigo.kFanMode.Auto, \
         "Indigo has only Auto and Always On: its own state is left as last reported"
     assert [w[0] for w in dev.state_writes].count("hvacFanMode") == 1
@@ -656,17 +657,18 @@ def test_presets_show_on_a_thermostat_without_cooling(plugin, make_device):
     dev = _made(plugin, make_device, "presets")
     plugin._process_thermostat_state(dev, {"preset": "away", "system_mode": "heat"})
     assert dev.states["preset"] == "away"
-    assert "hvacCoolerIsOn" not in dev.states and "hvacFanMode" not in dev.states
+    written = [w[0] for w in dev.state_writes]
+    assert "hvacCoolerIsOn" not in written and "hvacFanMode" not in written
 
 
 def test_the_whole_message_route_reaches_the_new_states(plugin, make_device):
     dev = _made(plugin, make_device, "heat and cool")
     plugin._process_message(f"{HOUSE}/{dev.name}",
                             {"preset": "hold", "fan_mode": "low", "system_mode": "cool"})
-    assert dev.states["preset"] == "hold" and dev.states["fanMode"] == "low"
+    assert dev.states["preset"] == "hold" and dev.states["deviceFanMode"] == "low"
     assert dev.states["hvacOperationMode"] == indigo.kHvacMode.Cool
     seen = str(dev.pluginProps.get("seenDynamicKeys", "")).split(",")
-    assert "preset" not in seen and "fanMode" not in seen, \
+    assert "preset" not in seen and "deviceFanMode" not in seen, \
         "a declared state is not also captured as a made-up one"
 
 
@@ -750,11 +752,11 @@ def test_the_two_new_states_are_declared_for_thermostats_only():
     have = {}
     for device in root:
         ids = {s.get("id") for s in device.iter("State")}
-        if {"preset", "fanMode"} & ids:
+        if {"preset", "deviceFanMode"} & ids:
             have[device.get("id")] = {
                 s.get("id"): s.find("ValueType").text.strip()
-                for s in device.iter("State") if s.get("id") in ("preset", "fanMode")}
-    assert have == {"z2mThermostat": {"preset": "String", "fanMode": "String"}}
+                for s in device.iter("State") if s.get("id") in ("preset", "deviceFanMode")}
+    assert have == {"z2mThermostat": {"preset": "String", "deviceFanMode": "String"}}
 
 
 def test_an_existing_thermostat_gets_the_new_states_quietly_at_start(
@@ -765,12 +767,12 @@ def test_an_existing_thermostat_gets_the_new_states_quietly_at_start(
     dev = _made(plugin, make_device, "heat only", states=older)
     _start(plugin, monkeypatch, dev)
     assert logs.activity_has("registered 2 new state(s) added in this version "
-                             "(preset, fanMode)")
+                             "(preset, deviceFanMode)")
     assert not [m for m in logs.event_messages if "new state" in m], \
         "every thermostat at once, and routine: the plugin's own log"
     refreshes = dev.state_list_refreshes
     assert refreshes == 1
-    dev.states.update({"preset": "", "fanMode": ""})
+    dev.states.update({"preset": "", "deviceFanMode": ""})
     _start(plugin, monkeypatch, dev)
     assert dev.state_list_refreshes == refreshes, "only while a state is missing"
 

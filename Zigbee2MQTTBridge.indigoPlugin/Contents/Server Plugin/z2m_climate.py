@@ -40,8 +40,10 @@
 #              was sent: hvacOperationMode, setpointCool, hvacFanMode,
 #              hvacCoolerIsOn and hvacHeaterIsOn are written from the report
 #              alone. The device's own words are kept in the states `preset`
-#              and `fanMode` (the names these fields already had when the
-#              plugin picked them up by themselves). A mode or fan word Indigo
+#              and `deviceFanMode`. Not `fanMode`: every Indigo thermostat
+#              already has a property by that name (a shortcut to hvacFanMode),
+#              and a custom state named like a device property is shadowed by
+#              it, as batteryLevel is (v2.25.0 lead fix). A mode or fan word Indigo
 #              has no value for (dry, fan_only, low, medium, high) leaves
 #              Indigo's state as it was last reported.
 # Author:      CliveS & Claude Fable 5.2
@@ -81,7 +83,7 @@ NO_LIST       = ("the device list from zigbee2mqtt has not arrived yet, so the "
 EXTRA_FLAGS = (("has_cooling", "cooling"), ("has_presets", "presets"),
                ("has_fan_modes", "fan modes"))
 # The device's own words, declared in Devices.xml for z2mThermostat.
-CLIMATE_STATES = ("preset", "fanMode")
+CLIMATE_STATES = ("preset", "deviceFanMode")
 COOL_SETPOINT = "occupied_cooling_setpoint"
 HEAT_SETPOINTS = ("occupied_heating_setpoint", "current_heating_setpoint")
 
@@ -401,7 +403,7 @@ class ClimateMixin:
         if "fan_mode" in payload:
             word = _text_word(payload["fan_mode"])
             if word is not None:
-                updates.append(("fanMode", word))
+                updates.append(("deviceFanMode", word))
                 if props.get("SupportsHvacFanMode", False):
                     fan = {"auto": indigo.kFanMode.Auto,
                            "on":   indigo.kFanMode.AlwaysOn}.get(word.lower())

@@ -40,6 +40,7 @@
 # Date:        08-12-2026
 # Version:     1.0
 
+import re
 import z2m_helpers
 from z2m_groups import is_group
 from z2m_secondary import is_secondary
@@ -144,7 +145,9 @@ def is_risky(spec):
     """True for a name such as reset, restart or factory."""
     words = " ".join(str(spec.get(k) or "") for k in ("property", "name", "label"))
     words = words.lower()
-    return any(word in words for word in RISKY_WORDS)
+    # A risky word must start a word: "preset" holds "reset" but is not one
+    # (v2.25.0). "factory_reset", "soft reset" and "resetEnergy" still are.
+    return any(re.search(rf"(?<![a-z]){word}", words) for word in RISKY_WORDS)
 
 
 class SetFeatureMixin:

@@ -108,7 +108,7 @@ _HANDLED_KEYS_BY_TYPE = {
                              "pir", "contact", "temperature", "humidity", "pressure",
                              "illuminance", "illuminance_lux", "battery"},
     "z2mLock":              {"state", "lock_state", "battery"},
-    # preset and fan_mode are the declared states `preset` and `fanMode`
+    # preset and fan_mode are the declared states `preset` and `deviceFanMode`
     # (v2.25.0). occupied_cooling_setpoint is NOT here: it reaches Indigo's
     # setpointCool only on a thermostat that has one to set, so it is still
     # picked up as the plain state it always was.
@@ -132,7 +132,7 @@ def _handled_keys_for(device_type_id):
 # Indigo-reserved state names to avoid as dynamic state IDs (silently shadow
 # native device properties — see global CLAUDE.md and feedback_indigo_state_visibility).
 _RESERVED_STATE_NAMES = {
-    "batteryLevel", "brightnessLevel", "onOffState", "sensorValue",
+    "batteryLevel", "brightnessLevel", "onOffState", "sensorValue", "fanMode",
     "whiteTemperature", "redLevel", "greenLevel", "blueLevel",
     "coolerIsOn", "heaterIsOn", "hvacOperationMode", "temperatureInput1",
     "setpointHeat", "setpointCool",

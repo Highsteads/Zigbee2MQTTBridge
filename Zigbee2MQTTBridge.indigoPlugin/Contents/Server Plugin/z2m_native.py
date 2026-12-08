@@ -143,7 +143,32 @@ class NativeAttributesMixin:
         change, so the very first write can land before it exists.  That one is
         expected and is not worth a warning; anything after it is real and is
         surfaced once per (device, key).
+
+        v2.25.0: a native state the device does not have is never written.
+        Indigo would refuse the write on the server side and log an Error for
+        every report, which no try/except here can see. A server that never
+        creates the state (Woad does not add batteryLevel when a plugin turns
+        SupportsBatteryLevel on after the device was made) logged one such
+        Error a minute for a new motion sensor. The device is read afresh
+        once; if the state is still missing, the write is left out and the
+        plugin's debug log says so once per device and state.
         """
+        if key not in dev.states:
+            try:
+                fresh = indigo.devices[dev.id]
+            except Exception:
+                fresh = None
+            if fresh is None or key not in fresh.states:
+                if not just_enabled:
+                    absent_key = (dev.id, f"absent:{key}")
+                    if absent_key not in self._state_write_warned:
+                        self._state_write_warned.add(absent_key)
+                        if self.debug:
+                            log(f"{dev.name}: it has no native '{key}' state on this "
+                                f"server, so that reading is shown only in its "
+                                f"own state")
+                return False
+            dev = fresh
         try:
             dev.updateStateOnServer(key, value, uiValue=ui_value,
                                     clearErrorState=False)

@@ -1458,7 +1458,7 @@
                 <TriggerLabel>Preset Changed</TriggerLabel>
                 <ControlPageLabel>Preset</ControlPageLabel>
             </State>
-            <State id="fanMode">
+            <State id="deviceFanMode">
                 <ValueType>String</ValueType>
                 <TriggerLabel>Fan Mode Changed</TriggerLabel>
                 <ControlPageLabel>Fan Mode</ControlPageLabel>
