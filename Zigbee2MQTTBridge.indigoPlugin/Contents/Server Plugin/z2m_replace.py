@@ -607,8 +607,10 @@ class ReplaceDeviceMixin:
         made = (f" The Indigo device the plugin had made for the new one is "
                 f"switched off and is now called '{copy_name}': delete it when "
                 f"you are ready." if copy is not None else "")
-        asks = (" As at any start, the plugin then asks the device for its "
-                "current state." if running else "")
+        # Said loosely on purpose: _book_state_request decides at the start
+        # whether this kind of device is asked at all (a battery sensor is not).
+        asks = (" As at any start, the plugin then asks it for its current "
+                "state if it is a kind that can answer." if running else "")
         off = ("" if running else f" '{name}' is switched off in Indigo, so it "
                                   f"receives nothing until you enable it.")
         log(f"{name}: it is now the zigbee2mqtt device '{new_fname}' ({model}) on "

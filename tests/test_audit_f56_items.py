@@ -9,7 +9,7 @@
 #              listed as holding a radio, and counted as holding a name.
 # Author:      CliveS & Claude Opus 5.5
 # Date:        08-12-2026
-# Version:     1.0
+# Version:     1.1
 
 import indigo
 
@@ -44,3 +44,20 @@ def test_a_retired_copy_holds_no_radio_and_no_name(plugin, make_device):
     assert IEEE_OLD not in plugin._existing_radios()
     assert all(fname != "Lamp Spare"
                for _prefix, fname in plugin._get_existing_friendly_names())
+
+
+def test_an_old_address_is_never_handed_back_to_a_retired_copy(plugin, make_device):
+    """A device healed off an address hands it to whichever device still
+    stores it, but never to a copy Replace a Device retired (short audit M3)."""
+    live = make_device(9403, "Hall Plug", "z2mRelay", pluginProps={
+        "friendly_name": "Hall Plug", "ieee_address": IEEE_OLD,
+        "mqtt_prefix": "zigbee2mqtt"})
+    _copy(make_device, 9404, "Hall Plug (replaced, safe to delete)",
+          "Hall Plug Old", IEEE_OLD)
+    plugin.pluginPrefs["mqtt_topic_prefix"] = "zigbee2mqtt"
+    plugin.ieee_map[IEEE_OLD] = live.id
+    cache = {IEEE_NEW: {"friendly_name": "Hall Plug",
+                        "_mqtt_prefix": "zigbee2mqtt"}}
+    assert plugin._heal_ieee_bindings(cache, "zigbee2mqtt") == 1
+    assert plugin.ieee_map.get(IEEE_NEW) == live.id
+    assert IEEE_OLD not in plugin.ieee_map

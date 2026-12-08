@@ -670,6 +670,8 @@ def test_the_whole_message_route_reaches_the_new_states(plugin, make_device):
     seen = str(dev.pluginProps.get("seenDynamicKeys", "")).split(",")
     assert "preset" not in seen and "deviceFanMode" not in seen, \
         "a declared state is not also captured as a made-up one"
+    assert "fanMode" not in seen and "z2mFanMode" not in seen, \
+        "fan_mode is handled, so no made-up state shadows Indigo's fanMode"
 
 
 # ── What the automatic refresh asks for ──────────────────────────────────────

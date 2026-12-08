@@ -277,7 +277,8 @@ def test_the_log_says_what_moved_and_that_nothing_was_deleted_or_sent(house, log
         "folder, triggers and settings are kept, and it shows the old device's "
         "last readings until the new one reports. Nothing was deleted, and "
         "the move itself sent nothing to zigbee2mqtt. As at any start, the "
-            "plugin then asks the device for its current state.")
+            "plugin then asks it for its current state if it is a kind that "
+            "can answer.")
     # zigbee2mqtt still lists the dead plug: removing it is left to the user.
     assert said[-1] == (
         "Kettle Plug: zigbee2mqtt still lists the old device 'Kettle Plug'. "
@@ -305,6 +306,8 @@ def test_a_kept_device_that_is_switched_off_takes_no_route_until_enabled(house, 
     assert NEW not in house.plugin.ieee_map
     assert "is switched off in Indigo, so it receives nothing until you enable it" \
         in _lines(logs, "Shed Plug:")[0]
+    assert "asks it for its current state" not in _lines(logs, "Shed Plug:")[0], \
+        "a switched-off device is not started, so nothing asks it"
     indigo.device.enable(old, value=True)
     house.plugin.deviceStartComm(indigo.devices[8711])
     assert house.plugin.friendly_name_map[(HOUSE, "Kettle Plug New")] == 8711

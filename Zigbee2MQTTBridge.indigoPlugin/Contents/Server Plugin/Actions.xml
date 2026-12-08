@@ -520,7 +520,7 @@
                 <Description>Needed every time</Description>
             </Field>
             <Field id="label_replace_warning" type="label" fontSize="small" fontColor="orange">
-                <Label>Built from the documents, not yet proven on a live system. Back up your Indigo database first. The Indigo device keeps its id, name, folder, triggers and settings and follows the new Zigbee device. An Indigo device the plugin made for the new one is switched off and renamed, never deleted. The move itself sends nothing to zigbee2mqtt or to either device, and as at any start the plugin then asks the kept device for its state. The move is checked again when this runs.</Label>
+                <Label>Built from the documents, not yet proven on a live system. Back up your Indigo database first. The Indigo device keeps its id, name, folder, triggers and settings and follows the new Zigbee device. An Indigo device the plugin made for the new one is switched off and renamed, never deleted. The move itself sends nothing to zigbee2mqtt or to either device, and as at any start the plugin then asks the kept device for its state if it is a kind that can answer. The move is checked again when this runs.</Label>
             </Field>
         </ConfigUI>
         <CallbackMethod>action_replace_device</CallbackMethod>
