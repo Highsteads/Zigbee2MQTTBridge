@@ -5,9 +5,9 @@
 #              Auto-discovers all device types (lights, relays, sensors, covers) from
 #              the zigbee2mqtt bridge and creates matching Indigo devices in a
 #              "Zigbee2MQTT" device folder via Plugins > Discover & Create Devices.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11, 2.20.12, 2.20.13, 2.21.0, 2.22.0, 2.23.0); Claude Fable 5.2 (2.20.3)
-# Date:        08-12-2026 01:16
-# Version:     2.23.0
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11, 2.20.12, 2.20.13, 2.21.0, 2.22.0, 2.23.0, 2.24.0); Claude Fable 5.2 (2.20.3)
+# Date:        08-12-2026 02:07
+# Version:     2.24.0
 #
 # Release history: docs/changelog.md in the repository.
 
@@ -137,6 +137,7 @@ from z2m_bridge import BridgeMixin
 from z2m_bridge_commands import BridgeCommandsMixin
 from z2m_bridge_settings import BridgeSettingsMixin
 from z2m_bridge_tools import BridgeToolsMixin
+from z2m_change_type import ChangeTypeMixin
 from z2m_command_problems import CommandProblemsMixin, PROBLEM_STATES
 from z2m_creation import CreationChoicesMixin
 from z2m_debug_devices import DebugDevicesMixin
@@ -153,6 +154,7 @@ from z2m_menus import MenusMixin
 from z2m_mqtt import MqttMixin
 from z2m_native import NativeAttributesMixin
 from z2m_ota import OtaMixin
+from z2m_reporting import ReportingMixin
 from z2m_secondary import SecondaryDevicesMixin, is_secondary
 from z2m_set_feature import SetFeatureMixin
 from z2m_settings import SettingsMixin
@@ -176,7 +178,10 @@ QUIET_SAVE_PREFS = LOGGING_PREFS | frozenset({
     "lowBatteryPercent",
     # v2.23.0: where a command a device did not take is said, and whether
     # zigbee2mqtt's other warnings are kept. Both are read at each use.
-    "showCommandProblemsInEventLog", "logZigbee2mqttProblems"})
+    "showCommandProblemsInEventLog", "logZigbee2mqttProblems",
+    # v2.24.0: whether held reporting is put back without being asked. Read
+    # at each device list.
+    "putHeldReportingBack"})
 
 
 def _config_defaults(folder=None):
@@ -262,6 +267,7 @@ class Plugin(
     BridgeCommandsMixin,
     BridgeSettingsMixin,
     BridgeToolsMixin,
+    ChangeTypeMixin,
     CommandProblemsMixin,
     CreationChoicesMixin,
     DebugDevicesMixin,
@@ -278,6 +284,7 @@ class Plugin(
     NativeAttributesMixin,
     NetworkMapMixin,
     OtaMixin,
+    ReportingMixin,
     ScenesMixin,
     SecondaryDevicesMixin,
     SetFeatureMixin,
@@ -563,6 +570,9 @@ class Plugin(
         self._init_device_commands()
         # v2.23.0: commands sent, and the ones zigbee2mqtt says were not taken.
         self._init_command_problems()
+        # v2.24.0: held reporting settings, and Change Device Type.
+        self._init_reporting()
+        self._init_change_type()
 
         # Startup banner moved to showPluginInfo on demand (revised 25-May-2026 per Jay).
 
@@ -1012,6 +1022,11 @@ class Plugin(
 
         if self.debug:
             log(f"Started device: {dev.name} (type={dev.deviceTypeId}, name={fname})")
+
+        # v2.24.0: if Indigo restarted the device because Change Device Type
+        # changed it, what it last reported is handled once more. Nothing is
+        # sent, and at any other start this does nothing.
+        self._replay_after_type_change(dev)
 
         # Request current state after brief delay (MQTT needs time to settle).
         # Only from a device that can answer and has something zigbee2mqtt

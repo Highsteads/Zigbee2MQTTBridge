@@ -178,6 +178,7 @@ def test_a_second_timed_level_keeps_the_first_found_level(plugin, monkeypatch):
     out = _published(plugin, monkeypatch)
     _live(plugin)
     plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    _answer(plugin, out[0][1])
     plugin._bridge_info_cache[HOUSE] = {"log_level": "debug"}
     plugin.menu_set_log_level({"bridge": HOUSE, "level": "warning", "putBack": "60"})
     # The first plan stands until zigbee2mqtt takes the second level.
@@ -319,16 +320,77 @@ def test_a_never_that_took_without_an_answer_is_left_alone(plugin, monkeypatch, 
     assert not any("someone changed it" in m for m in logs.event_messages)
 
 
-def test_a_first_level_refused_while_a_second_waits_keeps_the_second(plugin, monkeypatch):
+def test_a_level_asked_before_the_last_is_answered_is_refused_and_said(plugin, monkeypatch,
+                                                                        logs):
+    """What to put back to is read from what zigbee2mqtt last answered, so a
+    second change sent before that answer could be left up for ever."""
     out = _published(plugin, monkeypatch)
     _live(plugin)
     plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    before = _plans(plugin)
     plugin.menu_set_log_level({"bridge": HOUSE, "level": "warning", "putBack": "60"})
-    _answer(plugin, out[0][1], status="error", error="Invalid options")
-    assert _plans(plugin)[HOUSE]["set"] == "info"         # nothing is in force yet
+    assert len(out) == 1 and _plans(plugin) == before
+    warning = logs.at("WARNING")[-1]
+    assert f"zigbee2mqtt on '{HOUSE}' has not yet answered the last log level change" in warning
+    assert "nothing was sent" in warning
+    _answer(plugin, out[0][1])
+    plugin._bridge_info_cache[HOUSE] = {"log_level": "debug"}
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "warning", "putBack": "60"})
+    assert len(out) == 2 and out[1][1]["options"] == {"advanced": {"log_level": "warning"}}
+
+
+def test_a_never_asked_before_the_last_is_answered_is_refused_too(plugin, monkeypatch, logs):
+    """The run the audit found: 'leave it there' answered, then a timed level
+    sent before that answer found no plan and stayed up for ever."""
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "never"})
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "warning", "putBack": "15"})
+    plugin.action_set_log_level(FakeAction(props={"bridge": HOUSE, "level": "error",
+                                                  "putBack": "never"}))
+    assert len(out) == 1 and _plans(plugin) == {}
+    assert len([m for m in logs.at("WARNING") if "has not yet answered" in m]) == 2
+
+
+def test_a_level_asked_while_a_put_back_is_unanswered_is_refused(plugin, monkeypatch, logs):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    _answer(plugin, out[0][1])
+    plugin._bridge_info_cache[HOUSE] = {"log_level": "debug"}
+    plugin._check_log_level_put_back(now=_plans(plugin)[HOUSE]["until"] + 1)
+    assert out[-1][1]["options"] == {"advanced": {"log_level": "info"}} and len(out) == 2
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "warning", "putBack": "15"})
+    assert len(out) == 2 and "has not yet answered" in logs.at("WARNING")[-1]
     _answer(plugin, out[1][1])
+    plugin._bridge_info_cache[HOUSE] = {"log_level": "info"}
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "warning", "putBack": "15"})
+    assert len(out) == 3
     plan = _plans(plugin)[HOUSE]
-    assert (plan["set"], plan["found"], plan["pending"]) == ("warning", "info", [])
+    assert (plan["found"], plan["set"], plan["pending"]) == ("info", "warning", [])
+
+
+def test_an_unanswered_level_on_one_bridge_does_not_hold_up_another(plugin, monkeypatch):
+    plugin.pluginPrefs["mqtt_garage_topic_prefix"] = SECOND
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    _live(plugin, prefix=SECOND)
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    plugin.menu_set_log_level({"bridge": SECOND, "level": "debug", "putBack": "15"})
+    assert [t for t, _p in out] == [f"{HOUSE}/bridge/request/options",
+                                    f"{SECOND}/bridge/request/options"]
+
+
+def test_a_level_never_answered_does_not_block_for_ever(plugin, monkeypatch, logs):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    for request in plugin._bridge_requests.values():
+        request["sent"] = time.time() - 3600
+    plugin._check_bridge_requests()
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "warning", "putBack": "15"})
+    assert len(out) == 2
+    assert not any("has not yet answered" in m for m in logs.at("WARNING"))
 
 
 def test_the_run_loop_puts_it_back(plugin, monkeypatch):

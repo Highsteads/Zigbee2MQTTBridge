@@ -27,7 +27,8 @@ These are under **Device Actions** when you add an action.
 | **Set Color Temperature** | For a light that can change its shade of white. Set **Color Temperature (Kelvin)**, from 1000 to 10000 — about 2700 for a warm white, 4000 for a neutral white, 6500 for a cold daylight white. It switches the light on if it is off. |
 | **Set Brightness / Position** | For a light, sets its brightness from 0 to 100%, where 0 switches it off. For a blind, sets how far open it is. |
 | **Set Cover Position** | For a blind, sets how far open it is, from 0 (fully closed) to 100 (fully open). |
-| **Refresh Device State** | The same as **Send Status Request**: asks zigbee2mqtt to read the device's current state. |
+| **Refresh Device State** | The same as **Send Status Request**: asks zigbee2mqtt to read the device's current state. Its window holds a note and nothing to set. |
+| **Hold Reporting Settings** | Gives the device reporting figures to keep, the same as **Hold Reporting Settings...** in [the plugin menu](plugin-menu.md), which explains the figures. It sends nothing unless **Send now** is ticked. A script can run it with `source`, `figures`, `copyTo` and `applyNow`. |
 | **Set Device Feature** | Sets one thing a device can be told that no other action covers, such as a plug's power-on behaviour, a sensor's sensitivity or a siren's volume. Choose the feature from the list zigbee2mqtt gives for that device, then the value, and the window checks it before it saves — see below. |
 | **Publish Custom Payload** | Sends a device a setting, or anything else, in the form zigbee2mqtt understands, for anything the other actions do not cover — see below. |
 | **Cancel Device Firmware Update** | Cancels a scheduled update, or stops one that is installing. |
@@ -56,7 +57,9 @@ These are under the plugin's own name, not **Device Actions**. Most act on zigbe
 | **Restart zigbee2mqtt** | Restarts the zigbee2mqtt you choose. Every device on it stops answering for about half a minute. With the **Zigbee2MQTT Bridge Needs a Restart** trigger, it can restart zigbee2mqtt in the night after you change one of its settings. |
 | **Enable Zigbee Pairing** | Lets new devices join one zigbee2mqtt, or all of them, for 1 to 254 seconds, through the coordinator or through a router you choose. It is the same as **Enable Pairing...** in the plugin menu, so a control page button or a schedule can open the network. |
 | **Disable Zigbee Pairing** | Stops new devices joining one zigbee2mqtt, or all of them, straight away. |
-| **Set zigbee2mqtt Log Level** | Sets zigbee2mqtt's own log level, and puts the old one back after 15 minutes or an hour, or never — see **Set zigbee2mqtt Log Level...** in [The plugin menu](plugin-menu.md). |
+| **Set zigbee2mqtt Log Level** | Sets zigbee2mqtt's own log level, and puts the old one back after 15 minutes or an hour, or never — see **Set zigbee2mqtt Log Level...** in [The plugin menu](plugin-menu.md). A second change asked for before zigbee2mqtt has answered the first is not sent, and the Event Log says so: leave a few seconds between two of these in one action group. |
+| **Re-apply Reporting** | Sends the held reporting figures that differ from what zigbee2mqtt has, for one device or for every device that holds any. See **Re-apply Reporting...** in [The plugin menu](plugin-menu.md). Only reporting requests are sent, so it is safe on a schedule. |
+| **Change Device Type** | Gives one device another kind in place, the same as **Change Device Type...** in [The plugin menu](plugin-menu.md), with the same checks. It is here for a script that has many devices to change. Run it only on purpose: it is not yet proven, and it changes which states the device has. |
 
 If one of the actions that act on zigbee2mqtt itself names one the plugin no longer listens to, because a **Topic Prefix** has changed since you saved the action, it does nothing and the Event Log says so. Open the action and choose again.
 
@@ -162,7 +165,8 @@ The problem stands until the device next reports anything. While it stands, furt
 - If three or more devices fail within a few seconds of each other, as they do when a router they share loses power, they make one line with a count and some of the names, not one line each. The trigger still runs for each device.
 - A device zigbee2mqtt already reports offline has its states filled in, and neither runs the trigger nor warns: you have been told about it once already.
 - Only commands count that you or your automations sent through the plugin. The plugin asking a device for its state, and the plugin putting back a setting it keeps, never count.
-- A command on one channel of a multi-way switch is marked on that channel's own Indigo device.
+- A command on one channel of a multi-way switch is marked on the switch's main Indigo device, because a channel's own device has no **Last Command Problem**.
+- zigbee2mqtt's line does not say who sent the command. Once the device has reported the change the plugin asked for, the plugin no longer counts that command. Until then, if another program sends the device the same thing within a minute and a half of the plugin and that fails, it is taken for the plugin's.
 - For a group, the trigger's **Device** list does not hold it, so choose **A name or address typed below** and type the group's zigbee2mqtt name.
 
 zigbee2mqtt has to be publishing its log for this to work, which it does unless you have turned that off. It also leaves out a line that is the same as the one before it, so two identical failures in a row may arrive as one. The plugin reads the wording of zigbee2mqtt 2.x, taken from its source, and this has not yet been proven against a live failure.
@@ -195,3 +199,6 @@ The plugin covers more than its author's own devices, so the parts below are bui
 | A trigger that watches one device or one zigbee2mqtt | Built from the documents, not yet proven |
 | **Set Device Feature** | Built from the documents, not yet proven |
 | **Zigbee Command Not Answered**, **Last Command Problem** and the Event Log warning | Built from zigbee2mqtt's source, not yet proven |
+| **Hold Reporting Settings** and **Re-apply Reporting**, and the request under the newer name zigbee2mqtt 3.0 is to need | Built from zigbee2mqtt's source, not yet proven |
+| **Change Device Type** | Built from Indigo's documents, not yet proven on a real Indigo server |
+| The windows of **Refresh Device State** and the three Stop actions, which hold a note only | Not yet seen in the Indigo client |

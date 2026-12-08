@@ -52,9 +52,15 @@ REPLY_WAIT = {"backup": 180, "coordinator_check": 180, "restart": 60,
               # v2.22.0: an interview asks the device everything again, and
               # a battery device may take a while to wake.
               "device/interview": 300, "options": 60,
+              # v2.24.0: one reporting entry, under either of the two names
+              # zigbee2mqtt has had for the request (see z2m_reporting.py).
+              "device/reporting/configure": 60, "device/configure_reporting": 60,
               # The house network map took 130 s on 02-10-2026 (17 routers,
               # a second apart); allow for a much larger network.
               "networkmap": 900}
+# v2.24.0: the two names of the reporting request (z2m_reporting.py owns the
+# choice between them; it imports this module, so they are spelt here too).
+REPORTING_KINDS = ("device/reporting/configure", "device/configure_reporting")
 
 BACKUP_KEEP_DEFAULT = 10
 BACKUP_NAME = "zigbee2mqtt-backup-{prefix}-{stamp}.zip"
@@ -180,9 +186,17 @@ class BridgeToolsMixin:
             self._report_interview(prefix, request, data, ok, error)
         elif kind == "options":                                # v2.22.0
             self._report_options_reply(prefix, request, data, ok, error)
+        elif kind in REPORTING_KINDS:                          # v2.24.0
+            self._report_reporting_reply(prefix, request, data, ok, error)
         elif kind == "device/configure":
             name = request.get("name", "The device")
-            if ok:
+            if ok and request.get("held_reporting"):
+                # v2.24.0: this device's reporting figures are held.
+                log(f"{name}: zigbee2mqtt has set it up again, which puts its "
+                    f"reporting back to the default. This device holds reporting "
+                    f"settings: run Re-apply Reporting to send them again, unless "
+                    f"\"Put held reporting back by itself\" is ticked in Configure.")
+            elif ok:
                 # Setting a device up again puts its reporting back to
                 # zigbee2mqtt's defaults (finding 159, design point 7).
                 log(f"{name}: zigbee2mqtt has set it up again. Any reporting "
@@ -203,7 +217,11 @@ class BridgeToolsMixin:
             if now - request["sent"] < REPLY_WAIT.get(kind, 120):
                 continue
             self._bridge_requests.pop(transaction, None)
+            setting_reporting = (f"the request to set reporting on "
+                                 f"{request.get('name', 'the device')}")
             what = {"backup": "the backup",
+                    "device/reporting/configure": setting_reporting,
+                    "device/configure_reporting": setting_reporting,
                     "coordinator_check": "the check for missing routers",
                     "restart": "the restart",
                     "device/configure": f"setting up {request.get('name', 'the device')} again",
@@ -218,6 +236,9 @@ class BridgeToolsMixin:
                     }.get(kind, kind)
             log(f"zigbee2mqtt on '{request['prefix']}' did not answer {what}. "
                 f"Check it is running, then try again.", level="WARNING")
+            if kind in REPORTING_KINDS:
+                # v2.24.0: the next request waits on this one, so let it go.
+                self._reporting_no_reply(request)
 
     def _report_permit_join(self, prefix, request, data, ok, error):
         """Say what zigbee2mqtt did with a pairing request (finding 100)."""
@@ -469,7 +490,8 @@ class BridgeToolsMixin:
                 level="WARNING")
             return
         prefix = self._device_prefix(dev)
-        if self._bridge_request(prefix, "device/configure", {"id": ieee}, name=dev.name):
+        if self._bridge_request(prefix, "device/configure", {"id": ieee}, name=dev.name,
+                                held_reporting=bool(dev.pluginProps.get("z2mrep_held"))):
             log(f"{dev.name}: asked zigbee2mqtt to set it up again.")
 
     def action_reconfigure_device(self, action, dev=None, callerWaitingForResult=None):

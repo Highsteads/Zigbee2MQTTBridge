@@ -46,6 +46,12 @@ Open these with **Plugins → Zigbee2MQTT Bridge → Configure**. When you click
 | **Backup Folder** | Where **Back Up zigbee2mqtt** saves its files. Leave it blank for a folder called **Zigbee2MQTT Backups** in `/Library/Application Support/Perceptive Automation`, beside your Indigo folder, so Time Machine keeps a copy and an Indigo upgrade leaves it alone. A backup holds your Zigbee network's key, so do not choose a shared folder, and it refuses anything under **Web Assets**, which anyone on your network can download from. If the setting ever holds something that is not a full path, or is under **Web Assets**, the backup goes to the **Zigbee2MQTT Backups** folder instead, and the Event Log says so. |
 | **Backups to Keep** | For each zigbee2mqtt, how many backups to keep. It is 10 to start with. When a new one is saved, the oldest beyond that number are deleted, going by when each was made rather than by its name, and never the one just saved. Only files this plugin made are ever deleted. A backup the plugin was stopped part way through writing is left with a name ending `.part`. It holds the network key too, so it is deleted an hour later. |
 
+### Held Reporting
+
+| Setting | What it does |
+|---|---|
+| **Put Held Reporting Back by Itself** | Off to start with, and it does nothing for a device that holds no reporting figures. You give a device figures to hold with **Hold Reporting Settings...** in [the plugin menu](plugin-menu.md). With this ticked, when zigbee2mqtt's list of devices shows that such a device's reporting no longer matches the figures held, as it does after the device is paired again, set up again or interviewed again, the plugin sends the held figures once. It does so only while the device and its zigbee2mqtt are online, and at most once for each device in six hours. If zigbee2mqtt takes the figures and still shows something different, the plugin says so once in the Event Log and does not send them again while that difference stands. If a send fails, the Event Log says so once, and later failures go to the plugin's own log file until one works. Only reporting requests are sent, so no device is ever switched. It takes effect as soon as you click **Save**, with no restart and no new connection to the broker. Left off, nothing is sent until you run **Re-apply Reporting...** yourself. |
+
 ### Advanced
 
 | Setting | What it does |

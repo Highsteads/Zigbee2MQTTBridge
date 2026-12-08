@@ -28,6 +28,8 @@ The plugin connects to the broker, reads every message zigbee2mqtt sends, and ke
 - **Sets anything a device can be told.** The Set Device Feature action lists what each device takes — a plug's power-on behaviour, a sensor's sensitivity — and checks the value before it is sent, so there is no JSON to type.
 - **Says when a device did not take a command.** The device shows what was sent and why it was not taken, a trigger runs, and a setting puts it in the Event Log as well.
 - **Keeps settings on the device where you put them.** Some sensors forget their settings after a battery change, and the plugin notices and puts them back.
+- **Holds a device's reporting figures.** zigbee2mqtt sets its own again when a device is paired again or set up again. The plugin keeps the figures you give it, says when they differ and puts them back when you ask, or by itself if you turn that on.
+- **Changes a device's kind in place** when it came in as the wrong one, keeping its id, name and settings, and lists the triggers that would stop before it does. It is not yet proven, so back up first.
 - **Turns zigbee2mqtt groups into devices,** so a group of lights switches together with one message, and stores and recalls Zigbee scenes in the lights themselves.
 - **Gives a sensor's extra readings their own devices** — a presence sensor that also measures temperature can have its temperature as a proper Indigo temperature sensor.
 - **Handles firmware updates**, telling you when one is waiting and installing it only when you ask.

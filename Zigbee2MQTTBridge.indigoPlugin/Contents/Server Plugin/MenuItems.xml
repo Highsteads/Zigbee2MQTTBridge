@@ -19,6 +19,38 @@
         <Name>Refresh Device Capabilities</Name>
         <CallbackMethod>refresh_device_capabilities</CallbackMethod>
     </MenuItem>
+    <!-- v2.24.0: a different Indigo type for a device, in place. Runs only
+         when a user picks it. Not yet proven: see z2m_change_type.py. -->
+    <MenuItem id="changeDeviceTypeMenu">
+        <Name>Change Device Type...</Name>
+        <CallbackMethod>menu_change_device_type</CallbackMethod>
+        <ConfigUI>
+            <Field id="targetDevice" type="menu">
+                <Label>Device:</Label>
+                <List class="self" method="list_radio_devices" dynamicReload="true"/>
+                <CallbackMethod>change_type_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="newType" type="menu" defaultValue="none">
+                <Label>New type:</Label>
+                <List class="self" method="list_types_that_fit" dynamicReload="true"/>
+                <CallbackMethod>change_type_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="lostTriggers" type="list" rows="6">
+                <Label>Triggers that will stop:</Label>
+                <List class="self" method="list_change_type_triggers" dynamicReload="true"/>
+            </Field>
+            <Field id="understand" type="checkbox" defaultValue="false">
+                <Label>Yes, I understand:</Label>
+                <Description>Needed when the device would lose its controls</Description>
+            </Field>
+            <Field id="label_change_type_warning" type="label" fontColor="orange">
+                <Label>Not yet proven on real hardware. Back up your Indigo database first, and read the list of triggers: each one watches a state the new type does not have, so it stops running until you point it at another state. The plugin never edits a trigger. Conditions, schedules, scripts and control pages that read a state are not listed, so check those by hand.</Label>
+            </Field>
+            <Field id="label_change_type_info" type="label">
+                <Label>Only the types the device's features fit are listed, from zigbee2mqtt's description of it. The device keeps its id, name, folder, zigbee2mqtt name and settings. Nothing is sent to zigbee2mqtt or the device. A change that takes away the controls of a light, switch, lock, thermostat or cover needs the box ticked.</Label>
+            </Field>
+        </ConfigUI>
+    </MenuItem>
     <MenuItem id="reportOrphanedDevices">
         <Name>Report Orphaned Devices</Name>
         <CallbackMethod>report_orphaned_devices</CallbackMethod>
@@ -204,6 +236,68 @@
             </Field>
             <Field id="label_restart_info" type="label" fontColor="orange">
                 <Label>Every device on this zigbee2mqtt stops answering for about half a minute while it restarts.</Label>
+            </Field>
+        </ConfigUI>
+    </MenuItem>
+
+    <!-- v2.24.0: reporting figures the plugin holds for a device and puts
+         back when zigbee2mqtt shows different ones. Nothing is sent unless
+         the user asks, or has ticked the Configure setting. -->
+    <MenuItem id="sepReporting" isSeparator="true"/>
+    <MenuItem id="holdReportingMenu">
+        <Name>Hold Reporting Settings...</Name>
+        <CallbackMethod>menu_hold_reporting</CallbackMethod>
+        <ConfigUI>
+            <Field id="targetDevice" type="menu">
+                <Label>Device:</Label>
+                <List class="self" method="list_radio_devices" dynamicReload="true"/>
+                <CallbackMethod>reporting_device_chosen</CallbackMethod>
+            </Field>
+            <Field id="shownNow" type="list" rows="6">
+                <Label>zigbee2mqtt has now:</Label>
+                <List class="self" method="list_reporting_now" dynamicReload="true"/>
+            </Field>
+            <Field id="source" type="menu" defaultValue="figures">
+                <Label>Hold:</Label>
+                <List>
+                    <Option value="figures">The figures typed below</Option>
+                    <Option value="now">What zigbee2mqtt has now</Option>
+                    <Option value="stop">Nothing: stop holding for this device</Option>
+                </List>
+            </Field>
+            <Field id="figures" type="textfield" defaultValue="" visibleBindingId="source" visibleBindingValue="figures">
+                <Label>Figures:</Label>
+            </Field>
+            <Field id="label_figures_info" type="label" fontSize="small" visibleBindingId="source" visibleBindingValue="figures">
+                <Label>One entry is six things with spaces between them: the endpoint, the cluster, the attribute, the shortest gap between reports in seconds, the longest gap in seconds, and the smallest change worth a report, in the attribute's own raw units. Put a comma between entries. For example: 1 genOnOff onOff 5 3600 0. Use the cluster and attribute names as the list above shows them. The shortest gap must be 5 or more, the longest at least the shortest and at most 65000.</Label>
+            </Field>
+            <Field id="copyTo" type="list" rows="5">
+                <Label>Hold the same for:</Label>
+                <List class="self" method="list_same_model_devices" dynamicReload="true"/>
+            </Field>
+            <Field id="applyNow" type="checkbox" defaultValue="false">
+                <Label>Send now:</Label>
+                <Description>Send the figures that differ to zigbee2mqtt once this is saved</Description>
+            </Field>
+            <Field id="label_hold_info" type="label">
+                <Label>The plugin keeps these figures with the device and can put them back when zigbee2mqtt shows different ones, as it does after a device is paired again or set up again. Saving sends nothing unless Send now is ticked. Picking a device fills the figures with the ones held, or with what zigbee2mqtt has now. The second list is the plugin's other devices of the same make and model: tick any that should hold the same figures.</Label>
+            </Field>
+        </ConfigUI>
+    </MenuItem>
+    <MenuItem id="checkReportingMenu">
+        <Name>Check Reporting</Name>
+        <CallbackMethod>check_reporting</CallbackMethod>
+    </MenuItem>
+    <MenuItem id="reapplyReportingMenu">
+        <Name>Re-apply Reporting...</Name>
+        <CallbackMethod>menu_reapply_reporting</CallbackMethod>
+        <ConfigUI>
+            <Field id="targetDevice" type="menu" defaultValue="all">
+                <Label>Device:</Label>
+                <List class="self" method="list_held_devices" dynamicReload="true"/>
+            </Field>
+            <Field id="label_reapply_info" type="label">
+                <Label>Sends the held figures that differ from what zigbee2mqtt has, one at a time, and the log says how each device went. A device that already matches is sent nothing. A battery device must be awake: press its button or set off its sensor first.</Label>
             </Field>
         </ConfigUI>
     </MenuItem>

@@ -87,6 +87,7 @@ BURST_NAMED    = 5       # names given in that line
 OTHER_REPEAT   = 600     # the same other line is said again after this long
 OTHER_KEPT     = 200     # other lines remembered for de-duplication
 REASON_LIMIT   = 160     # characters of zigbee2mqtt's reason kept
+SEARCH_LIMIT   = 4000    # a longer line is not searched for a command problem
 LINE_LIMIT     = 300     # characters of an other line kept
 
 # Searched for anywhere in the message: zigbee2mqtt puts its namespace first.
@@ -127,7 +128,10 @@ def read_command_problem(message):
     """(key, friendly name, zigbee2mqtt's reason or None) from one of the two
     lines this module knows, or None for anything else. A reason of None is
     the 'no converter' line."""
-    if not isinstance(message, str):
+    if not isinstance(message, str) or len(message) > SEARCH_LIMIT:
+        # zigbee2mqtt's own two lines are a few hundred characters. A line of
+        # a hundred thousand, made to fit the patterns badly, held the
+        # message thread for over a second (F3 audit, N3).
         return None
     found = _FAILED.search(message)
     if found:
@@ -157,6 +161,20 @@ def _key_matches(sent, logged):
     return sent == logged or sent.startswith(logged + "_")
 
 
+def _same_value(sent, reported):
+    """True when a report shows the value a command sent. A true/false is
+    only ever the same as a true/false, and text is compared without regard
+    to case: zigbee2mqtt takes "on" and reports "ON"."""
+    if isinstance(sent, bool) or isinstance(reported, bool):
+        return isinstance(sent, bool) and isinstance(reported, bool) and sent == reported
+    if isinstance(sent, str) and isinstance(reported, str):
+        return sent.strip().lower() == reported.strip().lower()
+    try:
+        return sent == reported
+    except Exception:
+        return False
+
+
 def _names(names):
     """'a', 'a and b', 'a, b and c'."""
     names = list(names)
@@ -169,8 +187,10 @@ class CommandProblemsMixin:
     """See the file header above."""
 
     def _init_command_problems(self):
-        # (prefix, friendly name) -> [[monotonic time, dev id, set of keys]]:
-        # commands sent for a user or an automation. Guarded by maps_lock.
+        # (prefix, friendly name) -> [[monotonic time, dev id, set of keys,
+        # {key: value sent, where the device reported another before}]]:
+        # commands sent for a user or an automation.
+        # Guarded by maps_lock.
         self._commands_sent = {}
         # (prefix, friendly name) -> {"dev_id", "count"}: a problem that
         # stands until the device's next report. Guarded by maps_lock.
@@ -199,15 +219,49 @@ class CommandProblemsMixin:
         prefix, fname = self._command_route(topic, dev)
         if prefix is None:
             return
-        keys = {str(k) for k in payload} if isinstance(payload, dict) else set()
-        if not keys:
+        values = {str(k): v for k, v in payload.items()} \
+            if isinstance(payload, dict) else {}
+        if not values:
             return
         now = time.monotonic()
         with self.maps_lock:
+            owner = self.friendly_name_map.get((prefix, fname), dev.id)
+        # Only a change can be seen to arrive: a command for the value the
+        # device already reports, or for one not yet heard since the plugin
+        # started, is never forgotten early (see _forget_commands_taken).
+        before = self._last_payload(owner) if hasattr(self, "_last_payload") else {}
+        provable = {key: value for key, value in values.items()
+                    if key in before and not _same_value(value, before[key])}
+        with self.maps_lock:
             sent = self._commands_sent.setdefault((prefix, fname), [])
             sent[:] = [entry for entry in sent if now - entry[0] <= COMMAND_WINDOW]
-            sent.append([now, dev.id, keys])
+            sent.append([now, dev.id, set(values), provable])
             del sent[:-COMMANDS_KEPT]
+
+    def _forget_commands_taken(self, prefix, fname, payload):
+        """A live report from the device: a remembered key it now carries at
+        the value the plugin sent, having carried another before the command,
+        was taken. A later failure line for that key is some other program's
+        and is not laid at the plugin's door (F3 audit, N2).
+
+        The value must have changed to the one sent. zigbee2mqtt publishes
+        everything it holds for a device with each report, so a report that
+        only carries the key says nothing about a command still on its way,
+        and a command for the value the device already had cannot be seen to
+        arrive at all: its failure must still be the plugin's."""
+        if not isinstance(payload, dict) or not self._commands_sent:
+            return
+        with self.maps_lock:
+            sent = self._commands_sent.get((prefix, fname))
+            if not sent:
+                return
+            for entry in sent:
+                for key in [k for k in entry[2] if k in payload and k in entry[3]]:
+                    if _same_value(entry[3][key], payload[key]):
+                        entry[2].discard(key)
+            sent[:] = [entry for entry in sent if entry[2]]
+            if not sent:
+                self._commands_sent.pop((prefix, fname), None)
 
     def _take_sent_command(self, prefix, fname, key, now):
         """The id of the device a remembered command with this key was sent
@@ -264,6 +318,15 @@ class CommandProblemsMixin:
         words = problem_words(key, reason)
         offline = offline or (getattr(dev, "errorState", "") or "") == OFFLINE_ERROR
         self._write_command_problem(dev, words)
+        if offline:
+            # Its normal state where a plug is off at the wall by design
+            # (design point 9), and already said once by the command itself.
+            # No standing entry is made: a device that comes back without a
+            # report must still get its warning and its trigger for the first
+            # command it then fails to take (F3 audit, N1).
+            log_activity(self, f"{dev.name} did not take a command while "
+                               f"zigbee2mqtt reports it offline: {words}")
+            return
         with self.maps_lock:
             standing = self._command_problems.get((prefix, fname))
             first = standing is None
@@ -272,12 +335,6 @@ class CommandProblemsMixin:
                     "dev_id": dev.id, "count": 0}
             standing["count"] += 1
             count = standing["count"]
-        if offline:
-            # Its normal state where a plug is off at the wall by design
-            # (design point 9), and already said once by the command itself.
-            log_activity(self, f"{dev.name} did not take a command while "
-                               f"zigbee2mqtt reports it offline: {words}")
-            return
         if not first:
             log_activity(self, f"{dev.name} did not take another command "
                                f"({count} since its last report): {words}")
@@ -341,14 +398,16 @@ class CommandProblemsMixin:
         if now - lines[-1][0] < BURST_QUIET and now - lines[0][0] < BURST_HOLD:
             return
         self._problem_lines = []
-        if len(lines) < BURST_AT:
-            for _when, name, words in lines:
-                self._say_command_problem(f"{name} did not take a command: {words}.")
-            return
         names = []
         for _when, name, _words in lines:
             if name not in names:
                 names.append(name)
+        if len(names) < BURST_AT:
+            # Devices are counted, not lines: one device that fails three
+            # times is three lines of its own, not a burst (F3 audit, N6).
+            for _when, name, words in lines:
+                self._say_command_problem(f"{name} did not take a command: {words}.")
+            return
         shown = names[:BURST_NAMED]
         if len(names) > len(shown):
             shown.append(f"{len(names) - BURST_NAMED} more")

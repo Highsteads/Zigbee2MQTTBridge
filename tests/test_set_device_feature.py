@@ -194,6 +194,56 @@ def test_an_odd_definition_offers_nothing_and_does_not_raise(exposes):
     assert list(set_feature.iter_settable_features(exposes)) == []
 
 
+ODD_FEATURES = [
+    {"property": "a", "name": "a", "type": ["enum"], "access": 2, "values": ["x"]},
+    {"property": "b", "name": "b", "type": {"enum": 1}, "access": 2},
+    {"property": "c", "name": "c", "type": "enum", "access": 2, "values": 7},
+    {"property": "d", "name": "d", "type": "enum", "access": 2, "values": "low"},
+    {"property": "e", "name": "e", "type": "enum", "access": 2, "values": [["low"], {}]},
+    {"property": "f", "name": "f", "type": "numeric", "access": 2, "value_min": "low"},
+    {"property": "g", "name": "g", "type": "numeric", "access": 2, "value_max": [9]},
+    {"property": "h", "name": "h", "type": "numeric", "access": 2, "value_step": True},
+    {"property": "i", "name": "i", "type": "numeric", "access": 2, "presets": 7},
+]
+
+
+@pytest.mark.parametrize("feature", ODD_FEATURES, ids=lambda f: f["property"])
+def test_a_feature_of_the_wrong_shape_is_not_settable_and_raises_nothing(
+        plugin, devices, monkeypatch, logs, feature):
+    """A list as the type, values 7, a lowest value of "low" or presets 7:
+    zigbee2mqtt sends none of them, and reading one raised TypeError."""
+    out = _published(plugin, monkeypatch)
+    good = {"property": "mode", "name": "mode", "label": "Mode", "type": "enum",
+            "access": 7, "values": ["eco", "comfort"]}
+    assert [f["property"] for f in set_feature.iter_settable_features([feature, good])] \
+        == ["mode"]
+    plugin.bridge_devices[BULB]["definition"]["exposes"] = [feature, good]
+    rows = plugin.list_settable_features(targetId=7702)
+    assert feature["property"] not in [v for v, _ in rows] and "mode" in [v for v, _ in rows]
+    name = feature["property"]
+    assert plugin.list_feature_values(valuesDict={"feature": name},
+                                      targetId=7702)[0][0] == "none"
+    chosen = plugin.set_feature_chosen(indigo.Dict({"feature": name}), "", 7702)
+    assert chosen["featureKind"] == "none"
+    ok, _saved, errors = _check(plugin, 7702, feature=name, enumValue="x", numberValue="1")
+    assert ok is False and "feature" in errors
+    assert _run(plugin, devices["Den Bulb"], feature=name, enumValue="x",
+                numberValue="1") is False
+    assert out == [] and logs.at("ERROR") == []
+    assert _run(plugin, devices["Den Bulb"], feature="mode", enumValue="eco") is True
+    assert out == [(f"{HOUSE}/Den Bulb/set", {"mode": "eco"})]
+
+
+def test_a_plain_enum_or_number_with_nothing_else_given_is_still_settable():
+    bare = [{"property": "a", "type": "enum", "access": 2},
+            {"property": "b", "type": "numeric", "access": 2},
+            {"property": "c", "type": "numeric", "access": 2, "value_min": 0,
+             "value_max": 2.5, "value_step": 0.5, "presets": []},
+            {"property": "d", "type": "enum", "access": 2, "values": ["x", 1, 2.5]}]
+    assert [f["property"] for f in set_feature.iter_settable_features(bare)] == \
+        ["a", "b", "c", "d"]
+
+
 def test_the_values_menu_is_the_features_own(plugin, devices):
     rows = plugin.list_feature_values(valuesDict={"feature": "motion_sensitivity"},
                                       targetId=7701)

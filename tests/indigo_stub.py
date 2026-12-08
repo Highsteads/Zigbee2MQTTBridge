@@ -274,6 +274,18 @@ class PluginBase:
 
         self.logger = _Logger()
 
+    # Real PluginBase reads Devices.xml into devicesTypeDict when it starts:
+    # devicesTypeDict[<type id>]["States"] is that type's <States> as a list
+    # of dicts keyed "Key" (Indigo's plugin guide, getDeviceStateList). Built
+    # here from the plugin's real Devices.xml.
+    @property
+    def devicesTypeDict(self):
+        if not _DECLARED_STATE_TYPES:
+            _read_declared_states()
+        return {type_id: {"States": [{"Key": key, "Type": kind}
+                                     for key, kind in states.items()]}
+                for type_id, states in _DECLARED_STATE_TYPES.items()}
+
     # The real one writes pluginPrefs to disk (indigo.server.savePluginPrefs);
     # the stub counts the calls so a test can see a menu saved its choice.
     def savePluginPrefs(self):
@@ -692,6 +704,53 @@ class _TriggerShim:
 trigger = _TriggerShim()
 
 
+class FakeStateTrigger:
+    """A Device State Changed trigger, as indigo.triggers lists one: the
+    device it watches and the state, read by Change Device Type. Only `id`,
+    `name`, `deviceId` and `stateSelector` are modelled."""
+
+    def __init__(self, id, name, deviceId, stateSelector):
+        self.id            = id
+        self.name          = name
+        self.deviceId      = deviceId
+        self.stateSelector = stateSelector
+
+
+class _Triggers:
+    """indigo.triggers: iter("indigo.devStateChange") gives the Device State
+    Changed triggers. A test adds its own with add(); conftest empties the
+    collection after each test. Set `refuse` to an exception to have iter()
+    raise it, as a host that cannot list triggers would."""
+
+    def __init__(self):
+        self._items = []
+        self.refuse = None
+        self.asked  = []
+
+    def add(self, trigger):
+        self._items.append(trigger)
+        return trigger
+
+    def clear(self):
+        self._items.clear()
+        self.refuse = None
+        self.asked.clear()
+
+    def iter(self, filter=""):
+        self.asked.append(filter)
+        if self.refuse is not None:
+            raise self.refuse
+        if filter not in ("", "indigo.devStateChange"):
+            return iter(())
+        return iter(list(self._items))
+
+    def __iter__(self):
+        return iter(list(self._items))
+
+
+triggers = _Triggers()
+
+
 # indigo.device (singular) namespace — create/delete, backed by the registry.
 # Tests that need isolation should monkeypatch indigo.device with a fresh
 # DeviceShim(devices) rather than a bare Mock (a Mock left on the shared module
@@ -730,6 +789,36 @@ class DeviceShim:
         dev_id = getattr(dev, "id", dev)
         self._registry._by_id.pop(dev_id, None)
 
+    # indigo.device.changeDeviceTypeId(dev, newTypeId): the owning plugin
+    # gives one of its devices another of its types, in place. What real
+    # Indigo does to the device's state values on the change has not been
+    # measured, so two models are offered and the plugin must be right under
+    # both: by default the states are left as they were, and with
+    # `type_change_adds_states` the new type's declared states appear at
+    # their zero, as they do on a device just made. `refuse_type_change` (an
+    # exception) makes the call fail, and `ignore_type_change` makes it
+    # return having changed nothing.
+    refuse_type_change      = None
+    ignore_type_change      = False
+    type_change_adds_states = False
+
+    def changeDeviceTypeId(self, dev, new_type_id):
+        self.type_changes = getattr(self, "type_changes", [])
+        if self.refuse_type_change is not None:
+            raise self.refuse_type_change
+        dev_id = getattr(dev, "id", dev)
+        target = self._registry._by_id[dev_id]
+        self.type_changes.append((dev_id, target.deviceTypeId, new_type_id))
+        if self.ignore_type_change:
+            return
+        target.deviceTypeId      = new_type_id
+        target.static_state_keys = list(declared_state_types(new_type_id))
+        if self.type_change_adds_states:
+            zero = {"Boolean": False, "Integer": 0, "Float": 0.0, "String": "",
+                    "List": ""}
+            for key, kind in declared_state_types(new_type_id).items():
+                target.states.setdefault(key, zero.get(kind, ""))
+
 
 device = DeviceShim(devices)
 
@@ -747,6 +836,7 @@ def install():
     mod.device               = device
     mod.variables            = variables
     mod.trigger              = trigger
+    mod.triggers             = triggers
 
     mod.kDeviceAction        = kDeviceAction
     mod.kDimmerRelayAction   = kDimmerRelayAction

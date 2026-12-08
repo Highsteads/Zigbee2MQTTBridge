@@ -392,3 +392,23 @@ def test_a_sensor_with_the_same_expose_is_not_asked(plugin):
     assert plugin._request_state("Odd Sensor", "z2mSensor", PREFIX,
                                  {"ieee_address": ieee}) is None
     assert sent == []
+
+
+def test_refresh_device_state_has_a_window_with_nothing_to_set(plugin, make_device):
+    """As on the Stop actions: Indigo may read a step made from an action
+    with no window as "not completely configured". It saves with nothing in
+    it, and no action is left without a window."""
+    import xml.etree.ElementTree as ET
+    from conftest import SERVER_DIR
+    root = ET.parse(SERVER_DIR / "Actions.xml").getroot()
+    actions = {a.get("id"): a for a in root.iter("Action")}
+    fields = actions["refreshState"].findall("ConfigUI/Field")
+    assert fields and {f.get("type") for f in fields} == {"label"}
+    assert actions["refreshState"].findtext("CallbackMethod") == "action_refresh_state"
+    dev = make_device(7401, "Hall Lamp", "z2mLight",
+                      pluginProps={"friendly_name": "Hall Lamp", "mqtt_prefix": PREFIX})
+    ok, _values, errors = plugin.validateActionConfigUi(indigo.Dict({}), "refreshState", dev.id)
+    assert ok and not errors
+    bare = [a.get("id") for a in root.iter("Action")
+            if a.find("CallbackMethod") is not None and not a.findall("ConfigUI/Field")]
+    assert bare == []

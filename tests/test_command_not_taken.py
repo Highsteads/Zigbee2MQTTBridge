@@ -25,6 +25,7 @@ from indigo_stub import FakeTrigger
 import z2m_command_problems as problems
 
 HOUSE = "zigbee2mqtt"
+SECOND = "zigbee2mqtt_second"
 LAMP  = "0x00124b00deadbe51"
 PLUG  = "0x00124b00deadbe52"
 PIR   = "0x00124b00deadbe53"
@@ -116,10 +117,23 @@ def test_both_forms_are_read_and_nothing_else():
 
 
 def test_a_name_with_an_apostrophe_or_a_slash_is_read_whole():
-    line = "Publish 'set' 'state' to 'Jane's Room/Lamp' failed: 'Error: x'"
-    assert problems.read_command_problem(line) == ("state", "Jane's Room/Lamp", "Error: x")
-    line = "No converter available for 'x' on 'Jane's Room/Lamp': (\"y\")"
-    assert problems.read_command_problem(line) == ("x", "Jane's Room/Lamp", None)
+    line = "Publish 'set' 'state' to 'Children's Room/Lamp' failed: 'Error: x'"
+    assert problems.read_command_problem(line) == ("state", "Children's Room/Lamp", "Error: x")
+    line = "No converter available for 'x' on 'Children's Room/Lamp': (\"y\")"
+    assert problems.read_command_problem(line) == ("x", "Children's Room/Lamp", None)
+
+
+def test_a_line_far_longer_than_zigbee2mqtts_own_is_not_searched():
+    """A line of a hundred thousand characters, made of repeated heads, held
+    the message thread for over a second. zigbee2mqtt's own are a few hundred."""
+    import time
+    assert problems.read_command_problem(TIMEOUT + " " * (problems.SEARCH_LIMIT - len(TIMEOUT)))
+    assert problems.read_command_problem(TIMEOUT + " " * problems.SEARCH_LIMIT) is None
+    crafted = "Publish 'set' 'state' to '" * 6000 + "x"
+    assert len(crafted) > 100000
+    start = time.perf_counter()
+    assert problems.read_command_problem(crafted) is None
+    assert time.perf_counter() - start < 0.2
 
 
 def test_the_words_name_the_key_and_the_reason_in_plain_english():
@@ -221,6 +235,34 @@ def test_a_line_for_an_unknown_device_says_nothing(plugin, lamp, monkeypatch, lo
     assert lamp.states["lastCommandProblem"] == "" and logs.event == []
 
 
+def test_the_same_name_on_two_networks_is_kept_apart(plugin, lamp, make_device, monkeypatch,
+                                                     logs):
+    """Both prefixes are configured, so the second network's line is read:
+    it must not be laid on the first network's device of the same name."""
+    plugin.pluginPrefs["mqtt_garage_topic_prefix"] = SECOND
+    _published(plugin, monkeypatch)
+    trigger = _trigger(plugin)
+    other = make_device(7507, "Outbuilding Hall Lamp", "z2mLight", states=dict(STATES),
+                        pluginProps={"friendly_name": "Hall Lamp", "mqtt_prefix": SECOND,
+                                     "ieee_address": "0x00124b00deadbe57"})
+    plugin.friendly_name_map[(SECOND, "Hall Lamp")] = other.id
+    assert SECOND in plugin._configured_prefixes()
+    _send(plugin, lamp, {"state": "ON"})
+    _logging(plugin, TIMEOUT, prefix=SECOND)   # the other network's Hall Lamp
+    _said(plugin)
+    assert lamp.states["lastCommandProblem"] == ""
+    assert other.states["lastCommandProblem"] == "" and indigo.trigger.executed == []
+    _logging(plugin, TIMEOUT)                  # the plugin's own is still remembered
+    assert "'state' was not taken" in lamp.states["lastCommandProblem"]
+    assert other.states["lastCommandProblem"] == ""
+    assert indigo.trigger.executed == [trigger]
+    assert plugin._publish_cmd(f"{SECOND}/Hall Lamp/set", {"state": "ON"}, other, "on")
+    _logging(plugin, TIMEOUT.replace("4521", "4700"))   # the first network's line
+    assert other.states["lastCommandProblem"] == ""
+    _logging(plugin, TIMEOUT.replace("4521", "4701"), prefix=SECOND)
+    assert "'state' was not taken" in other.states["lastCommandProblem"]
+
+
 def test_a_failure_of_a_command_the_plugin_did_not_send_says_nothing(plugin, lamp, logs):
     trigger = _trigger(plugin)
     _logging(plugin, TIMEOUT)             # the frontend's command, or a script's
@@ -293,6 +335,147 @@ def test_a_device_zigbee2mqtt_reports_offline_never_warns(plugin, lamp, monkeypa
     assert trigger not in indigo.trigger.executed
     assert logs.activity_has("did not take a command while zigbee2mqtt reports it offline")
     assert lamp.errorState == "offline"
+
+
+def test_a_device_the_plugin_has_marked_offline_never_warns_either(plugin, lamp, monkeypatch,
+                                                                   logs):
+    """The mark the plugin keeps is enough: Indigo's error state need not
+    have been written yet."""
+    _published(plugin, monkeypatch)
+    plugin.pluginPrefs["showCommandProblemsInEventLog"] = True
+    trigger = _trigger(plugin)
+    plugin._offline_marked[lamp.id] = (HOUSE, "Hall Lamp", 0)
+    assert not lamp.errorState
+    _send(plugin, lamp, {"state": "ON"})
+    before = len(logs.event)
+    _logging(plugin, TIMEOUT)
+    _said(plugin)
+    assert lamp.states["lastCommandProblem"]
+    assert len(logs.event) == before and trigger not in indigo.trigger.executed
+    assert logs.activity_has("did not take a command while zigbee2mqtt reports it offline")
+
+
+@pytest.mark.parametrize("mark", ["errorState", "offline_marked"])
+def test_the_first_failure_after_coming_back_without_a_report_still_warns(
+        plugin, lamp, monkeypatch, logs, mark):
+    """A failure while offline must leave nothing standing: the device may
+    come back with no state report, and its first real failure then counts."""
+    _published(plugin, monkeypatch)
+    plugin.pluginPrefs["showCommandProblemsInEventLog"] = True
+    trigger = _trigger(plugin)
+    if mark == "errorState":
+        lamp.errorState = "offline"
+    else:
+        plugin._offline_marked[lamp.id] = (HOUSE, "Hall Lamp", 0)
+    for attempt in range(3):
+        _send(plugin, lamp, {"state": "ON"})
+        _logging(plugin, TIMEOUT.replace("4521", str(6000 + attempt)))
+    assert plugin._command_problems == {} and indigo.trigger.executed == []
+    lamp.errorState = ""                       # back, and no report has come
+    plugin._offline_marked.pop(lamp.id, None)
+    _send(plugin, lamp, {"state": "ON"})
+    _logging(plugin, TIMEOUT.replace("4521", "6100"))
+    _said(plugin)
+    warnings = [m for m in logs.at("WARNING") if "did not take a command" in m]
+    assert len(warnings) == 1 and warnings[0].startswith("Hall Lamp did not take a command")
+    assert indigo.trigger.executed == [trigger]
+
+
+# ── A command that worked is forgotten ──────────────────────────────────────
+
+WAS = {"state": "OFF", "brightness": 40, "linkquality": 80}   # before the command
+
+
+def test_a_report_showing_the_value_sent_ends_the_plugins_part_in_it(plugin, lamp, monkeypatch,
+                                                                     logs):
+    """Another program's failed command, a minute after one of the plugin's
+    that worked, is not the plugin's."""
+    _published(plugin, monkeypatch)
+    trigger = _trigger(plugin)
+    plugin._process_message(f"{HOUSE}/Hall Lamp", WAS)
+    _send(plugin, lamp, {"state": "on", "brightness": 120})
+    plugin._process_message(f"{HOUSE}/Hall Lamp", {"state": "ON", "brightness": 120,
+                                                   "linkquality": 80})
+    assert plugin._commands_sent == {}
+    _logging(plugin, TIMEOUT)                  # somebody else's command
+    _logging(plugin, NO_ACK)
+    _said(plugin)
+    assert lamp.states["lastCommandProblem"] == "" and indigo.trigger.executed == []
+    assert trigger not in indigo.trigger.executed
+
+
+def test_a_report_still_showing_the_old_value_forgets_nothing(plugin, lamp, monkeypatch):
+    """zigbee2mqtt publishes all it holds with each report, so the key alone
+    says nothing about a command still on its way."""
+    _published(plugin, monkeypatch)
+    trigger = _trigger(plugin)
+    plugin._process_message(f"{HOUSE}/Hall Lamp", WAS)
+    _send(plugin, lamp, {"state": "ON", "brightness": 120})
+    plugin._process_message(f"{HOUSE}/Hall Lamp", {"state": "OFF", "brightness": 40,
+                                                   "linkquality": 80})
+    _logging(plugin, TIMEOUT)
+    assert "'state' was not taken" in lamp.states["lastCommandProblem"]
+    assert indigo.trigger.executed == [trigger]
+
+
+def test_a_command_for_the_value_the_device_already_has_is_never_forgotten_early(
+        plugin, lamp, monkeypatch):
+    """Such a command cannot be seen to arrive: any routine report shows the
+    value. Its failure must still be the plugin's."""
+    _published(plugin, monkeypatch)
+    trigger = _trigger(plugin)
+    plugin._process_message(f"{HOUSE}/Hall Lamp", {"state": "ON", "brightness": 40})
+    _send(plugin, lamp, {"state": "ON"})
+    plugin._process_message(f"{HOUSE}/Hall Lamp", {"state": "ON", "brightness": 40,
+                                                   "linkquality": 80})
+    _logging(plugin, TIMEOUT)
+    assert "'state' was not taken" in lamp.states["lastCommandProblem"]
+    assert indigo.trigger.executed == [trigger]
+
+
+def test_a_command_to_a_device_not_yet_heard_from_is_never_forgotten_early(
+        plugin, lamp, monkeypatch):
+    """Nothing is known of what it reported before, so nothing proves a change."""
+    _published(plugin, monkeypatch)
+    plugin._current_retained = True                       # history is not a report
+    plugin._process_device_state("Hall Lamp", dict(WAS), prefix=HOUSE)
+    plugin._current_retained = False
+    _send(plugin, lamp, {"state": "ON"})
+    plugin._process_message(f"{HOUSE}/Hall Lamp", {"state": "ON"})
+    _logging(plugin, TIMEOUT)
+    assert "'state' was not taken" in lamp.states["lastCommandProblem"]
+
+
+def test_only_the_keys_the_report_confirms_are_forgotten(plugin, lamp, monkeypatch):
+    _published(plugin, monkeypatch)
+    plugin._process_message(f"{HOUSE}/Hall Lamp", WAS)
+    _send(plugin, lamp, {"state": "ON", "brightness": 120})
+    plugin._process_message(f"{HOUSE}/Hall Lamp", {"state": "ON", "brightness": 40})
+    _logging(plugin, TIMEOUT)                  # state was taken: not the plugin's
+    assert lamp.states["lastCommandProblem"] == ""
+    _logging(plugin, NO_ACK)                   # brightness was not
+    assert "'brightness' was not taken" in lamp.states["lastCommandProblem"]
+
+
+def test_a_replayed_report_forgets_nothing(plugin, lamp, monkeypatch):
+    _published(plugin, monkeypatch)
+    plugin._process_message(f"{HOUSE}/Hall Lamp", WAS)
+    _send(plugin, lamp, {"state": "ON"})
+    plugin._current_retained = True
+    plugin._process_device_state("Hall Lamp", {"state": "ON"}, prefix=HOUSE)
+    plugin._current_retained = False
+    _logging(plugin, TIMEOUT)
+    assert "'state' was not taken" in lamp.states["lastCommandProblem"]
+
+
+@pytest.mark.parametrize("sent, reported, same", [
+    ("on", "ON", True), ("ON", "OFF", False), (120, 120, True), (120, 121, False),
+    (120, 120.0, True), (True, True, True), (True, 1, False), (1, True, False),
+    ("1", 1, False), ({"x": 0.3}, {"x": 0.3}, True), ({"x": 0.3}, {"x": 0.4}, False),
+    (None, None, True), ("TOGGLE", "ON", False),
+])
+def test_what_counts_as_the_value_sent(sent, reported, same):
+    assert problems._same_value(sent, reported) is same
 
 
 # ── Once per problem, cleared by the next report ────────────────────────────
@@ -430,6 +613,37 @@ def test_a_burst_is_one_line_with_a_count(plugin, make_device, monkeypatch, logs
     if not shown:
         assert logs.at("WARNING") == []
     assert all(dev.states["lastCommandProblem"] for dev in lamps)
+
+
+def test_one_device_failing_three_times_is_not_a_burst(plugin, lamp, monkeypatch, logs):
+    """Devices are counted, not lines: '1 devices ... a router they share'
+    was said for one lamp that failed, reported and failed again."""
+    _published(plugin, monkeypatch)
+    plugin.pluginPrefs["showCommandProblemsInEventLog"] = True
+    for attempt in range(3):
+        _send(plugin, lamp, {"state": "ON"})
+        _logging(plugin, TIMEOUT.replace("4521", str(7000 + attempt)))
+        plugin._process_message(f"{HOUSE}/Hall Lamp", {"state": "OFF"})
+    _said(plugin)
+    said = logs.at("WARNING")
+    assert len(said) == 3
+    assert all(m.startswith("Hall Lamp did not take a command: 'state'") for m in said)
+    assert not any("devices did not take" in m for m in logs.event_messages)
+
+
+def test_a_burst_counts_each_device_once(plugin, make_device, monkeypatch, logs):
+    _published(plugin, monkeypatch)
+    plugin.pluginPrefs["showCommandProblemsInEventLog"] = True
+    lamps = _many(plugin, make_device, 3)
+    for dev in lamps + lamps[:1]:
+        _send(plugin, dev, {"state": "OFF"}, "off")
+        _logging(plugin, TIMEOUT.replace("Hall Lamp", dev.name))
+        if dev is lamps[0]:
+            plugin._process_message(f"{HOUSE}/{dev.name}", {"state": "ON"})
+    _said(plugin)
+    said = logs.at("WARNING")
+    assert len(said) == 1 and said[0].startswith("3 devices did not take a command")
+    assert "Lamp 1, Lamp 2 and Lamp 3" in said[0]
 
 
 def test_two_devices_are_still_named_one_by_one(plugin, make_device, monkeypatch, logs):

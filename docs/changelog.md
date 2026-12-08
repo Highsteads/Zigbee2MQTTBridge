@@ -7,6 +7,16 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.24.0 — 8 December 2026
+
+A feature release: change a device's kind in place, and hold its reporting settings. Also fixes from the audit of 2.23.0. Both new features are built from the documents and are not yet proven, so back up first.
+
+- Change Device Type... gives a device that came in as the wrong kind another kind in place, keeping its id, name and settings. It first lists the triggers that would stop working, and it runs only when you choose it.
+- The plugin can hold a device's reporting figures, say when zigbee2mqtt's differ, and put them back when you ask, or by itself if you turn on the new setting. One window can set the same figures on every device of the same model. The menu items are Hold Reporting Settings..., Check Reporting and Re-apply Reporting....
+- Refresh Device State opens a window with a note, like the Stop actions.
+- A device that failed while offline now warns at its first failure after it comes back. A very long zigbee2mqtt log line is no longer searched, and an oddly described feature is left out of Set Device Feature.
+- A second log level change sent while the first is still unanswered is refused with a warning, so an action group with two changes needs a short delay between them.
+
 ## 2.23.0 — 8 December 2026
 
 A feature release: the plugin now says when a device did not take a command, and you can set any feature a device offers. Also fixes from the audits of 2.21.0 and 2.22.0.
@@ -15,7 +25,7 @@ A feature release: the plugin now says when a device did not take a command, and
 - A new Set Device Feature action sets anything zigbee2mqtt says a device can be told. You choose it from a list, the value is checked before it is saved, and a feature the plugin's own Device Settings would put back is marked.
 - A new setting, off to start with, copies zigbee2mqtt's other warnings and errors to the plugin's own log.
 - Debug Devices stops on time and costs nothing for devices you did not choose. Report Device Details hides more kinds of code and password, and its lines are plain text. A Never Create pattern can no longer hold the plugin up.
-- A number field given "inf" is refused cleanly. A second timed log level that zigbee2mqtt refuses no longer loses the first one's put-back. The Stop actions open a window, so real Indigo accepts them in an action group.
+- A number field given "inf" is refused cleanly. A second timed log level that zigbee2mqtt refuses no longer loses the first one's put-back. The Stop actions now open a window, which real Indigo may need before it accepts them in an action group (not yet seen in the Indigo client).
 - The help now says which messages are built from zigbee2mqtt's documents and not yet seen on real hardware.
 
 ## 2.22.0 — 8 December 2026

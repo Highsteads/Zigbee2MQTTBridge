@@ -265,14 +265,30 @@ def test_the_wildcard_matches_whole_names_in_order(pattern, name, expected):
 
 
 def test_a_pattern_of_many_stars_is_answered_at_once():
-    """It took 5.6 s as a regular expression, on the message thread."""
-    import time
-    import z2m_creation
-    started = time.perf_counter()
-    for _ in range(200):
-        assert z2m_creation.wildcard_match("*a" * 20 + "*b", "a" * 400) is False
-        assert z2m_creation.wildcard_match("*a" * 20 + "*", "a" * 400) is True
-    assert time.perf_counter() - started < 1.0
+    """It took 5.6 s as a regular expression, on the message thread. The
+    check runs in a process of its own with a time limit, so a matcher that
+    is slow again fails here and does not hang the whole suite."""
+    import os
+    import subprocess
+    import sys
+    from conftest import SERVER_DIR
+    code = (
+        "import sys, time\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "import z2m_creation\n"
+        "started = time.perf_counter()\n"
+        "for _ in range(200):\n"
+        "    assert z2m_creation.wildcard_match('*a' * 20 + '*b', 'a' * 400) is False\n"
+        "    assert z2m_creation.wildcard_match('*a' * 20 + '*', 'a' * 400) is True\n"
+        "assert time.perf_counter() - started < 1.0, 'too slow'\n"
+        "print('answered')\n")
+    try:
+        done = subprocess.run([sys.executable, "-B", "-c", code, str(SERVER_DIR)],
+                              capture_output=True, text=True, timeout=20,
+                              env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+    except subprocess.TimeoutExpired:
+        pytest.fail("a pattern of many stars was not answered within 20 seconds")
+    assert done.returncode == 0 and done.stdout.strip() == "answered", done.stderr[-400:]
 
 
 @pytest.mark.parametrize("never, made", [("", 1), ("Lounge", 0), ("lou*", 0),

@@ -678,6 +678,13 @@ class ActionsMixin:
         # v2.23.0: the feature and its value, against zigbee2mqtt's definition.
         if typeId == "setDeviceFeature":
             self._validate_set_feature_action(valuesDict, deviceId, errors)
+        # v2.24.0: held reporting figures, and a change of device type.
+        if typeId == "holdReporting":
+            self._validate_hold_reporting_action(valuesDict, deviceId, errors)
+        if typeId == "reapplyReporting":
+            self._validate_reapply_reporting_action(valuesDict, errors)
+        if typeId == "changeDeviceType":
+            self._validate_change_type_action(valuesDict, deviceId, errors)
         if typeId == "publishCustom":
             raw = (valuesDict.get("json_payload") or "").strip()
             try:

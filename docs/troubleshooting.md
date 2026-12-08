@@ -74,7 +74,11 @@ The plugin asked zigbee2mqtt for a health check and had no reply within 30 secon
 
 First check the coordinator device's **Availability Tracking**. If it says **disabled** or **probably off**, zigbee2mqtt is not reporting dead devices at all, so none will ever turn red. Turn it on in zigbee2mqtt (**Settings → Availability**, or `availability: enabled: true` in `configuration.yaml`) and restart zigbee2mqtt. Even when it is on, a battery device is only called offline after it has been silent for a long time. **Battery Device Offline After** says how long.
 
-Choose **Plugins → Zigbee2MQTT Bridge → Set Up a Device Again...**. It asks zigbee2mqtt to run the device's setup again, which often brings back the readings after a firmware update or a change of Zigbee radio. A battery device must be awake: press its button or set off its sensor first. The log says whether it worked.
+Choose **Plugins → Zigbee2MQTT Bridge → Set Up a Device Again...**. It asks zigbee2mqtt to run the device's setup again, which often brings back the readings after a firmware update or a change of Zigbee radio. A battery device must be awake: press its button or set off its sensor first. The log says whether it worked. Setting a device up again makes zigbee2mqtt set its own reporting figures, so if the device holds figures of yours the log reminds you to run **Re-apply Reporting...** afterwards.
+
+## A plug or sensor reports far more often, or far less often, than it did
+
+zigbee2mqtt sets a device's reporting figures again whenever the device is paired again or set up again, so figures you had changed are lost. Choose **Plugins → Zigbee2MQTT Bridge → Hold Reporting Settings...** to give the device the figures to keep, then **Re-apply Reporting...** whenever **Check Reporting** says they differ. To have the plugin put them back by itself, tick **Put Held Reporting Back by Itself** in **Configure**. [The plugin menu](plugin-menu.md) explains the figures.
 
 ## A light or plug does not respond
 
@@ -92,9 +96,11 @@ After a zigbee2mqtt update, or after a device is interviewed again, zigbee2mqtt 
 
 Choose **Plugins → Zigbee2MQTT Bridge → Refresh Device Capabilities**, which looks again at what each device can do and corrects what it can without replacing the device.
 
-If it is still wrong, you can delete the Indigo device and run **Discover & Create Devices** to make it again. That gives it a new identity in Indigo, so any trigger, script or control page that used the old one has to be pointed at the new one.
+If it is still wrong, choose **Plugins → Zigbee2MQTT Bridge → Change Device Type...**. It gives the device another kind in place, from the kinds its features fit, and keeps its id, name, folder and settings. The window lists the triggers that watch a state the new kind does not have, which stop running until you point them at another state. Back up your Indigo database first, because this has not yet been proven on a real Indigo server. [The plugin menu](plugin-menu.md) says more.
 
-The plugin never replaces a device by itself, with one exception. A device that came in as a **Z2M Sensor**, **Z2M Repeater**, **Z2M Relay** or **Z2M Temperature Sensor**, and then turns out to be a plain button, is replaced by a **Z2M Button / Scene** when it sends a live press. That happens only when zigbee2mqtt's own record of the device, on the same zigbee2mqtt, is complete and shows a button and nothing else. A device that reports presence, motion, a door or window, or any alarm is never replaced.
+The older way still works: delete the Indigo device and run **Discover & Create Devices** to make it again. That gives it a new identity in Indigo, so any trigger, script or control page that used the old one has to be pointed at the new one.
+
+The plugin never changes or replaces a device by itself, with one exception. A device that came in as a **Z2M Sensor**, **Z2M Repeater**, **Z2M Relay** or **Z2M Temperature Sensor**, and then turns out to be a plain button, is replaced by a **Z2M Button / Scene** when it sends a live press. That happens only when zigbee2mqtt's own record of the device, on the same zigbee2mqtt, is complete and shows a button and nothing else. A device that reports presence, motion, a door or window, or any alarm is never replaced, and nor is one whose kind you chose with **Change Device Type...**.
 
 ## The log says two devices are both bound to the same thing
 

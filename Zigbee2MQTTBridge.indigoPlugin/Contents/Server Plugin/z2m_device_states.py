@@ -302,7 +302,7 @@ class DeviceStatesMixin:
         made = self._new_devices.pop((prefix, fname), None)
         return made is not None and time.monotonic() - made <= NEW_DEVICE_WINDOW
 
-    def _label_unreported_readings(self, dev, new=False):
+    def _label_unreported_readings(self, dev, new=False, only=None):
         """Say 'Not reported yet' on each reading the device has not sent.
 
         Indigo holds a zero for every declared state from the moment a device
@@ -324,7 +324,9 @@ class DeviceStatesMixin:
         started, in case the host dropped its display text (P4 audit, N5).
 
         Called from deviceStartComm BEFORE the device is routed, so no report
-        can arrive between the look and the write.
+        can arrive between the look and the write. Change Device Type
+        (v2.24.0) calls it with `only`, the states the new type has just
+        gained: those alone are treated as new.
         """
         readings = self._READING_STATES.get(dev.deviceTypeId)
         if not readings:
@@ -336,6 +338,8 @@ class DeviceStatesMixin:
         for key, zero in readings:
             if key not in dev.states:
                 continue          # not there yet: its first report makes it
+            if only is not None and key not in only:
+                continue
             if key == "battery" and mains:
                 continue          # a mains device has no cell (v2.2.0)
             gate_prop = gates.get(key)

@@ -5,7 +5,7 @@ nav_order: 3
 
 # Your devices
 
-Each Zigbee device becomes one Indigo device. The plugin picks the kind from what zigbee2mqtt says the device can do, so a bulb becomes a light, a door sensor becomes a contact sensor, and so on. This page explains each kind and what it shows.
+Each Zigbee device becomes one Indigo device. The plugin picks the kind from what zigbee2mqtt says the device can do, so a bulb becomes a light, a door sensor becomes a contact sensor, and so on. This page explains each kind and what it shows. If one comes in as the wrong kind, **Change Device Type...** in [the plugin menu](plugin-menu.md) gives it another without deleting it.
 
 Each kind is also given the matching Indigo type — dimmer, outlet, door and window sensor, motion sensor, temperature sensor, blind or lock — so Indigo shows the right icon and a HomeKit plugin offers the right kind of accessory.
 

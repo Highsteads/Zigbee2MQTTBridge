@@ -393,6 +393,16 @@ class BridgeMixin:
             1 for d in self.bridge_devices.values()
             if d.get("_mqtt_prefix") == prefix))
 
+        # v2.24.0: with "Put held reporting back by itself" on (off by
+        # default), a held device whose reporting this list shows changed is
+        # sent its held figures, once. Does nothing with the setting off, or
+        # for a list the broker replayed.
+        try:
+            self._reporting_after_device_list(prefix)
+        except Exception as e:
+            self.exception_handler(e, log_failing_statement=True,
+                                   context=f"checking held reporting on '{prefix}'")
+
     def _disabled_in_zigbee2mqtt(self, dev):
         """True when a bridge's latest device list shows this device's radio,
         or its name on its own bridge, as disabled there (finding 146)."""

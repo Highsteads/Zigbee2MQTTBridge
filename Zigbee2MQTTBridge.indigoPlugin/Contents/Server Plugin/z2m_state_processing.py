@@ -57,6 +57,16 @@ def _alarm_flag(raw):
     return None
 
 
+def _type_was_chosen(dev):
+    """True when a user gave this device its type with Change Device Type
+    (v2.24.0, the prop type_chosen). Such a device keeps the type it was
+    given: it is never deleted and made again as a button."""
+    value = dev.pluginProps.get("type_chosen", False)
+    if isinstance(value, bool):
+        return value
+    return str(value).strip().lower() in ("true", "1", "yes", "on")
+
+
 class StateProcessingMixin:
     """See the file header above."""
 
@@ -226,6 +236,11 @@ class StateProcessingMixin:
         except Exception:
             return
 
+        # v2.24.0: the fields last heard, so Change Device Type can show them
+        # on the new type. A replayed message is history and adds nothing.
+        if not self._current_retained:
+            self._remember_payload(dev_id, payload)
+
         # Auto-reclassify: if any non-button device receives an action payload
         # (e.g. a TuYa button misidentified as relay by zigbee2mqtt), delete
         # the wrong device and recreate it as z2mButton automatically. Require a
@@ -242,6 +257,7 @@ class StateProcessingMixin:
         # A live report ends a command problem the device had (v2.23.0).
         if payload and not self._current_retained:
             self._clear_command_problem(dev, prefix, friendly_name)
+            self._forget_commands_taken(prefix, friendly_name, payload)
 
         type_id = dev.deviceTypeId
         if (type_id in ("z2mGroupLight", "z2mGroupRelay") and "state" in payload
@@ -1016,6 +1032,8 @@ class StateProcessingMixin:
             return False
         if dev.deviceTypeId not in self._MAY_BECOME_BUTTON:
             return False
+        if _type_was_chosen(dev):
+            return False            # a user chose this type (v2.24.0)
         if self._device_prefix(dev) not in self._device_baseline:
             return False            # no device list yet: nothing to judge by
         data = self._bridge_entry_for(dev)

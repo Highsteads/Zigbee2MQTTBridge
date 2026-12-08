@@ -437,6 +437,7 @@ class DeviceReportMixin:
                      for key in sorted(props.keys()) if str(key).startswith("has_")]
         lines.append(f"  Abilities: {_join(abilities) or 'none recorded'}.")
         lines.extend(self._report_managed(dev))
+        lines.extend(self._report_held_reporting(dev))      # v2.24.0
         return lines
 
     def _report_managed(self, dev):

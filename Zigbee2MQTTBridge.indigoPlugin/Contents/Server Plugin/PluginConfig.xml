@@ -92,6 +92,17 @@
         <Label>For each zigbee2mqtt, the newest this many are kept and older ones deleted. Only files this plugin made are ever deleted.</Label>
     </Field>
 
+    <Field id="reportingSep" type="separator"/>
+    <Field id="reportingLabel" type="label">
+        <Label>--- Held Reporting ---</Label>
+    </Field>
+    <Field id="putHeldReportingBack" type="checkbox" defaultValue="false">
+        <Label>Put Held Reporting Back by Itself</Label>
+    </Field>
+    <Field id="label_putHeldReportingBack_info" type="label">
+        <Label>Off by default, and it does nothing for a device with no figures held (Hold Reporting Settings in the plugin's menu). Ticked, when zigbee2mqtt's device list shows that a held device's reporting has changed, as it does after the device is paired again, set up again or interviewed again, the plugin sends the held figures once. It does so only while the device is online, at most once per device in six hours, and not again while zigbee2mqtt shows the same difference after a full send. Only reporting requests are sent: no device is switched. Takes effect as soon as it is saved.</Label>
+    </Field>
+
     <Field id="advancedSep" type="separator"/>
     <Field id="advancedLabel" type="label">
         <Label>--- Advanced ---</Label>

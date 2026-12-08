@@ -268,6 +268,11 @@ def _isolate_device_registry():
         indigo.devices._by_id.pop(dev_id, None)
     if hasattr(indigo.device, "groups"):
         indigo.device.groups.clear()
+    # What a Change Device Type test set on the shared stub goes with it.
+    indigo.triggers.clear()
+    for name in ("refuse_type_change", "ignore_type_change",
+                 "type_change_adds_states", "type_changes"):
+        indigo.device.__dict__.pop(name, None)
 
 
 @pytest.fixture(autouse=True)

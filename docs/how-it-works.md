@@ -91,13 +91,25 @@ From then on, every time the device reports, the plugin compares what it says wi
 
 Leave a setting on **-- not managed --**, or blank, and the plugin leaves it alone. That is how every setting starts.
 
+## Reporting figures the plugin holds
+
+A Zigbee device sends a reading no sooner than a shortest gap after the last one, no later than a longest gap, and when it has changed by at least a smallest amount. zigbee2mqtt sets those three figures for each reading when a device pairs, and sets its own again whenever the device is paired again or set up again. So figures you have changed, to make a plug report its power less often, say, are lost without a word.
+
+With **Hold Reporting Settings...** in the plugin's menu you give a device the figures to keep. They are stored with the Indigo device. zigbee2mqtt's list of devices says what reporting each device has now, so the plugin can compare the two without asking the device anything: **Check Reporting** says where they differ, and **Re-apply Reporting...** sends the entries that differ, one at a time, waiting for zigbee2mqtt's answer to each.
+
+Nothing is sent by itself unless you tick **Put Held Reporting Back by Itself** in the plugin's settings. Then, when a new list of devices shows that a held device's reporting has changed, the plugin sends the held figures once, only while the device is online and at most once in six hours for each device. An old list the broker passes on when the plugin connects is never acted on. If zigbee2mqtt takes the figures and its list still shows something different, the plugin says so once and leaves it there, so it cannot go round in a circle. The only thing ever sent is a request to set reporting. No device is switched.
+
+## Changing a device's type
+
+The plugin picks each device's kind when it makes it, and after that it leaves the kind alone. If one came in as the wrong kind, **Change Device Type...** in the plugin's menu gives it another, in place: the device keeps its id, name, folder and settings, where deleting it and making it again would break everything that points at it. Only the kinds the device's features fit are offered, the triggers that would stop are listed first, and nothing is sent to the device. The plugin never does this by itself. It has not yet been proven on a real Indigo server, so back up your database first.
+
 ## Commands that do not arrive
 
 When Indigo sends a command, the plugin hands it to the broker and zigbee2mqtt passes it to the device over the radio. If the device does not answer, because it is switched off at the wall, out of range or asleep, zigbee2mqtt says so in its own log and tells nobody else. The plugin listens to that log, and when a line names a device and a command the plugin sent in the last minute and a half, it writes what happened onto the device's **Last Command Problem**, runs the **Zigbee Command Not Answered** trigger and notes it in its own log file.
 
 It is a warning in the Event Log only if you ask for that, with **Show Command Problems in the Event Log** in the plugin's settings. Then each problem is one warning, and it is not repeated while the problem stands, which is until the device next reports. Devices that fail together are one line. A device that zigbee2mqtt already calls offline never warns, since you have been told about that once.
 
-The plugin only acts on lines about its own commands. What zigbee2mqtt logs about a command sent from its own web page, or from another program, is left alone.
+The plugin acts on lines about its own commands. zigbee2mqtt's line names the device and what was being set, and does not say who asked, so the plugin goes by what it sent: a line counts when the plugin sent that device that same thing in the last minute and a half. Once the device has reported the change the plugin asked for, that command is no longer counted. So what zigbee2mqtt logs about a command sent from its own web page, or from another program, is nearly always left alone. The exception is a command for the same thing, to the same device, that fails within a minute and a half of one of the plugin's, before the device has reported the plugin's change. That one is taken for the plugin's.
 
 ## What goes in the log
 

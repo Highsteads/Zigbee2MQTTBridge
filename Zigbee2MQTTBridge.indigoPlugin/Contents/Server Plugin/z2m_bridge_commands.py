@@ -330,7 +330,22 @@ class BridgeCommandsMixin:
         for prefix in prefixes:
             self._set_one_log_level(prefix, level, minutes, where)
 
+    def _log_level_unanswered(self, prefix):
+        """True while zigbee2mqtt on this bridge has not answered the last
+        log level change the plugin asked for, a put-back included."""
+        return any(request.get("kind") == OPTIONS_KIND and request.get("prefix") == prefix
+                   for request in list(self._bridge_requests.values()))
+
     def _set_one_log_level(self, prefix, level, minutes, where):
+        if self._log_level_unanswered(prefix):
+            # What to put back to is read from what zigbee2mqtt last
+            # answered. A second level asked for before the first is
+            # answered could be left up for ever (F3 audit, N5), so it
+            # waits: the reply comes within seconds.
+            log(f"{where}: zigbee2mqtt on '{prefix}' has not yet answered the "
+                f"last log level change, so nothing was sent. Try again in a "
+                f"moment.", level="WARNING")
+            return
         earlier = self._put_back_plans().get(prefix)
         found = earlier["found"] if earlier else self._current_log_level(prefix)
         if minutes is not None and found is None:

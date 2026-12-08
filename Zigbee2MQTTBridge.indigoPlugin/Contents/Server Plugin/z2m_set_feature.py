@@ -84,6 +84,32 @@ def _usable_access(feature):
     return access if isinstance(access, int) and not isinstance(access, bool) else 0
 
 
+def _plain_number(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _well_formed(feature):
+    """True when the parts of a feature this module reads are of the types
+    zigbee2mqtt documents: the type a name it knows, an enum's values a
+    list, a number's limits numbers and its presets a list. Anything else is
+    not offered as settable: reading it raised TypeError (F3 audit, N4)."""
+    kind = feature.get("type")
+    if not isinstance(kind, str) or kind not in FEATURE_KINDS:
+        return False
+    if kind == "enum":
+        values = feature.get("values")
+        return values is None or (
+            isinstance(values, list)
+            and all(isinstance(v, (str, int, float)) for v in values))
+    if kind == "numeric":
+        for key in ("value_min", "value_max", "value_step"):
+            if feature.get(key) is not None and not _plain_number(feature.get(key)):
+                return False
+        presets = feature.get("presets")
+        return presets is None or isinstance(presets, list)
+    return True
+
+
 def iter_settable_features(exposes, path=(), parent_label=""):
     """Every feature a device can be told that takes one value. Each comes
     with its `_path` (parents, then itself), its parent's label and
@@ -108,7 +134,7 @@ def iter_settable_features(exposes, path=(), parent_label=""):
         prop = feature.get("property")
         if not access & ACCESS_SET or not isinstance(prop, str) or not prop:
             continue
-        if feature.get("type") not in FEATURE_KINDS:
+        if not _well_formed(feature):
             continue
         yield dict(feature, _path=path + (prop,), _parent_label=parent_label,
                    _write_only=not access & ACCESS_PUBLISHED)
