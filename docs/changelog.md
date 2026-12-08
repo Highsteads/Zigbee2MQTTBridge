@@ -26,6 +26,8 @@ A feature release: change a device's kind in place, and hold its reporting setti
 - Refresh Device State opens a window with a note, like the Stop actions.
 - A device that failed while offline now warns at its first failure after it comes back. A very long zigbee2mqtt log line is no longer searched, and an oddly described feature is left out of Set Device Feature.
 - A second log level change sent while the first is still unanswered is refused with a warning, so an action group with two changes needs a short delay between them.
+- A command stops counting as unanswered once the device reports the change.
+- The limit for failures that arrive together counts devices, not lines, so one device that fails three times is not a burst.
 
 ## 2.23.0 — 8 December 2026
 

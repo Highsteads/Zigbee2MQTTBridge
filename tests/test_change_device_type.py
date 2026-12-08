@@ -220,7 +220,7 @@ def test_exposes_that_are_not_a_list_fit_only_the_generic_sensor(exposes):
     assert ct.types_that_fit(exposes) == ["z2mSensor"]
 
 
-def test_the_window_reads_a_device_with_a_feature_out_of_shape(house):
+def test_the_window_reads_a_device_with_a_feature_out_of_shape(house, logs):
     before = house.plugin.list_types_that_fit(valuesDict={"targetDevice": "8501"})
     house.plugin.bridge_devices[SENSOR]["definition"]["exposes"] = PRESENCE + [
         {"name": ["odd"], "property": "odd", "type": "binary", "access": "1"}]
@@ -230,6 +230,8 @@ def test_the_window_reads_a_device_with_a_feature_out_of_shape(house):
     assert dict(errors) == {}
     assert house.change(house.sensor, "z2mOccupancySensor") is True
     assert indigo.devices[8501].deviceTypeId == "z2mOccupancySensor"
+    assert logs.at("ERROR") == [], "the set-up after the change finished"
+    assert indigo.devices[8501].pluginProps["has_presence"] is True
     assert house.out == []
 
 
@@ -651,6 +653,38 @@ def test_a_set_up_that_fails_after_the_change_still_marks_the_type_as_chosen(
     assert dev.pluginProps["type_chosen"] is True
     assert _type_was_chosen(dev), "never made a button by itself afterwards"
     assert any("could not finish setting it up" in m for m in logs.at("ERROR"))
+
+
+def _what_it_sets(change):
+    """The keys a props-changing function sets, found by running it on a copy."""
+    props = {}
+    try:
+        change(props)
+    except Exception:
+        pass
+    return props
+
+
+def test_the_marks_own_write_failing_is_said_and_the_change_carries_on(house, logs,
+                                                                       monkeypatch):
+    real = house.plugin._rewrite_props
+    refused = []
+
+    def rewrite(dev, change):
+        if not refused and "type_chosen" in _what_it_sets(change):
+            refused.append(dev.id)          # only the mark's own write, the first
+            raise RuntimeError("made-up write failure")
+        return real(dev, change)
+
+    monkeypatch.setattr(house.plugin, "_rewrite_props", rewrite)
+    assert house.change(house.sensor, "z2mOccupancySensor") is True
+    dev = indigo.devices[8501]
+    assert dev.deviceTypeId == "z2mOccupancySensor"
+    assert dev.pluginProps["has_presence"] is True, "the set-up still ran"
+    errors = logs.at("ERROR")
+    assert errors[0] == ("Den Presence: marking its type as chosen: RuntimeError: "
+                         "made-up write failure")
+    assert not any("could not finish setting it up" in m for m in errors)
 
 
 # ── The action ───────────────────────────────────────────────────────────────

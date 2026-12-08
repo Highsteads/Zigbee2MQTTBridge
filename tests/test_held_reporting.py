@@ -1166,3 +1166,82 @@ def test_device_details_shows_held_reporting_only_where_some_is_held(house):
     house.lists(a=WANTED)
     lines = plugin._device_report_lines(house.a, plugin._bridge_entry_for(house.a), HOUSE)
     assert f"  Held reporting: {FIGURES}, and zigbee2mqtt has the same." in lines
+
+
+# ── Faults, and what changes between the list and the minute (P8 audit T1) ───
+
+def test_ticked_one_devices_send_failing_does_not_stop_the_others(house, logs,
+                                                                   monkeypatch):
+    _auto(house)
+    house.hold(house.a)
+    house.hold(house.b)
+    house.lists()
+    assert set(house.plugin._reporting_steady) == {house.a.id, house.b.id}
+    real = house.plugin._queue_reporting
+
+    def queue(dev, *args, **kwargs):
+        if dev.id == house.a.id:
+            raise RuntimeError("made-up failure")
+        return real(dev, *args, **kwargs)
+
+    monkeypatch.setattr(house.plugin, "_queue_reporting", queue)
+    house.steady()
+    assert any("made-up failure" in m for m in logs.at("ERROR"))
+    assert house.out and {p["id"] for _t, p in house.out} == {PLUG_B}
+    assert house.plugin._reporting_steady == {}, "a failed wait is not tried every pass"
+
+
+def test_ticked_the_run_loop_check_failing_logs_one_error_and_later_checks_run(
+        house, logs, monkeypatch):
+    plugin = house.plugin
+    ran = []
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("made-up check failure")
+
+    monkeypatch.setattr(plugin, "_check_reporting_steady", broken)
+    monkeypatch.setattr(plugin, "_mqtt_liveness_check", lambda *a, **k: None)
+    monkeypatch.setattr(plugin, "_check_link_health", lambda *a, **k: ran.append("link"))
+    plugin._drain_queue()
+    assert logs.at("ERROR") == ["held reporting check error: made-up check failure"]
+    assert ran == ["link"], "the checks after it still ran"
+
+
+@pytest.mark.parametrize("how", ["disabled", "no longer held", "back in interview"])
+def test_ticked_a_device_that_changed_between_the_list_and_the_minute_gets_nothing(
+        house, logs, how):
+    _auto(house)
+    house.hold()
+    house.lists()
+    assert house.a.id in house.plugin._reporting_steady
+    if how == "disabled":
+        house.a.enabled = False
+    elif how == "no longer held":
+        house.plugin._rewrite_props(house.a, lambda props: props.pop("z2mrep_held"))
+    else:
+        entry = house.plugin.bridge_devices[PLUG_A]
+        entry["interview_completed"] = False
+        entry["interview_state"] = "INTERVIEWING"
+    house.steady()
+    assert house.out == []
+    assert house.plugin._reporting_auto_at == {}
+    assert logs.at("ERROR") == [], "left out quietly, not by a failure"
+
+
+def test_the_setting_off_notes_no_wait_for_a_differing_list(house):
+    _auto(house, on=False)
+    house.hold()
+    house.lists()
+    assert house.plugin._reporting_steady == {}
+    assert house.plugin._reporting_auto_sig == {}
+
+
+def test_ticked_new_figures_drop_a_wait_that_was_for_the_old_ones(house):
+    _auto(house)
+    house.hold()
+    house.lists()
+    assert house.a.id in house.plugin._reporting_steady
+    house.hold(figures="1 seMetering currentSummDelivered 90 1800 25")
+    assert house.a.id not in house.plugin._reporting_steady
+    house.steady()
+    assert house.out == []
