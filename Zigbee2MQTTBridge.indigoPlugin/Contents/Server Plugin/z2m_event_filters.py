@@ -60,7 +60,7 @@ class EventFiltersMixin:
                 continue
             name = str(data.get("friendly_name") or ieee)
             found[ieee.lower()] = (f"{IEEE_HEAD}{ieee}",
-                                   f"{name} ({prefix})" if two else name)
+                                   f"{name} ({self._bridge_label(prefix)})" if two else name)
         for dev in indigo.devices.iter(self.pluginId):
             if dev.deviceTypeId == "z2mCoordinator" or is_secondary(dev):
                 continue

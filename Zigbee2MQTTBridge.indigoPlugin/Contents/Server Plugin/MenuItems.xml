@@ -51,6 +51,39 @@
             </Field>
         </ConfigUI>
     </MenuItem>
+    <!-- v2.25.0: a failed device's Indigo device is pointed at the new
+         zigbee2mqtt device paired in its place. Runs only when a user picks
+         it, and nothing is sent. Not yet proven: see z2m_replace.py. -->
+    <MenuItem id="replaceDeviceMenu">
+        <Name>Replace a Device...</Name>
+        <CallbackMethod>menu_replace_device</CallbackMethod>
+        <ConfigUI>
+            <Field id="targetDevice" type="menu">
+                <Label>Indigo device to keep:</Label>
+                <List class="self" method="list_radio_devices" dynamicReload="true"/>
+                <CallbackMethod>replace_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="newDevice" type="menu" defaultValue="none">
+                <Label>New Zigbee device:</Label>
+                <List class="self" method="list_replacement_devices" dynamicReload="true"/>
+                <CallbackMethod>replace_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="replaceSummary" type="list" rows="6">
+                <Label>Side by side:</Label>
+                <List class="self" method="list_replace_summary" dynamicReload="true"/>
+            </Field>
+            <Field id="confirm" type="checkbox" defaultValue="false">
+                <Label>Yes, move it:</Label>
+                <Description>Needed every time</Description>
+            </Field>
+            <Field id="label_replace_warning" type="label" fontColor="orange">
+                <Label>Built from the documents, not yet proven on a live system. Back up your Indigo database first, and please report how it goes.</Label>
+            </Field>
+            <Field id="label_replace_info" type="label">
+                <Label>For a Zigbee device that has failed and been replaced by a new one. The Indigo device keeps its id, name, folder, triggers and settings, and from now on follows the new Zigbee device. The new one must be of the same kind and have every control the old one had. Listed are zigbee2mqtt devices with no Indigo device, and those whose Indigo device the plugin made in the last 7 days. That Indigo device is switched off and renamed "(replaced, safe to delete)", never deleted. Nothing is sent to zigbee2mqtt or to either device: rename the new device and remove the old one in zigbee2mqtt's own pages. Managed settings and held reporting are kept and are not sent until you apply them.</Label>
+            </Field>
+        </ConfigUI>
+    </MenuItem>
     <MenuItem id="reportOrphanedDevices">
         <Name>Report Orphaned Devices</Name>
         <CallbackMethod>report_orphaned_devices</CallbackMethod>

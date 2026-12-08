@@ -655,7 +655,7 @@ class OtaMixin:
                 # (finding 91, P5 audit B2). A reply the plugin cannot tie to
                 # one of its devices is someone else's request.
                 if dev_id is None:
-                    log_activity(self, f"zigbee2mqtt on '{prefix}' refused a firmware "
+                    log_activity(self, f"zigbee2mqtt on '{self._bridge_label(prefix)}' refused a firmware "
                                        f"request because it is busy: {reason}")
                     return
                 self._ota_requested.pop(dev_id, None)

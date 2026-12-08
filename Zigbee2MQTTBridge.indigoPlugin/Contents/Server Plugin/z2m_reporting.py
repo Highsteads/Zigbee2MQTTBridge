@@ -78,6 +78,7 @@ import z2m_helpers
 from z2m_bridge_tools import REPORTING_KINDS, _join, _plural
 from z2m_detection import _interview_unfinished
 from z2m_groups import is_group
+from z2m_replace_marks import REPORTING_WAIT_PROP, waits_for_user
 from z2m_secondary import is_secondary
 
 try:
@@ -580,6 +581,8 @@ class ReportingMixin:
                 props[HELD_PROP] = text
             else:
                 props.pop(HELD_PROP, None)
+            # Figures the user has just held are this device's own (v2.25.0).
+            props.pop(REPORTING_WAIT_PROP, None)
 
         self._rewrite_props(dev, change)
         with self._reporting_lock:
@@ -768,6 +771,15 @@ class ReportingMixin:
             return
         sending, entries, match = [], 0, []
         for dev in devices:
+            # The user has asked for the figures kept from a replaced device
+            # to be sent: they are this device's from now on (v2.25.0).
+            if waits_for_user(dev, REPORTING_WAIT_PROP):
+                try:
+                    self._rewrite_props(
+                        dev, lambda props: props.pop(REPORTING_WAIT_PROP, None))
+                except Exception as e:
+                    self.exception_handler(e, log_failing_statement=True,
+                                           context=f"{dev.name}: ending the wait on its reporting")
             held = self._held_reporting(dev)
             if not held:
                 log(f"{where}: {dev.name} holds no reporting settings, so nothing "
@@ -817,6 +829,18 @@ class ReportingMixin:
                      "prefix": self._device_prefix(dev), "entry": entry,
                      "auto": auto})
         return True
+
+    def _reporting_drop_queued(self, dev_id):
+        """Drop the requests lined up for one device and not yet published.
+        One already published is left to be answered. Returns how many went."""
+        with self._reporting_lock:
+            kept = [j for j in self._reporting_jobs if j["dev_id"] != dev_id]
+            dropped = len(self._reporting_jobs) - len(kept)
+            self._reporting_jobs = collections.deque(kept)
+            inflight = self._reporting_inflight
+            if not (isinstance(inflight, dict) and inflight.get("dev_id") == dev_id):
+                self._reporting_runs.pop(dev_id, None)
+        return dropped
 
     def _bridge_version(self, prefix):
         info = self._bridge_info_cache.get(prefix)
@@ -985,6 +1009,8 @@ class ReportingMixin:
                 continue
             if self._device_prefix(dev) != prefix or not getattr(dev, "enabled", True):
                 continue
+            if waits_for_user(dev, REPORTING_WAIT_PROP):
+                continue              # held for the radio it had before (v2.25.0)
             held = self._held_reporting(dev)
             current, _why = self._reporting_now(dev)
             if not held or current is None:
@@ -1035,6 +1061,10 @@ class ReportingMixin:
         newest device list. True when it was lined up."""
         if not dev.pluginProps.get(HELD_PROP) or not self._reporting_radio(dev) \
                 or not getattr(dev, "enabled", True):
+            return False
+        # Replace a Device (v2.25.0): the figures were held for the radio
+        # this device had before, and wait for the user to send them.
+        if waits_for_user(dev, REPORTING_WAIT_PROP):
             return False
         held = self._held_reporting(dev)
         current, _why = self._reporting_now(dev)

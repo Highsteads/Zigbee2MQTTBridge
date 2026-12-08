@@ -146,16 +146,16 @@ class BridgeCommandsMixin:
         prefix = data.get("_mqtt_prefix") or self._topic_prefix()
         name = str(data.get("friendly_name") or ieee)
         if self._bridge_request(prefix, INTERVIEW_KIND, {"id": ieee}, name=name):
-            log(f"{name}: asked zigbee2mqtt on '{prefix}' to interview it again. "
+            log(f"{name}: asked zigbee2mqtt on '{self._bridge_label(prefix)}' to interview it again. "
                 f"It can take a minute or two, and the log says how it went.")
         return True
 
     def _report_interview(self, prefix, request, data, ok, error):
         name = request.get("name", "The device")
         if ok:
-            log(f"{name}: zigbee2mqtt on '{prefix}' has interviewed it again.")
+            log(f"{name}: zigbee2mqtt on '{self._bridge_label(prefix)}' has interviewed it again.")
         else:
-            log(f"{name}: zigbee2mqtt on '{prefix}' could not interview it "
+            log(f"{name}: zigbee2mqtt on '{self._bridge_label(prefix)}' could not interview it "
                 f"again: {error}. A battery device has to be awake: press its "
                 f"button or set off its sensor, then try again.", level="WARNING")
 
@@ -342,7 +342,7 @@ class BridgeCommandsMixin:
             # answered. A second level asked for before the first is
             # answered could be left up for ever (F3 audit, N5), so it
             # waits: the reply comes within seconds.
-            log(f"{where}: zigbee2mqtt on '{prefix}' has not yet answered the "
+            log(f"{where}: zigbee2mqtt on '{self._bridge_label(prefix)}' has not yet answered the "
                 f"last log level change, so nothing was sent. Try again in a "
                 f"moment.", level="WARNING")
             return
@@ -350,7 +350,7 @@ class BridgeCommandsMixin:
         found = earlier["found"] if earlier else self._current_log_level(prefix)
         if minutes is not None and found is None:
             log(f"{where}: the plugin has not yet heard which log level "
-                f"zigbee2mqtt on '{prefix}' uses, so it could not put it back "
+                f"zigbee2mqtt on '{self._bridge_label(prefix)}' uses, so it could not put it back "
                 f"afterwards. Nothing was sent. Try again in a minute, or "
                 f"choose Never.", level="WARNING")
             return
@@ -378,9 +378,9 @@ class BridgeCommandsMixin:
             ending = (" and leave it there" if minutes is None else
                       ", which is the level it had before, so there is nothing "
                       "to put back")
-            log(f"Asked zigbee2mqtt on '{prefix}' to log at {level}{ending}.")
+            log(f"Asked zigbee2mqtt on '{self._bridge_label(prefix)}' to log at {level}{ending}.")
             return
-        log(f"Asked zigbee2mqtt on '{prefix}' to log at {level}. The plugin "
+        log(f"Asked zigbee2mqtt on '{self._bridge_label(prefix)}' to log at {level}. The plugin "
             f"puts it back to {found} at about {_clock(until)}.")
 
     @staticmethod
@@ -442,10 +442,10 @@ class BridgeCommandsMixin:
         level = request.get("level", "?")
         if request.get("purpose") == "restore":
             if ok:
-                log_activity(self, f"zigbee2mqtt on '{prefix}' logs at {level} "
+                log_activity(self, f"zigbee2mqtt on '{self._bridge_label(prefix)}' logs at {level} "
                                    f"again, as it did before")
             else:
-                log(f"zigbee2mqtt on '{prefix}' refused to go back to logging "
+                log(f"zigbee2mqtt on '{self._bridge_label(prefix)}' refused to go back to logging "
                     f"at {level}: {error}. Set it yourself, from the plugin's "
                     f"menu or zigbee2mqtt's own page.", level="WARNING")
             return
@@ -458,15 +458,15 @@ class BridgeCommandsMixin:
                 tail = (f". It still logs at {kept['set']}, as set before, and "
                         f"the plugin still puts it back to {kept['found']} at "
                         f"about {_clock(kept['until'])}")
-            log(f"zigbee2mqtt on '{prefix}' refused to log at {level}: {error}{tail}",
+            log(f"zigbee2mqtt on '{self._bridge_label(prefix)}' refused to log at {level}: {error}{tail}",
                 level="WARNING")
             return
         self._log_level_answered(prefix, request.get("transaction"), True)
         restart = isinstance(data, dict) and data.get("restart_required") is True
         tail = " It says it needs a restart for that." if restart else ""
-        log_activity(self, f"zigbee2mqtt on '{prefix}' now logs at {level}.{tail}")
+        log_activity(self, f"zigbee2mqtt on '{self._bridge_label(prefix)}' now logs at {level}.{tail}")
         if restart:
-            log(f"zigbee2mqtt on '{prefix}' says it needs a restart before it "
+            log(f"zigbee2mqtt on '{self._bridge_label(prefix)}' says it needs a restart before it "
                 f"logs at {level}.", level="WARNING")
 
     def _check_log_level_put_back(self, now=None):
@@ -517,28 +517,28 @@ class BridgeCommandsMixin:
 
         for what, prefix, plan, current in self._change_put_back_plans(decide):
             if what == "gone":
-                log(f"zigbee2mqtt '{prefix}' is no longer configured, so the "
+                log(f"zigbee2mqtt '{self._bridge_label(prefix)}' is no longer configured, so the "
                     f"plugin could not put its log level back to "
                     f"{plan['found']}.", level="WARNING")
             elif what == "left":
-                log_activity(self, f"zigbee2mqtt on '{prefix}' logs at {current}, "
+                log_activity(self, f"zigbee2mqtt on '{self._bridge_label(prefix)}' logs at {current}, "
                                    f"which it was last asked to keep, so nothing "
                                    f"was put back")
             elif what == "back":
-                log_activity(self, f"zigbee2mqtt on '{prefix}' already logs at "
+                log_activity(self, f"zigbee2mqtt on '{self._bridge_label(prefix)}' already logs at "
                                    f"{current} again, so nothing was put back")
             elif what == "other":
-                log(f"zigbee2mqtt on '{prefix}' now logs at {current}, which is "
+                log(f"zigbee2mqtt on '{self._bridge_label(prefix)}' now logs at {current}, which is "
                     f"neither the {plan['set']} the plugin set nor the "
                     f"{plan['found']} it found, so someone changed it since. "
                     f"The plugin has left it as it is.")
             elif self._bridge_request(prefix, OPTIONS_KIND,
                                       {"options": {"advanced": {"log_level": plan["found"]}}},
                                       level=plan["found"], purpose="restore"):
-                log_activity(self, f"Putting zigbee2mqtt on '{prefix}' back to "
+                log_activity(self, f"Putting zigbee2mqtt on '{self._bridge_label(prefix)}' back to "
                                    f"logging at {plan['found']}")
             else:
-                log(f"The plugin could not ask zigbee2mqtt on '{prefix}' to go "
+                log(f"The plugin could not ask zigbee2mqtt on '{self._bridge_label(prefix)}' to go "
                     f"back to logging at {plan['found']}. Set it yourself, from "
                     f"the plugin's menu or zigbee2mqtt's own page.",
                     level="WARNING")

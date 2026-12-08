@@ -29,6 +29,7 @@ from z2m_constants import (
 )
 from z2m_helpers import _format_last_seen
 from z2m_groups import is_group
+from z2m_replace_marks import is_replaced
 from z2m_secondary import is_secondary
 
 
@@ -1004,8 +1005,8 @@ class DeviceStatesMixin:
                 continue
             if other.deviceTypeId == "z2mCoordinator" or is_secondary(other):
                 continue
-            if other.id in gone:
-                continue
+            if other.id in gone or is_replaced(other):
+                continue      # a replaced copy never takes a route (v2.25.0)
             if (fname and heir_name is None and self._device_prefix(other) == prefix
                     and props.get("friendly_name", "").strip() == fname):
                 heir_name = other
@@ -1022,7 +1023,7 @@ class DeviceStatesMixin:
                 if heir_ieee is not None:
                     self.ieee_map.setdefault(ieee, heir_ieee.id)
         if heir_name is not None:
-            what = f"the bridge '{prefix}'" if coordinator else f"'{fname}'"
+            what = f"the bridge '{self._bridge_label(prefix)}'" if coordinator else f"'{fname}'"
             log(f"'{heir_name.name}' now receives the messages for {what}: "
                 f"'{stopped.name}', {reason}")
 

@@ -31,7 +31,7 @@ Open **Plugins → Zigbee2MQTT Bridge → Configure**.
 1. Type the broker's network address into **Broker Host**.
 2. If your broker has a username and password, fill in **Username** and **Password**. If it has none, leave them blank.
 3. Check **Topic Prefix** matches zigbee2mqtt's base topic. It is `zigbee2mqtt` to start with, which is right for most people.
-4. If you run a second zigbee2mqtt, type its base topic into **Second Topic Prefix**. Otherwise leave it blank.
+4. If you run a second zigbee2mqtt, type its base topic into **Second Topic Prefix**. Otherwise leave it blank. A third and beyond go in **More Topic Prefixes**, which the [Settings](settings.md) page explains.
 5. Click **Save**.
 
 The plugin connects on port 1883, the usual one for a broker. If yours uses a different port, type it into **Broker Port** in the same window. The [Settings](settings.md) page explains every setting.

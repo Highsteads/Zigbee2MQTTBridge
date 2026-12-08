@@ -125,14 +125,14 @@ class AvailabilityConfigMixin:
         if enabled is False and not self._avail_evidence(prefix) \
                 and prefix not in self._avail_warned:
             self._avail_warned.add(prefix)
-            log(f"zigbee2mqtt on '{prefix}' has availability turned off, so a "
+            log(f"zigbee2mqtt on '{self._bridge_label(prefix)}' has availability turned off, so a "
                 f"device that stops responding (a leak sensor with a flat "
                 f"battery, say) is never reported offline and never shows an "
                 f"error in Indigo. {HOW_TO_TURN_ON}", level="WARNING")
         elif enabled:
             after = format_minutes(minutes)
             log_activity(self,
-                         f"zigbee2mqtt on '{prefix}' tracks availability"
+                         f"zigbee2mqtt on '{self._bridge_label(prefix)}' tracks availability"
                          + (f"; a battery device counts as offline after "
                             f"{after} without a message" if after else ""))
         self._show_availability_on_coordinator(prefix)
@@ -159,7 +159,7 @@ class AvailabilityConfigMixin:
         if prefix in self._avail_warned and self._avail_evidence(prefix):
             self._avail_warned.discard(prefix)
             log(f"Availability reports are arriving from zigbee2mqtt on "
-                f"'{prefix}' after all — dead devices will be reported")
+                f"'{self._bridge_label(prefix)}' after all — dead devices will be reported")
         self._show_availability_on_coordinator(prefix)
 
     def _start_availability_wait(self, prefixes):
@@ -187,7 +187,7 @@ class AvailabilityConfigMixin:
                 continue   # nothing could have arrived; not evidence
             self._avail_warned.add(prefix)
             log(f"No availability reports have arrived from zigbee2mqtt on "
-                f"'{prefix}' in {AVAILABILITY_WAIT // 60} minutes, so "
+                f"'{self._bridge_label(prefix)}' in {AVAILABILITY_WAIT // 60} minutes, so "
                 f"availability is probably turned off. Without it a device "
                 f"that stops responding is never reported offline and never "
                 f"shows an error in Indigo. {HOW_TO_TURN_ON}", level="WARNING")
@@ -213,7 +213,7 @@ class AvailabilityConfigMixin:
         """A line for Test MQTT Connection, or ''."""
         verdict = self._availability_verdict(prefix)
         if verdict in ("disabled", "probably off"):
-            return (f"availability is {verdict} in zigbee2mqtt on '{prefix}' — "
+            return (f"availability is {verdict} in zigbee2mqtt on '{self._bridge_label(prefix)}' — "
                     f"dead devices will not be reported")
         return ""
 

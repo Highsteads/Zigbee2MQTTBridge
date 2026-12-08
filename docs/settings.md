@@ -24,6 +24,12 @@ Open these with **Plugins → Zigbee2MQTT Bridge → Configure**. When you click
 |---|---|
 | **Topic Prefix** | zigbee2mqtt's base topic — the word it starts every message with. It is `zigbee2mqtt` to start with, which matches zigbee2mqtt's own starting setting. It must match exactly, or the plugin hears nothing. It cannot be left blank. It can have several parts separated by `/`, such as `house/zigbee2mqtt`, but not `+` or `#`. |
 | **Second Topic Prefix** | If you run a second zigbee2mqtt, its base topic, such as `zigbee2mqtt_2`. It can be a second Zigbee radio in another building, or a second network for any other reason. Leave it blank if you run only one. Devices on both come into the same plugin, and two devices with the same name on the two are kept apart. The two prefixes must be different, and one cannot start with the other, such as `zigbee2mqtt` and `zigbee2mqtt/second`. |
+| **More Topic Prefixes** | For a third zigbee2mqtt and beyond. Type each base topic with commas between them, and add `=` and a name after one if you want it named, such as `zigbee2mqtt_3 = Workshop, zigbee2mqtt_4`. Leave it blank if you run one or two. The plugin listens to up to 8 zigbee2mqtts in all. Each prefix must be given once only, cannot hold a space, `+` or `#`, and cannot start with another prefix followed by `/`. The window will not save a list that breaks one of those rules, and says which entry is wrong. After adding one, run **Create Coordinator Devices** so it has its coordinator device. Taking a prefix out never deletes a device: its devices stay in Indigo and hear nothing until you put the prefix back. |
+| **Name of the Main Network** and **Name of the Second Network** | A name for the zigbee2mqtt on **Topic Prefix** and on **Second Topic Prefix**, such as `Upstairs`. The plugin's menus and log lines then show the name in place of the topic prefix. Leave them blank to see the topic prefix, as before. A name can be up to 40 characters, cannot hold a comma or an equals sign, and no two networks can share one. Topics, device settings and the names of coordinator devices always use the prefix itself. |
+
+The plugin reconnects to the broker when you save a change to which prefixes it listens to. A change of name alone, or the same prefixes typed in another order, keeps it connected.
+
+**More Topic Prefixes** and the two names are built from the documents, not yet proven: the author's house runs two zigbee2mqtts with no names, and nobody has yet run the plugin with three. A report of how it goes is welcome.
 
 ### New Devices
 
@@ -122,4 +128,4 @@ Some sensors have a **Separate Devices** section, listing readings such as **Tem
 
 ### Coordinator devices
 
-A **Z2M Coordinator** device has one setting, **MQTT Prefix**, which says which zigbee2mqtt it shows. It must match **Topic Prefix** or **Second Topic Prefix** in the plugin's settings, and the window will not save one that matches neither. **Create Coordinator Devices** fills it in.
+A **Z2M Coordinator** device has one setting, **MQTT Prefix**, which says which zigbee2mqtt it shows. It must match one of the topic prefixes in the plugin's settings, and the window will not save one that matches none of them. **Create Coordinator Devices** fills it in.

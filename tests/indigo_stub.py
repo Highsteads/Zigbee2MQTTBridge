@@ -789,6 +789,22 @@ class DeviceShim:
         dev_id = getattr(dev, "id", dev)
         self._registry._by_id.pop(dev_id, None)
 
+    # indigo.device.enable(dev_or_id, value=True): switch a device's
+    # communication on or off (Indigo's scripting reference, base class).
+    # Real Indigo then calls the owning plugin's deviceStopComm or
+    # deviceStartComm; a test that wants that calls it by hand, as for every
+    # other lifecycle step here. `refuse_enable` (an exception) makes the
+    # call fail.
+    refuse_enable = None
+
+    def enable(self, dev, value=True):
+        self.enable_calls = getattr(self, "enable_calls", [])
+        if self.refuse_enable is not None:
+            raise self.refuse_enable
+        dev_id = getattr(dev, "id", dev)
+        self._registry._by_id[dev_id].enabled = bool(value)
+        self.enable_calls.append((dev_id, bool(value)))
+
     # indigo.device.changeDeviceTypeId(dev, newTypeId): the owning plugin
     # gives one of its devices another of its types, in place. What real
     # Indigo does to the device's state values on the change has not been

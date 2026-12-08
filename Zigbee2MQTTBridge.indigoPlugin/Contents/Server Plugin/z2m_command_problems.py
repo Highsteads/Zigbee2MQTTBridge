@@ -445,5 +445,5 @@ class CommandProblemsMixin:
                  f"since it was last noted here)") if repeats else ""
         logger = getattr(self, "logger", None)
         if logger is not None:
-            logger.debug(f"zigbee2mqtt on '{prefix}' logged this {word}: "
+            logger.debug(f"zigbee2mqtt on '{self._bridge_label(prefix)}' logged this {word}: "
                          f"{line}{again}")

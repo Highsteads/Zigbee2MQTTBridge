@@ -276,9 +276,9 @@ class DeviceReportMixin:
 
     def _report_zigbee(self, entry, prefix, dev):
         if not isinstance(entry, dict):
-            return [f"zigbee2mqtt on '{prefix}': its device list has no entry for "
+            return [f"zigbee2mqtt on '{self._bridge_label(prefix)}': its device list has no entry for "
                     f"this device, so only Indigo's side is shown."]
-        lines = [f"zigbee2mqtt on '{prefix}', from the plugin's copy of its device list:"]
+        lines = [f"zigbee2mqtt on '{self._bridge_label(prefix)}', from the plugin's copy of its device list:"]
         definition = entry.get("definition")
         definition = definition if isinstance(definition, dict) else {}
         fname = _text(entry.get("friendly_name"))

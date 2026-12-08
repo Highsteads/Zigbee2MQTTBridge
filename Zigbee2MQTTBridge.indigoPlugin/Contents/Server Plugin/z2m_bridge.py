@@ -169,7 +169,7 @@ class BridgeMixin:
             self._device_list_wait.pop(prefix, None)
             log(f"The MQTT broker refused the plugin's subscription to "
                 f"'{prefix}/#' ({payload.get('reason') or 'no reason given'}), so "
-                f"nothing from zigbee2mqtt on '{prefix}' can arrive. Check the "
+                f"nothing from zigbee2mqtt on '{self._bridge_label(prefix)}' can arrive. Check the "
                 f"broker's access list (ACL) for the user the plugin connects as, "
                 f"then restart the plugin.", level="ERROR")
             return
@@ -180,10 +180,8 @@ class BridgeMixin:
         # every message under one (2.11.0). parts[0] is then the full prefix,
         # so everything below can keep indexing parts as before.
         primary = self._topic_prefix()
-        garage  = self._garage_prefix()
         effective_prefix = None
-        for candidate in sorted({p for p in (primary, garage) if p},
-                                key=len, reverse=True):
+        for candidate in sorted(self._bridge_prefixes(), key=len, reverse=True):
             if topic.startswith(candidate + "/"):
                 effective_prefix = candidate
                 break
@@ -317,7 +315,8 @@ class BridgeMixin:
         self._disabled_devices[prefix] = disabled_here
         count = len(self.bridge_devices)
         if self.debug or count != old_count:
-            label = f" [{prefix}]" if prefix != self._topic_prefix() else ""
+            label = (f" [{self._bridge_label(prefix)}]"
+                     if prefix != self._topic_prefix() else "")
             log(f"Bridge device cache updated{label}: {count} device(s) total")
 
         # A stored IEEE that disagrees with zigbee2mqtt's for the same
@@ -479,7 +478,7 @@ class BridgeMixin:
         # the picture could bind it to a stale record. The check is made
         # again when that list arrives (see _process_bridge_devices).
         if (prefix_changed and stored_prefix not in self._device_baseline
-                and stored_prefix in (self._topic_prefix(), self._garage_prefix())):
+                and stored_prefix in self._bridge_prefixes()):
             return
 
         if name_changed and self._name_owned_elsewhere(dev, ieee, prefix,
@@ -703,7 +702,7 @@ class BridgeMixin:
             if self._current_retained and not self._retained_online_agrees(prefix):
                 self._unconfirmed_online.add(prefix)
                 if self.debug:
-                    log(f"Bridge '{prefix}': the broker still holds 'online', "
+                    log(f"Bridge '{self._bridge_label(prefix)}': the broker still holds 'online', "
                         f"not yet heard live")
                 return
             self._unconfirmed_online.discard(prefix)
@@ -731,7 +730,7 @@ class BridgeMixin:
         self._note_bridge_state(prefix, state)   # outage clock (v2.18.0)
         self._announce_bridge_status(prefix, state)
         if self.debug:
-            log(f"Bridge '{prefix}' state: {state}")
+            log(f"Bridge '{self._bridge_label(prefix)}' state: {state}")
 
     def _announce_bridge_status(self, prefix, state):
         """Raise the bridge events on a CHANGE only (v2.1.0).
@@ -747,18 +746,18 @@ class BridgeMixin:
         if previous is None:
             return
         if state == "online":
-            log(f"Zigbee2MQTT bridge '{prefix}' came back online")
+            log(f"Zigbee2MQTT bridge '{self._bridge_label(prefix)}' came back online")
             self._fire_event("bridgeOnline", prefix, prefix)
             self._book_bridge_refresh(prefix)    # finding 136
             return
         if previous != "online" and NOT_ANSWERING in (state, previous):
             return
         if state == NOT_ANSWERING:
-            log(f"Zigbee2MQTT bridge '{prefix}' is not answering - no reply to "
+            log(f"Zigbee2MQTT bridge '{self._bridge_label(prefix)}' is not answering - no reply to "
                 f"a health check within {PROBE_ANSWER_WAIT} seconds",
                 level="WARNING")
         else:
-            log(f"Zigbee2MQTT bridge '{prefix}' went {state}", level="WARNING")
+            log(f"Zigbee2MQTT bridge '{self._bridge_label(prefix)}' went {state}", level="WARNING")
         self._fire_event("bridgeOffline", prefix, prefix)
 
     def _process_bridge_info(self, payload, prefix):
@@ -816,10 +815,10 @@ class BridgeMixin:
         self._bridge_info_previous[prefix] = now_required
         if now_required and was_required is False:
             if self._current_retained:
-                log(f"Zigbee2MQTT bridge '{prefix}' is asking to be restarted "
+                log(f"Zigbee2MQTT bridge '{self._bridge_label(prefix)}' is asking to be restarted "
                     f"(it asked while the plugin was not connected)")
             else:
-                log(f"Zigbee2MQTT bridge '{prefix}' is asking to be restarted",
+                log(f"Zigbee2MQTT bridge '{self._bridge_label(prefix)}' is asking to be restarted",
                     level="WARNING")
                 self._fire_event("bridgeRestartRequired", prefix, prefix)
 
@@ -884,7 +883,7 @@ class BridgeMixin:
     def _process_bridge_health(self, payload, prefix):
         """Update the coordinator and per-device health counters."""
         if not isinstance(payload, dict):
-            log(f"bridge/health from '{prefix}' was not a JSON object — ignored",
+            log(f"bridge/health from '{self._bridge_label(prefix)}' was not a JSON object — ignored",
                 level="WARNING")
             return
 
@@ -1047,7 +1046,7 @@ class BridgeMixin:
     def _process_bridge_event(self, payload, prefix):
         """Turn a bridge/event message into an Indigo trigger event."""
         if not isinstance(payload, dict):
-            log(f"bridge/event from '{prefix}' was not a JSON object — ignored",
+            log(f"bridge/event from '{self._bridge_label(prefix)}' was not a JSON object — ignored",
                 level="WARNING")
             return
 
@@ -1077,7 +1076,7 @@ class BridgeMixin:
             # An unrecognised event type is worth saying out loud rather than
             # dropping — zigbee2mqtt may add types we don't know about yet.
             log(f"bridge/event: unhandled type '{etype}' for '{name}' on "
-                f"'{prefix}'")
+                f"'{self._bridge_label(prefix)}'")
             return
         else:
             verb = {"deviceJoined": "joined the network",
@@ -1088,9 +1087,9 @@ class BridgeMixin:
             # after a battery change, a power blip or a reboot -- it happens
             # unprompted, several times a week, and changes nothing.
             if event_id == "deviceAnnounced":
-                log_activity(self, f"Zigbee device '{name}' {verb} ({prefix})")
+                log_activity(self, f"Zigbee device '{name}' {verb} ({self._bridge_label(prefix)})")
             else:
-                log(f"Zigbee device '{name}' {verb} ({prefix})")
+                log(f"Zigbee device '{name}' {verb} ({self._bridge_label(prefix)})")
 
         ieee = data.get("ieee_address") or None
         fname = data.get("friendly_name") or None

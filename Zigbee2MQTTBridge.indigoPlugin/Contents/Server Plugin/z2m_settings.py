@@ -33,11 +33,16 @@ except ImportError:
 
 from z2m_bridge_tools import _join
 from z2m_groups import GROUP_TYPE_IDS
+from z2m_replace_marks import SETTINGS_WAIT_PROP, waits_for_user
 from z2m_secondary import SECONDARY_TYPE_IDS
 
 
 def log(*args, **kwargs):
     return z2m_helpers.log(*args, **kwargs)
+
+
+def log_activity(*args, **kwargs):
+    return z2m_helpers.log_activity(*args, **kwargs)
 
 
 # Access is a bitmask on every expose: 1 = published in state, 2 = settable via
@@ -456,6 +461,11 @@ class SettingsMixin:
         if not isinstance(payload, dict):
             return
         if self._current_retained:
+            return
+        # Replace a Device (v2.25.0): the stored values were written for the
+        # radio this device had before. Nothing is put back on the new one
+        # until the user has saved the device's settings.
+        if waits_for_user(dev, SETTINGS_WAIT_PROP):
             return
         intended = self._intended_settings(dev.ownerProps)
         if not intended:
@@ -1020,6 +1030,19 @@ class SettingsMixin:
             return
         # Whatever was saved, every drift count for the device starts afresh.
         self._forget_drift(dev.id)
+        # The user has saved the settings of a device whose radio was
+        # replaced: they are this device's again, and are kept from now on
+        # as any managed setting is (v2.25.0).
+        if waits_for_user(dev, SETTINGS_WAIT_PROP):
+            try:
+                self._rewrite_props(
+                    dev, lambda props: props.pop(SETTINGS_WAIT_PROP, None))
+                dev = indigo.devices[devId]
+                log_activity(self, f"{dev.name}: its managed settings, kept from "
+                                   f"the device it replaced, are in use again")
+            except Exception as e:
+                self.exception_handler(e, log_failing_statement=True,
+                                       context=f"{dev.name}: ending the wait on its settings")
         try:
             specs = {self._spec_name(s): s for s in self._managed_settings_for(dev)}
             if not specs:

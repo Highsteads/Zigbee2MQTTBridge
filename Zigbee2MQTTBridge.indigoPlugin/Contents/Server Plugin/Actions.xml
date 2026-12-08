@@ -433,6 +433,33 @@
         <CallbackMethod>action_change_device_type</CallbackMethod>
     </Action>
 
+    <!-- v2.25.0: point a failed device's Indigo device at the zigbee2mqtt
+         device paired in its place. No uiPath, as for Change Device Type.
+         newDevice is the new device's IEEE address. Not yet proven. -->
+    <Action id="replaceDevice"
+            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mRepeater,self.z2mCover,self.z2mButton,self.z2mLock,self.z2mThermostat">
+        <Name>Replace a Device</Name>
+        <ConfigUI>
+            <Field id="newDevice" type="menu" defaultValue="none">
+                <Label>New Zigbee device:</Label>
+                <List class="self" method="list_replacement_devices" dynamicReload="true"/>
+                <CallbackMethod>replace_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="replaceSummary" type="list" rows="6">
+                <Label>Side by side:</Label>
+                <List class="self" method="list_replace_summary" dynamicReload="true"/>
+            </Field>
+            <Field id="confirm" type="checkbox" defaultValue="false">
+                <Label>Yes, move it:</Label>
+                <Description>Needed every time</Description>
+            </Field>
+            <Field id="label_replace_warning" type="label" fontSize="small" fontColor="orange">
+                <Label>Built from the documents, not yet proven on a live system. Back up your Indigo database first. The Indigo device keeps its id, name, folder, triggers and settings and follows the new Zigbee device. An Indigo device the plugin made for the new one is switched off and renamed, never deleted. Nothing is sent to zigbee2mqtt or to either device. The move is checked again when this runs.</Label>
+            </Field>
+        </ConfigUI>
+        <CallbackMethod>action_replace_device</CallbackMethod>
+    </Action>
+
     <Action id="sepBridgeTools"/>
 
     <Action id="backupBridge">

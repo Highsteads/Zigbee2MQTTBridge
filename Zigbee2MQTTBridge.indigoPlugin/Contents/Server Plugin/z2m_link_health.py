@@ -251,7 +251,7 @@ class LinkHealthMixin:
         return str(raw).strip().lower() not in ("false", "0", "no", "off", "")
 
     def _configured_prefixes(self):
-        return {p for p in (self._topic_prefix(), self._garage_prefix()) if p}
+        return set(self._bridge_prefixes())
 
     # ── the periodic check (runConcurrentThread, via _drain_queue) ───────────
 
@@ -409,7 +409,7 @@ class LinkHealthMixin:
             self._probe_at[prefix] = now
             self._last_probe_sent  = now
             if self.debug:
-                log(f"Asked zigbee2mqtt on '{prefix}' for a health check "
+                log(f"Asked zigbee2mqtt on '{self._bridge_label(prefix)}' for a health check "
                     f"({'not heard since connecting' if prompt else 'quiet'})")
 
     # ── marking and clearing ─────────────────────────────────────────────────
@@ -464,13 +464,13 @@ class LinkHealthMixin:
             if ours:
                 put_back.append(dev.name)
         if first:
-            log(f"Cannot hear zigbee2mqtt on '{prefix}' for over "
+            log(f"Cannot hear zigbee2mqtt on '{self._bridge_label(prefix)}' for over "
                 f"{LINK_DOWN_GRACE // 60} minutes: {reason}. {marked} device(s) "
                 f"marked '{LINK_ERROR}' - their states are the last ones heard, "
                 f"not live - until it returns.", level="WARNING")
         elif put_back:
             log_activity(self, f"'{LINK_ERROR}' put back on {', '.join(put_back)}: "
-                               f"zigbee2mqtt on '{prefix}' has still not been heard")
+                               f"zigbee2mqtt on '{self._bridge_label(prefix)}' has still not been heard")
 
     def _clear_link_down(self, prefix, force=False, still_down=False):
         """Lift this prefix's marks. `force` (marking turned off) lifts them
@@ -497,10 +497,10 @@ class LinkHealthMixin:
             self._outage_seq.pop(prefix, None)
         if still_down:
             log(f"Marking devices '{LINK_ERROR}' is turned off, so it was lifted "
-                f"from {restored} device(s) on '{prefix}', though zigbee2mqtt there "
+                f"from {restored} device(s) on '{self._bridge_label(prefix)}', though zigbee2mqtt there "
                 f"has still not been heard")
         else:
-            log(f"zigbee2mqtt on '{prefix}' is reachable again - "
+            log(f"zigbee2mqtt on '{self._bridge_label(prefix)}' is reachable again - "
                 f"'{LINK_ERROR}' lifted from {restored} device(s)")
 
     def _lift_link_mark(self, dev_id, prefix, leftover=False):
@@ -709,5 +709,5 @@ class LinkHealthMixin:
         self._forget_group_publishes(prefix)
         asked = self._refresh_after_connect([prefix])
         if asked:
-            log_activity(self, f"Asking {asked} mains device(s) on '{prefix}' for "
+            log_activity(self, f"Asking {asked} mains device(s) on '{self._bridge_label(prefix)}' for "
                                f"their current state after zigbee2mqtt came back")

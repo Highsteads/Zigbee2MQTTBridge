@@ -30,13 +30,14 @@ The plugin connects to the broker, reads every message zigbee2mqtt sends, and ke
 - **Keeps settings on the device where you put them.** Some sensors forget their settings after a battery change, and the plugin notices and puts them back.
 - **Holds a device's reporting figures.** zigbee2mqtt sets its own again when a device is paired again or set up again. The plugin keeps the figures you give it, says when they differ and puts them back when you ask, or by itself if you turn that on.
 - **Changes a device's kind in place** when it came in as the wrong one, keeping its id, name and settings, and lists the triggers that would stop before it does. It is not yet proven, so back up first.
+- **Replaces a failed device and keeps its Indigo device.** When a new Zigbee device takes the place of a dead one, the Indigo device keeps its id, name, triggers and settings and follows the new one. Nothing is deleted. It is built from the documents, not yet proven, so back up first.
 - **Turns zigbee2mqtt groups into devices,** so a group of lights switches together with one message, and stores and recalls Zigbee scenes in the lights themselves.
 - **Gives a sensor's extra readings their own devices** — a presence sensor that also measures temperature can have its temperature as a proper Indigo temperature sensor.
 - **Handles firmware updates**, telling you when one is waiting and installing it only when you ask.
 - **Runs triggers** when a button is pressed, a device joins or leaves the network, a firmware update finishes, devices go offline, or zigbee2mqtt itself does.
 - **Looks after zigbee2mqtt itself** — backs it up to the Mac, restarts it, and checks it for routers that have stopped answering.
 - **Helps you find out what is wrong.** Report Device Details writes everything zigbee2mqtt and Indigo know about one device to the log, Debug Devices logs every message to and from the devices you choose, Test MQTT Connection checks the zigbee2mqtt settings the plugin relies on, and the plugin notes it when zigbee2mqtt starts describing a device differently.
-- **Works with two zigbee2mqtt set-ups at once,** such as a second Zigbee network in an outbuilding, and both feed the same plugin.
+- **Works with several zigbee2mqtt set-ups at once,** such as a second Zigbee network in an outbuilding, and all feed the same plugin. Two are proven here. A third and beyond, up to eight, and a name for each, are built from the documents, not yet proven.
 
 ## Where to go next
 

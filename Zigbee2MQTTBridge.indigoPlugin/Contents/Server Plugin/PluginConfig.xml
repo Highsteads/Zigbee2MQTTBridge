@@ -40,6 +40,24 @@
         <Label>Second Topic Prefix:</Label>
         <Description>Optional. A second zigbee2mqtt network's base topic, such as "zigbee2mqtt_2".</Description>
     </Field>
+    <Field id="mqtt_more_topic_prefixes" type="textfield" defaultValue="">
+        <Label>More Topic Prefixes:</Label>
+    </Field>
+    <Field id="label_mqtt_more_topic_prefixes_info" type="label">
+        <Label>Optional, for a third network and beyond. Give each base topic, with commas between them, and add = and a name if you want one, such as "zigbee2mqtt_3 = Workshop, zigbee2mqtt_4". The plugin listens to up to 8 networks in all. Then run Create Coordinator Devices so each has its bridge device. Taking a prefix out never deletes a device.</Label>
+    </Field>
+    <Field id="mqtt_topic_prefix_name" type="textfield" defaultValue="">
+        <Label>Name of the Main Network:</Label>
+    </Field>
+    <Field id="mqtt_second_topic_prefix_name" type="textfield" defaultValue="">
+        <Label>Name of the Second Network:</Label>
+    </Field>
+    <Field id="label_network_names_info" type="label">
+        <Label>Optional. A name is shown in the plugin's menus and log lines in place of the topic prefix, such as "Upstairs". Leave blank to show the topic prefix, as before. A change of name alone keeps MQTT connected.</Label>
+    </Field>
+    <Field id="label_more_networks_proof" type="label" fontColor="orange">
+        <Label>More than two networks, and network names: built from the documents, not yet proven on a live system. Please report how it goes.</Label>
+    </Field>
 
     <Field id="newDevicesSep" type="separator"/>
     <Field id="newDevicesLabel" type="label">

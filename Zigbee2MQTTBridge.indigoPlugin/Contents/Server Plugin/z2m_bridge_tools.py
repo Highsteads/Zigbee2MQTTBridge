@@ -108,8 +108,8 @@ class BridgeToolsMixin:
 
     # ── Which bridges ────────────────────────────────────────────────────────
 
-    def _bridge_prefixes(self):
-        return [p for p in (self._topic_prefix(), self._garage_prefix()) if p]
+    # _bridge_prefixes() and _bridge_label() live in z2m_bridge_list.py
+    # (v2.25.0): one place reads the network settings.
 
     def _chosen_prefixes(self, value):
         """The prefixes a dialog or action asked for; "all" means every one."""
@@ -122,8 +122,9 @@ class BridgeToolsMixin:
     def list_bridge_prefixes(self, filter="", valuesDict=None, typeId="", targetId=0):
         """Dynamic list of configured bridges. filter="all" adds "All bridges",
         with one bridge too, so the dialogs' default "all" is always a row
-        (finding 165)."""
-        rows = [(p, p) for p in self._bridge_prefixes()]
+        (finding 165). The value is always the topic prefix; what is shown is
+        the network's name where it has one (v2.25.0)."""
+        rows = list(self._bridge_list())
         if filter == "all" and rows:
             rows.insert(0, ("all", "All bridges"))
         return rows or [("none", "-- no bridge configured --")]
@@ -175,10 +176,10 @@ class BridgeToolsMixin:
                                      seconds=time.time() - request["sent"])
         elif kind == "restart":
             if ok:
-                log(f"zigbee2mqtt on '{prefix}' is restarting. Its devices come "
+                log(f"zigbee2mqtt on '{self._bridge_label(prefix)}' is restarting. Its devices come "
                     f"back by themselves in about half a minute.")
             else:
-                log(f"zigbee2mqtt on '{prefix}' refused to restart: {error}",
+                log(f"zigbee2mqtt on '{self._bridge_label(prefix)}' refused to restart: {error}",
                     level="WARNING")
         elif kind == "permit_join":
             self._report_permit_join(prefix, request, data, ok, error)
@@ -253,7 +254,7 @@ class BridgeToolsMixin:
         asked = request.get("seconds", 0)
         if not ok:
             what = "open" if asked else "close"
-            log(f"zigbee2mqtt on '{prefix}' refused to {what} pairing: {error}",
+            log(f"zigbee2mqtt on '{self._bridge_label(prefix)}' refused to {what} pairing: {error}",
                 level="WARNING")
             return
         granted = data.get("time") if isinstance(data, dict) else None
@@ -262,10 +263,10 @@ class BridgeToolsMixin:
         via = request.get("router")
         through = f" through {via}" if via else ""
         if granted > 0:
-            log(f"zigbee2mqtt on '{prefix}' is open for pairing{through} for "
+            log(f"zigbee2mqtt on '{self._bridge_label(prefix)}' is open for pairing{through} for "
                 f"{granted} seconds. New devices can join now.")
         else:
-            log(f"zigbee2mqtt on '{prefix}' has closed pairing.")
+            log(f"zigbee2mqtt on '{self._bridge_label(prefix)}' has closed pairing.")
 
     # ── Backup ───────────────────────────────────────────────────────────────
 
@@ -326,7 +327,7 @@ class BridgeToolsMixin:
         default folder is outside Web Assets.
         """
         if not ok:
-            log(f"zigbee2mqtt on '{prefix}' could not make a backup: {error}",
+            log(f"zigbee2mqtt on '{self._bridge_label(prefix)}' could not make a backup: {error}",
                 level="WARNING")
             return
         try:
@@ -335,7 +336,7 @@ class BridgeToolsMixin:
                 if not archive.namelist() or archive.testzip() is not None:
                     raise zipfile.BadZipFile("empty or damaged")
         except (binascii.Error, ValueError, zipfile.BadZipFile) as e:
-            log(f"zigbee2mqtt on '{prefix}' sent a backup that is not a usable "
+            log(f"zigbee2mqtt on '{self._bridge_label(prefix)}' sent a backup that is not a usable "
                 f"zip file ({e}), so nothing was saved.", level="ERROR")
             return
         folder = self._backup_folder()
@@ -354,13 +355,13 @@ class BridgeToolsMixin:
                 os.remove(temp)
             except OSError:
                 pass
-            log(f"Could not save the zigbee2mqtt backup for '{prefix}' in "
+            log(f"Could not save the zigbee2mqtt backup for '{self._bridge_label(prefix)}' in "
                 f"{folder}: {e}", level="ERROR")
             return
         removed = self._prune_backups(folder, prefix, keep_name=os.path.basename(path))
         size = max(1, round(len(raw) / 1024))
         tail = f", and removed {_plural(removed, 'older one')}" if removed else ""
-        log(f"Saved a backup of zigbee2mqtt '{prefix}' ({size} KB) to {path}{tail}.")
+        log(f"Saved a backup of zigbee2mqtt '{self._bridge_label(prefix)}' ({size} KB) to {path}{tail}.")
         self._update_coordinator(prefix, lastBackup=datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
 
     def _prune_backups(self, folder, prefix, keep_name=None):
@@ -424,7 +425,7 @@ class BridgeToolsMixin:
 
     def _restart_bridge(self, prefix):
         if self._bridge_request(prefix, "restart"):
-            log(f"Asked zigbee2mqtt on '{prefix}' to restart.")
+            log(f"Asked zigbee2mqtt on '{self._bridge_label(prefix)}' to restart.")
 
     def menu_restart_bridge(self, valuesDict=None, typeId=None):
         prefix = self._one_bridge((valuesDict or {}).get("bridge"))
@@ -472,7 +473,7 @@ class BridgeToolsMixin:
         """A router the coordinator remembers but cannot reach — usually a mains
         device unplugged or switched off at the wall."""
         if not ok:
-            log(f"zigbee2mqtt on '{prefix}' could not check for missing routers: "
+            log(f"zigbee2mqtt on '{self._bridge_label(prefix)}' could not check for missing routers: "
                 f"{error}", level="WARNING")
             return
         missing = [m for m in (data.get("missing_routers") or []) if isinstance(m, dict)]
@@ -480,11 +481,11 @@ class BridgeToolsMixin:
         self._update_coordinator(prefix, missingRouters=len(names),
                                  missingRouterNames=", ".join(names))
         if not names:
-            log(f"zigbee2mqtt on '{prefix}': no missing routers. Every router the "
+            log(f"zigbee2mqtt on '{self._bridge_label(prefix)}': no missing routers. Every router the "
                 f"coordinator knows about is answering.")
             return
         verb = "is" if len(names) == 1 else "are"
-        log(f"zigbee2mqtt on '{prefix}': {_plural(len(names), 'router')} {verb} "
+        log(f"zigbee2mqtt on '{self._bridge_label(prefix)}': {_plural(len(names), 'router')} {verb} "
             f"missing — {_join(names)}. A router is a mains-powered device; one "
             f"that is switched off or unplugged leaves the devices that relied "
             f"on it to find another way.", level="WARNING")

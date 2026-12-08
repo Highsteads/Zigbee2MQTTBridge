@@ -288,7 +288,7 @@ class GroupsMixin:
                 self.exception_handler(e, log_failing_statement=True,
                                        context=f"marking group '{dev.name}'")
         if first:
-            log(f"{dev.name}: zigbee2mqtt on '{prefix}' no longer has the group "
+            log(f"{dev.name}: zigbee2mqtt on '{self._bridge_label(prefix)}' no longer has the group "
                 f"'{fname}', so this device sends and receives nothing. Delete "
                 f"it, or make the group again in zigbee2mqtt.", level="WARNING")
 
@@ -309,7 +309,7 @@ class GroupsMixin:
         if fname and getattr(dev, "enabled", True):
             with self.maps_lock:
                 self.friendly_name_map.setdefault((prefix, fname), dev.id)
-        log(f"{dev.name}: zigbee2mqtt on '{prefix}' has the group '{fname}' "
+        log(f"{dev.name}: zigbee2mqtt on '{self._bridge_label(prefix)}' has the group '{fname}' "
             f"again, so this device is used again.")
 
     def _refresh_group_device(self, dev, entry, prefix):

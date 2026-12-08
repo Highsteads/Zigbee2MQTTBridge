@@ -123,7 +123,7 @@ class CreationChoicesMixin:
         if key not in self._never_noted:
             self._never_noted.add(key)
             log_activity(self, f"No Indigo device made for the zigbee2mqtt {what} "
-                               f"'{fname}' on '{prefix}': it is on the Never Create "
+                               f"'{fname}' on '{self._bridge_label(prefix)}': it is on the Never Create "
                                f"list in the plugin's Configure window (entry "
                                f"'{matched}').")
         return True

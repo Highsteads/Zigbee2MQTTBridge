@@ -60,6 +60,7 @@ These are under the plugin's own name, not **Device Actions**. Most act on zigbe
 | **Set zigbee2mqtt Log Level** | Sets zigbee2mqtt's own log level, and puts the old one back after 15 minutes or an hour, or never — see **Set zigbee2mqtt Log Level...** in [The plugin menu](plugin-menu.md). A second change asked for before zigbee2mqtt has answered the first is not sent, and the Event Log says so: leave a few seconds between two of these in one action group. |
 | **Re-apply Reporting** | Sends the held reporting figures that differ from what zigbee2mqtt has, for one device or for every device that holds any. See **Re-apply Reporting...** in [The plugin menu](plugin-menu.md). Only reporting requests are sent, so it is safe on a schedule. |
 | **Change Device Type** | Gives one device another kind in place, the same as **Change Device Type...** in [The plugin menu](plugin-menu.md), with the same checks. It is here for a script that has many devices to change. Run it only on purpose: it is not yet proven, and it changes which states the device has. |
+| **Replace a Device** | Points one Indigo device at the zigbee2mqtt device that has taken the place of a failed one, the same as **Replace a Device...** in [The plugin menu](plugin-menu.md), with the same checks and the same **Yes, move it** tick. A script gives it the new device's IEEE address as `newDevice` and `confirm` as true. If a check fails it changes nothing and the Event Log says why. Nothing is sent to zigbee2mqtt or to a device. Run it only on purpose: it is not yet proven. |
 
 If one of the actions that act on zigbee2mqtt itself names one the plugin no longer listens to, because a **Topic Prefix** has changed since you saved the action, it does nothing and the Event Log says so. Open the action and choose again.
 
@@ -201,4 +202,5 @@ The plugin covers more than its author's own devices, so the parts below are bui
 | **Zigbee Command Not Answered**, **Last Command Problem** and the Event Log warning | Built from zigbee2mqtt's source, not yet proven |
 | **Hold Reporting Settings** and **Re-apply Reporting**, and the request under the newer name zigbee2mqtt 3.0 is to need | Built from zigbee2mqtt's source, not yet proven |
 | **Change Device Type** | Built from Indigo's documents, not yet proven on a real Indigo server |
+| **Replace a Device** | Built from the documents, not yet proven on a real Indigo server |
 | The windows of **Refresh Device State** and the three Stop actions, which hold a note only | Not yet seen in the Indigo client |

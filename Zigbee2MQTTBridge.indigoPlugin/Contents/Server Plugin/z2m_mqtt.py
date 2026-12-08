@@ -136,7 +136,10 @@ class MqttMixin:
     def _garage_prefix(self):
         """Return the optional second zigbee2mqtt topic prefix, or None if
         not configured. The pref key still says garage, where the first user's
-        second network was; renaming it would lose every stored value."""
+        second network was; renaming it would lose every stored value.
+        Anything that wants every network asks _bridge_list() or
+        _bridge_prefixes() (z2m_bridge_list.py), never this and
+        _topic_prefix() as a pair (v2.25.0)."""
         p = self.pluginPrefs.get("mqtt_garage_topic_prefix", "").strip()
         return p if p else None
 
@@ -177,8 +180,7 @@ class MqttMixin:
         # Snapshot the topic prefixes as plain strings for the paho-thread
         # callbacks — _on_mqtt_connect must not read self.pluginPrefs (an
         # indigo.Dict) off the Indigo main thread (v1.9.23).
-        self._subscribed_prefixes = tuple(
-            p for p in (self._topic_prefix(), self._garage_prefix()) if p)
+        self._subscribed_prefixes = tuple(self._bridge_prefixes())
 
         try:
             # paho 2.x (v2.0.0): callback_api_version is a REQUIRED first
@@ -397,7 +399,7 @@ class MqttMixin:
                 # Nothing at all is arriving, and the outage has been said.
                 # The missing list is part of it, not zigbee2mqtt's doing.
                 continue
-            log(f"No device list has arrived from zigbee2mqtt on '{prefix}'. "
+            log(f"No device list has arrived from zigbee2mqtt on '{self._bridge_label(prefix)}'. "
                 f"zigbee2mqtt publishes it when it starts and leaves it on the "
                 f"broker; if the broker has restarted since, restarting "
                 f"zigbee2mqtt makes it publish the list again.",
@@ -556,10 +558,10 @@ class MqttMixin:
         if state not in (None, "online"):
             key = ("bridge", prefix, dev.id)
             if state == NOT_ANSWERING:
-                return (key, f"zigbee2mqtt on '{prefix}' is not answering",
+                return (key, f"zigbee2mqtt on '{self._bridge_label(prefix)}' is not answering",
                         "it answers again")
             words = "offline" if state == "offline" else f"'{state}'"
-            return (key, f"zigbee2mqtt on '{prefix}' reports itself {words}",
+            return (key, f"zigbee2mqtt on '{self._bridge_label(prefix)}' reports itself {words}",
                     "it is back")
         with self.maps_lock:
             radio = self.friendly_name_map.get((prefix, fname))

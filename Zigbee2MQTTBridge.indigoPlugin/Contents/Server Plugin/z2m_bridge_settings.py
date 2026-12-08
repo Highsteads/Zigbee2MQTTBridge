@@ -160,10 +160,10 @@ class BridgeSettingsMixin:
         problems = []
         output = settings.get("output")
         if output is not None and output not in JSON_OUTPUTS:
-            problems.append(f"zigbee2mqtt on '{prefix}' does not send json "
+            problems.append(f"zigbee2mqtt on '{self._bridge_label(prefix)}' does not send json "
                             f"(output: {output or 'not readable'})")
         if settings.get("retain_off") is True:
-            problems.append(f"zigbee2mqtt on '{prefix}' forces retain off, so "
+            problems.append(f"zigbee2mqtt on '{self._bridge_label(prefix)}' forces retain off, so "
                             f"the broker keeps no device list")
         return problems
 

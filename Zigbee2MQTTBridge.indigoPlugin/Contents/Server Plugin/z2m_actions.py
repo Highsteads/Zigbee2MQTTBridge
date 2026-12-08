@@ -685,6 +685,9 @@ class ActionsMixin:
             self._validate_reapply_reporting_action(valuesDict, errors)
         if typeId == "changeDeviceType":
             self._validate_change_type_action(valuesDict, deviceId, errors)
+        # v2.25.0: the zigbee2mqtt device that takes a failed one's place.
+        if typeId == "replaceDevice":
+            self._validate_replace_action(valuesDict, deviceId, errors)
         if typeId == "publishCustom":
             raw = (valuesDict.get("json_payload") or "").strip()
             try:

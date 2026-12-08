@@ -135,6 +135,7 @@ from z2m_availability_config import AvailabilityConfigMixin
 from z2m_battery_summary import LowBatteryMixin
 from z2m_bridge import BridgeMixin
 from z2m_bridge_commands import BridgeCommandsMixin
+from z2m_bridge_list import BRIDGE_PREFS, BridgeListMixin, check_settings, prefix_set
 from z2m_bridge_settings import BridgeSettingsMixin
 from z2m_bridge_tools import BridgeToolsMixin
 from z2m_change_type import ChangeTypeMixin, NewestPayload
@@ -154,6 +155,8 @@ from z2m_menus import MenusMixin
 from z2m_mqtt import MqttMixin
 from z2m_native import NativeAttributesMixin
 from z2m_ota import OtaMixin
+from z2m_replace import ReplaceDeviceMixin
+from z2m_replace_marks import is_replaced
 from z2m_reporting import ReportingMixin
 from z2m_secondary import SecondaryDevicesMixin, is_secondary
 from z2m_set_feature import SetFeatureMixin
@@ -235,7 +238,20 @@ def _save_keeps_connection(before, after, defaults=None):
         return before.get(key) if key in before else defaults.get(key)
 
     changed = {k for k in after.keys() if text(old(k)) != text(after.get(k))}
-    return bool(changed) and changed <= QUIET_SAVE_PREFS
+    quiet = QUIET_SAVE_PREFS
+    if changed & BRIDGE_PREFS:
+        # v2.25.0: the networks' settings changed. If the SET of topic
+        # prefixes is what it was (a network was named or renamed, or the
+        # same prefixes were typed in another order), nothing is subscribed
+        # to or dropped, so the connection stays. A prefix added or taken
+        # away reconnects, which is what subscribes to the new set.
+        was = {key: old(key) for key in BRIDGE_PREFS
+               if key in before or key in defaults}
+        now = dict(was)
+        now.update({key: after.get(key) for key in BRIDGE_PREFS if key in after.keys()})
+        if prefix_set(was) == prefix_set(now):
+            quiet = quiet | BRIDGE_PREFS
+    return bool(changed) and changed <= quiet
 
 
 # v2.8.3: per-message housekeeping states with no history worth keeping. SQL
@@ -265,6 +281,7 @@ class Plugin(
     AvailabilityConfigMixin,
     BridgeMixin,
     BridgeCommandsMixin,
+    BridgeListMixin,
     BridgeSettingsMixin,
     BridgeToolsMixin,
     ChangeTypeMixin,
@@ -284,6 +301,7 @@ class Plugin(
     NativeAttributesMixin,
     NetworkMapMixin,
     OtaMixin,
+    ReplaceDeviceMixin,
     ReportingMixin,
     ScenesMixin,
     SecondaryDevicesMixin,
@@ -573,6 +591,8 @@ class Plugin(
         # v2.24.0: held reporting settings, and Change Device Type.
         self._init_reporting()
         self._init_change_type()
+        # v2.25.0: the list of zigbee2mqtt networks and their names.
+        self._init_bridge_list()
 
         # Startup banner moved to showPluginInfo on demand (revised 25-May-2026 per Jay).
 
@@ -739,26 +759,14 @@ class Plugin(
         # (finding 106).
         self._prefs_before_save = dict(self.pluginPrefs)
         errors = indigo.Dict()
-        prefix = valuesDict.get("mqtt_topic_prefix", "").strip()
-        garage = valuesDict.get("mqtt_garage_topic_prefix", "").strip()
-        if not prefix:
-            errors["mqtt_topic_prefix"] = "Topic prefix is required."
-        # A prefix is a literal topic, so no wildcards and no empty levels.
-        # Several levels are fine (2.11.0). One prefix inside the other would
-        # subscribe the broker to the same messages twice, so refuse that.
-        for key, value in (("mqtt_topic_prefix", prefix),
-                           ("mqtt_garage_topic_prefix", garage)):
-            if value and ("+" in value or "#" in value):
-                errors[key] = "A topic prefix cannot contain + or #."
-            elif value and "" in value.split("/"):
-                errors[key] = ("A topic prefix cannot start or end with / "
-                               "or contain //.")
-        if prefix and garage and "mqtt_garage_topic_prefix" not in errors and (
-                prefix == garage or garage.startswith(prefix + "/")
-                or prefix.startswith(garage + "/")):
-            errors["mqtt_garage_topic_prefix"] = ("The two topic prefixes must "
-                                                  "be different, and neither "
-                                                  "can sit inside the other.")
+        # The zigbee2mqtt networks and their names (z2m_bridge_list). A
+        # prefix is a literal topic, so no wildcards and no empty levels.
+        # Several levels are fine (2.11.0). One prefix inside another would
+        # subscribe the broker to the same messages twice, so that is
+        # refused, as is a prefix given twice (v2.25.0: for the list of
+        # further prefixes as well as the two fields).
+        for field, message in check_settings(valuesDict).items():
+            errors[field] = message
         # Numeric fields: catch bad values AT THE DIALOG instead of silently
         # falling back at runtime (v1.9.23).
         port_raw = str(valuesDict.get("mqtt_port", "")).strip()
@@ -857,7 +865,7 @@ class Plugin(
             with self.maps_lock:
                 holder = self.coordinator_map.get(prefix)
                 self.coordinator_map[prefix] = dev.id
-            self._warn_shared_route(dev, holder, f"the bridge '{prefix}'")
+            self._warn_shared_route(dev, holder, f"the bridge '{self._bridge_label(prefix)}'")
             # v2.1.0 added the health and lastEvent states — register them
             # before anything tries to write one.
             dev = self._refresh_state_list_if_missing(
@@ -906,6 +914,16 @@ class Plugin(
         # no radio of its own — no IEEE, no /get, no health counters.
         if is_group(dev):
             self._start_group(dev)
+            return
+
+        # Replace a Device (v2.25.0) gave this device's radio to another
+        # Indigo device and switched this one off. Enabled again, it must
+        # not take the route back: only one device can receive a radio's
+        # messages, and the kept one is the one everything points at.
+        if is_replaced(dev):
+            log_activity(self, f"{dev.name}: Replace a Device gave its Zigbee "
+                               f"device to another Indigo device, so it receives "
+                               f"nothing. It is safe to delete.")
             return
 
         props = dev.pluginProps

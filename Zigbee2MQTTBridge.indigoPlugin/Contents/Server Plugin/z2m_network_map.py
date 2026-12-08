@@ -216,14 +216,14 @@ class NetworkMapMixin:
 
     def _report_network_map(self, prefix, data, ok, error, seconds=None):
         if not ok:
-            log(f"zigbee2mqtt on '{prefix}' could not map the network: {error}",
+            log(f"zigbee2mqtt on '{self._bridge_label(prefix)}' could not map the network: {error}",
                 level="WARNING")
             return
         summary = summarise_network_map((data or {}).get("value"), self._map_name,
                                         self._map_is_light)
         counts = summary["counts"]
         took = f" The scan took {round(seconds)} seconds." if seconds else ""
-        log(f"Zigbee network map for '{prefix}': the coordinator, "
+        log(f"Zigbee network map for '{self._bridge_label(prefix)}': the coordinator, "
             f"{_plural(counts['Router'], 'router')} that pass messages on, and "
             f"{_plural(counts['EndDevice'], 'device')} that only talk to a router "
             f"near them, mostly battery sensors.{took}")

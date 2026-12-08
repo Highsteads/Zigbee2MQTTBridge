@@ -31,6 +31,7 @@ except ImportError:
     log_startup_banner = None
 
 from z2m_groups import is_group
+from z2m_replace_marks import MADE_PROP
 from z2m_secondary import is_secondary
 from z2m_link_health import NOT_ANSWERING
 from z2m_detection import (
@@ -171,6 +172,9 @@ class MenusMixin:
             device_type_id = _detect_device_type(exposes, model=definition.get("model", ""))
             plugin_props   = self._build_plugin_props(device_type_id, device_data, definition, exposes)
             plugin_props["mqtt_prefix"] = device_data.get("_mqtt_prefix", self._topic_prefix())
+            # When the plugin made it (v2.25.0): Replace a Device takes over
+            # the radio of a device made for it only while it is this new.
+            plugin_props[MADE_PROP] = int(time.time())
             name = self._free_device_name(fname, d_prefix)
             # Its first deviceStartComm labels the readings 'Not reported
             # yet' (findings 79, 123). Noted BEFORE the create, because Indigo
@@ -254,12 +258,11 @@ class MenusMixin:
 
     def create_coordinator_devices(self, valuesDict=None, typeId=None):
         """Create a z2mCoordinator device for every configured MQTT prefix
-        that doesn't already have one. Names are 'Z2M Bridge (<prefix>)'."""
+        that doesn't already have one, however many there are (v2.25.0).
+        Names are 'Z2M Bridge (<prefix>)': the topic, not the network's name,
+        so a device made before a name was given is named the same way."""
         folder_id = self._ensure_device_folder(self._new_device_folder_name())
-        prefixes  = [self._topic_prefix()]
-        garage    = self._garage_prefix()
-        if garage:
-            prefixes.append(garage)
+        prefixes  = self._bridge_prefixes()
 
         created = 0
         existed = 0
@@ -507,11 +510,19 @@ class MenusMixin:
                          else f"{time.time() - last_msg:.0f}s ago")
         extras = [
             ("MQTT Broker:", f"{self._effective_broker()}:{self._effective_port()}"),
-            ("Topic Prefix:", self._topic_prefix()),
         ]
-        second = self._garage_prefix()
-        if second:
-            extras.append(("Second Prefix:", second))
+        # Every network, each with its name where it has one (v2.25.0). The
+        # main prefix keeps its heading whatever it holds, the others are
+        # numbered from "Second Prefix:" as they always were.
+        def shown(prefix):
+            name = self._bridge_label(prefix)
+            return prefix if name == prefix else f"{prefix} ({name})"
+        main = self._topic_prefix()
+        extras.append(("Topic Prefix:", shown(main)))
+        others = [prefix for prefix in self._bridge_prefixes() if prefix != main]
+        for number, prefix in enumerate(others, start=2):
+            heading = "Second Prefix:" if number == 2 else f"Prefix {number}:"
+            extras.append((heading, shown(prefix)))
         # zigbee2mqtt's version and the coordinator's type and firmware, per
         # bridge, from bridge/info (v2.21.0).
         for prefix in self._bridge_prefixes():
@@ -560,19 +571,19 @@ class MenusMixin:
                 if rx_age > self._silence_limit():
                     problems.append(f"connected but silent for {rx_age:.0f}s "
                                     f"(limit {self._silence_limit()}s)")
-        for prefix in (p for p in (self._topic_prefix(), self._garage_prefix()) if p):
+        for prefix in self._bridge_prefixes():
             state = self._bridge_state_cache.get(prefix)
             if state == NOT_ANSWERING:
-                problems.append(f"bridge '{prefix}' does not answer a health check")
+                problems.append(f"bridge '{self._bridge_label(prefix)}' does not answer a health check")
             elif state and state != "online":
-                problems.append(f"bridge '{prefix}' reports {state}")
+                problems.append(f"bridge '{self._bridge_label(prefix)}' reports {state}")
             elif prefix in self._unconfirmed_online:
                 # Only the broker's retained "online" so far, which outlives a
                 # dead zigbee2mqtt (deep review 07-12-2026).
-                problems.append(f"bridge '{prefix}' has not been heard since "
+                problems.append(f"bridge '{self._bridge_label(prefix)}' has not been heard since "
                                 f"the plugin connected")
             elif state is None:
-                problems.append(f"no bridge/state seen yet from '{prefix}'")
+                problems.append(f"no bridge/state seen yet from '{self._bridge_label(prefix)}'")
             avail_problem = self._availability_problem(prefix)   # v2.19.0
             if avail_problem:
                 problems.append(avail_problem)
@@ -581,7 +592,7 @@ class MenusMixin:
         # from the bridge/info the plugin already holds (v2.21.0).
         for prefix in self._bridge_prefixes():
             for _verdict, text in self._settings_check_lines(prefix):
-                self.logger.info(f"Bridge '{prefix}': {text}")
+                self.logger.info(f"Bridge '{self._bridge_label(prefix)}': {text}")
         if problems:
             for p in problems:
                 self.logger.error(f"Connection test FAILED — {p}")
@@ -644,7 +655,7 @@ class MenusMixin:
         for prefix in sorted(waiting):
             count = waiting[prefix]
             those = "1 device on it was" if count == 1 else f"{count} devices on it were"
-            log(f"zigbee2mqtt on '{prefix}' has not sent its device list since the "
+            log(f"zigbee2mqtt on '{self._bridge_label(prefix)}' has not sent its device list since the "
                 f"plugin started, so {those} not checked. Run 'Refresh Device "
                 f"List from MQTT', then try again.", level="WARNING")
         if disabled:
@@ -686,7 +697,7 @@ class MenusMixin:
 
         for prefix, devices in sorted(self._health_cache.items()):
             dev_id = self.coordinator_map.get(prefix)
-            header = f"Network health for '{prefix}'"
+            header = f"Network health for '{self._bridge_label(prefix)}'"
             if dev_id:
                 try:
                     coord = indigo.devices[dev_id]
@@ -760,7 +771,7 @@ class MenusMixin:
                 through = f" through {router}" if body.get("device") else ""
                 what = (f"open pairing{through} for {seconds} seconds" if seconds
                         else "close pairing")
-                log(f"Asked zigbee2mqtt on '{prefix}' to {what}.")
+                log(f"Asked zigbee2mqtt on '{self._bridge_label(prefix)}' to {what}.")
 
     def menuToggleTimestamps(self):
         """The stamp on this plugin's own lines (self.logger) and on log()'s,

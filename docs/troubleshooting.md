@@ -102,6 +102,12 @@ The older way still works: delete the Indigo device and run **Discover & Create 
 
 The plugin never changes or replaces a device by itself, with one exception. A device that came in as a **Z2M Sensor**, **Z2M Repeater**, **Z2M Relay** or **Z2M Temperature Sensor**, and then turns out to be a plain button, is replaced by a **Z2M Button / Scene** when it sends a live press. That happens only when zigbee2mqtt's own record of the device, on the same zigbee2mqtt, is complete and shows a button and nothing else. A device that reports presence, motion, a door or window, or any alarm is never replaced, and nor is one whose kind you chose with **Change Device Type...**.
 
+## A Zigbee device has failed and a new one has taken its place
+
+Pair the new device in zigbee2mqtt, then choose **Plugins → Zigbee2MQTT Bridge → Replace a Device...**. It keeps the old Indigo device, with its id, name, triggers and settings, and points it at the new Zigbee device. If the plugin has already made an Indigo device for the new one, that device is switched off and renamed so you can tell it is safe to delete. It is never deleted for you. [The plugin menu](plugin-menu.md) page says what is checked first. It is not yet proven, so back up your database before you use it.
+
+Remove the old device in zigbee2mqtt's own pages when you are ready. Until you do, **Discover & Create Devices** would make a new Indigo device for it, unless you name it in **Never Create**.
+
 ## The log says two devices are both bound to the same thing
 
 Two Indigo devices point at one Zigbee device, usually because one was made by duplicating the other. Only one of them can receive the Zigbee device's messages, and the log names which one now does. Delete the one you do not want, or open its settings and give it the name of a different Zigbee device. If you delete or disable the one that was receiving, the other takes over again without a restart.

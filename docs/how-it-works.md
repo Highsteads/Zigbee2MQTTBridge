@@ -59,7 +59,7 @@ When the Mac goes to sleep, the plugin disconnects from the broker cleanly, and 
 
 ## When zigbee2mqtt cannot be heard
 
-The MQTT broker keeps the last message zigbee2mqtt sent on many topics, and hands them to the plugin each time it connects. Those are a record of the past, not news. After the broker restarts it can still hold **online** for a zigbee2mqtt that has stopped, because zigbee2mqtt was not there to change it. So the plugin believes a zigbee2mqtt is running only when it hears something from it as it happens. The plugin's own requests, which the broker also passes back, do not count, and if you run two zigbee2mqtts, news from one says nothing about the other.
+The MQTT broker keeps the last message zigbee2mqtt sent on many topics, and hands them to the plugin each time it connects. Those are a record of the past, not news. After the broker restarts it can still hold **online** for a zigbee2mqtt that has stopped, because zigbee2mqtt was not there to change it. So the plugin believes a zigbee2mqtt is running only when it hears something from it as it happens. The plugin's own requests, which the broker also passes back, do not count, and if you run more than one zigbee2mqtt, news from one says nothing about the others.
 
 When the plugin connects and has nothing but the broker's stored **online** for a zigbee2mqtt, it asks that zigbee2mqtt for a health check, and it asks again whenever one has been quiet for the **Watchdog Silence Limit**. If no answer comes within 30 seconds, the coordinator device's **Status** reads **not answering**, the Event Log says so, and any **Zigbee2MQTT Bridge Went Offline** trigger runs. The first check after connecting is asked twice before that, because after the broker restarts zigbee2mqtt can take longer than the plugin to get back onto it. Just after the plugin starts, where each zigbee2mqtt stands is only recorded, with no line in the Event Log and no trigger, because the plugin has not seen it change.
 
@@ -102,6 +102,20 @@ Nothing is sent by itself unless you tick **Put Held Reporting Back by Itself** 
 ## Changing a device's type
 
 The plugin picks each device's kind when it makes it, and after that it leaves the kind alone. If one came in as the wrong kind, **Change Device Type...** in the plugin's menu gives it another, in place: the device keeps its id, name, folder and settings, where deleting it and making it again would break everything that points at it. Only the kinds the device's features fit are offered, the triggers that would stop are listed first, and nothing is sent to the device. The plugin never does this by itself. It has not yet been proven on a real Indigo server, so back up your database first.
+
+## Replacing a failed device
+
+When a Zigbee device fails and a new one is paired in its place, zigbee2mqtt sees a new device with a new address, so the plugin would make a new Indigo device for it and leave the old one hearing nothing. **Replace a Device...** in the plugin's menu keeps the old Indigo device and points it at the new Zigbee device. Its id, name, folder and settings stay, so every trigger, control page and action group that uses it carries on.
+
+The move is made in Indigo only. The Indigo device takes the new device's zigbee2mqtt name, address, make and model, and which zigbee2mqtt it is on, and the plugin works out again what it can do, as **Refresh Device Capabilities** would. Messages from the new device reach it at once. Until the new device reports, it shows the old device's last readings.
+
+If the plugin had already made an Indigo device for the new one, that device is switched off and renamed with **(replaced, safe to delete)** after its name. The plugin never deletes it, and never sends its messages to it again, even if you enable it. The plugin takes over only a device it made by itself in the last 7 days. One that is older, or that you made by hand, is refused, and the window says to delete it first if it is not wanted.
+
+Nothing is sent to zigbee2mqtt or to either device. Settings the plugin keeps on the device, and reporting figures it holds, stay on the Indigo device, but they were written for the old device. So the plugin stops putting them back by itself until you apply them: save the device's settings for the first, and run **Re-apply Reporting...** for the second.
+
+The plugin does not rename the new device in zigbee2mqtt or remove the old one. Both are done in zigbee2mqtt's own pages. The Indigo device follows a rename by itself, as any device does.
+
+It is built from the documents, and has not yet been proven on a real Indigo server, so back up your database first.
 
 ## Commands that do not arrive
 

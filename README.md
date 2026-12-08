@@ -22,13 +22,14 @@ This plugin lets [Indigo](https://www.indigodomo.com) see and control the Zigbee
 - **Keeps settings on the device where you put them.** Some sensors forget their settings after a battery change, and the plugin notices and puts them back.
 - **Holds a device's reporting figures.** zigbee2mqtt sets its own again when a device is paired again or set up again. The plugin keeps the figures you give it, for one device or a dozen of the same model, says when they differ and puts them back when you ask, or by itself if you turn that on. *Built from zigbee2mqtt's source, not yet proven on hardware.*
 - **Changes a device's kind in place** when it came in as the wrong one, keeping its id, name and settings, and lists the triggers that would stop before it does. It only ever runs when you choose it. *Built from Indigo's documents, not yet proven: back up first.*
+- **Replaces a failed device and keeps its Indigo device.** When a new Zigbee device takes the place of a dead one, the Indigo device keeps its id, name, triggers and settings and follows the new one at once. Nothing is deleted and nothing is sent to zigbee2mqtt. *Built from the documents, not yet proven: back up first.*
 - **Gives a sensor's extra readings their own devices,** so a presence sensor's temperature can be a proper Indigo temperature sensor.
 - **Handles firmware updates,** telling you when one is waiting and installing it only when you ask.
 - **Runs triggers** when a device joins or leaves, a button is pressed a particular way, a firmware update finishes, or zigbee2mqtt goes offline, for any device or for the one device and zigbee2mqtt you choose.
 - **Opens the network for pairing** on the zigbee2mqtt you choose, for as long as you choose, and through a router near the new device if you want, from the menu, a schedule or a control page. *Pairing through a chosen router is built from the documents, not yet proven on hardware.*
 - **Looks after zigbee2mqtt itself** — backs it up to the Mac, restarts it, checks it for routers that have stopped answering, interviews a device again when its first interview failed, and turns its log up for a while and back down again by itself. *The last two are built from the documents, not yet proven on hardware.*
 - **Helps you find out what is wrong** — a report of everything zigbee2mqtt and Indigo know about one device, a log of every message to and from the devices you choose, a check of the zigbee2mqtt settings the plugin relies on, and a note when zigbee2mqtt starts describing a device differently.
-- **Works with two zigbee2mqtt set-ups at once,** such as a second Zigbee network in an outbuilding, both feeding the same plugin.
+- **Works with several zigbee2mqtt set-ups at once,** such as a second Zigbee network in an outbuilding, all feeding the same plugin, each with a name of its own if you want one. *Two are proven here. A third and beyond, up to eight, and the names, are built from the documents, not yet proven.*
 
 ## What it works with
 
