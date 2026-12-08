@@ -36,7 +36,6 @@
 # Version:     1.0
 
 import z2m_helpers
-from z2m_constants import DEVICE_FOLDER_NAME
 from z2m_detection import _detect_device_type, _detect_light_capabilities
 
 try:
@@ -154,7 +153,10 @@ class GroupsMixin:
                 current[entry["id"]] = entry
         self.bridge_groups[prefix] = current
         self._refresh_group_devices(prefix)
-        if previous is None:
+        # From 2.21.0 a new group is made by itself only while Create New
+        # Devices by Themselves is on, and never when the Never Create list
+        # names it.
+        if previous is None or not self._auto_create_on():
             return
         fresh = [entry for gid, entry in current.items()
                  if entry.get("members")
@@ -166,9 +168,16 @@ class GroupsMixin:
         for entry in fresh:
             if (prefix, entry["id"]) in existing:
                 continue
+            if self._never_create(prefix, self._group_name(entry), what="group"):
+                continue
             if folder_id is None:
-                folder_id = self._ensure_device_folder(DEVICE_FOLDER_NAME)
+                folder_id = self._ensure_device_folder(self._new_device_folder_name())
             self._create_group_device(entry, prefix, folder_id)
+
+    @staticmethod
+    def _group_name(entry):
+        """A group's zigbee2mqtt name, or 'Group <id>' when it has none."""
+        return str(entry.get("friendly_name") or f"Group {entry.get('id')}")
 
     def _create_group_device(self, entry, prefix, folder_id):
         """Make the Indigo device for one group. Returns 'created', 'skipped'
@@ -176,7 +185,7 @@ class GroupsMixin:
         kind, caps = self._group_kind(entry, prefix)
         if kind is None:
             return "skipped"
-        fname = str(entry.get("friendly_name") or f"Group {entry['id']}")
+        fname = self._group_name(entry)
         name, n = fname, 2
         while name in indigo.devices:
             name = f"{fname} (group)" if n == 2 else f"{fname} (group {n})"
@@ -206,8 +215,9 @@ class GroupsMixin:
         return "created"
 
     def create_group_devices(self, folder_id):
-        """Discover & Create: a device for every group that has none yet."""
-        counts = {"created": 0, "skipped": 0, "error": 0, "exists": 0}
+        """Discover & Create: a device for every group that has none yet,
+        except those the Never Create list names (v2.21.0)."""
+        counts = {"created": 0, "skipped": 0, "error": 0, "exists": 0, "never": 0}
         existing = self._group_devices()
         for prefix, groups in self.bridge_groups.items():
             for gid, entry in groups.items():
@@ -216,6 +226,9 @@ class GroupsMixin:
                     continue
                 if not entry.get("members"):
                     counts["skipped"] += 1
+                    continue
+                if self._never_create(prefix, self._group_name(entry), what="group"):
+                    counts["never"] += 1
                     continue
                 counts[self._create_group_device(entry, prefix, folder_id)] += 1
         return counts

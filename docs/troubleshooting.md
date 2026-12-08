@@ -81,6 +81,11 @@ Choose **Plugins → Zigbee2MQTT Bridge → Set Up a Device Again...**. It asks 
 - Look in the Event Log for a line saying the command was **not delivered**. If there is one, the plugin could not reach the broker — see the sections above.
 - If there is no such line, the command reached zigbee2mqtt. Check whether the device responds from zigbee2mqtt's own web page. If it does not, the trouble is between zigbee2mqtt and the device, often power or range.
 - The plugin's own log file records every command it sent. The [Settings](settings.md) page says where it is.
+- To watch one device closely, choose **Plugins → Zigbee2MQTT Bridge → Debug Devices...**, tick it and try again. Every message from it and every command to it then goes to the plugin's own log file, for the time you chose.
+
+## The plugin's own log says zigbee2mqtt now describes a device differently
+
+After a zigbee2mqtt update, or after a device is interviewed again, zigbee2mqtt can describe a device differently: a new feature such as power-on behaviour, one that has gone, or a new model. The plugin notices when it next receives the list of devices and writes one line about it to its own log file, naming the device and what changed. It changes nothing on the device itself. To pick the change up, choose **Plugins → Zigbee2MQTT Bridge → Refresh Device Capabilities**. The first list after the plugin starts is only taken as the starting point, so a change made while the plugin was stopped is not noted.
 
 ## A device has come in as the wrong kind
 
@@ -117,6 +122,16 @@ A quiet Zigbee network does not cause this, so raising **Watchdog Silence Limit 
 - Check that the Mac's network connection is steady.
 - If it happens soon after every start, the broker may not be passing on messages under the topic prefix to the user the plugin connects as. Check its access list, as described above.
 
+## Test MQTT Connection says output, retain or last_seen is wrong
+
+These are zigbee2mqtt's own settings, read from what it sends the plugin, and the line says what to change.
+
+- **output** must send json, which zigbee2mqtt does unless told otherwise. With output set to **attribute** alone, the plugin hears nothing from any device. Set it back to **json**, or to **attribute_and_json**, in zigbee2mqtt's settings and restart zigbee2mqtt.
+- **retain** must not be forced off. With **force_disable_retain** on, the broker keeps nothing for the plugin, so after a restart the plugin has no list of devices until zigbee2mqtt sends one by itself. Turn it off in zigbee2mqtt's MQTT settings.
+- **last_seen** off is allowed, but each device's **Last Seen** then never moves. Set it to **ISO_8601** in zigbee2mqtt's settings to have it.
+
+If the line says zigbee2mqtt has not sent its settings yet, wait a moment and run the test again, or choose **Refresh Device List from MQTT** first.
+
 ## Test MQTT Connection says no message has arrived since it connected
 
 The plugin reached the broker, but nothing has come in on that connection. A zigbee2mqtt that is running always leaves a few messages with the broker, so check that **Topic Prefix** in **Configure** matches zigbee2mqtt's base topic exactly. If it does, check the broker's access list for the user the plugin connects as, as described above. A broker that refuses the subscription makes the log say so, but one can also accept it and then pass on nothing, without a word.
@@ -127,4 +142,4 @@ zigbee2mqtt sends its health report every ten minutes, so wait for the next one.
 
 ## Still stuck?
 
-Choose **Plugins → Zigbee2MQTT Bridge → Test MQTT Connection**, copy the lines it writes to the Event Log, and post them on the [Indigo forum](https://forums.indigodomo.com) with a description of what you see. You can also [raise an issue on GitHub](https://github.com/Highsteads/Zigbee2MQTTBridge/issues).
+Choose **Plugins → Zigbee2MQTT Bridge → Test MQTT Connection**, copy the lines it writes to the Event Log, and post them on the [Indigo forum](https://forums.indigodomo.com) with a description of what you see. If the trouble is with one device, add what **Report Device Details...** writes about it. Read both through before you post them: neither holds the network key or the broker password, but they do hold your broker's address, your devices' addresses and their names. You can also [raise an issue on GitHub](https://github.com/Highsteads/Zigbee2MQTTBridge/issues).

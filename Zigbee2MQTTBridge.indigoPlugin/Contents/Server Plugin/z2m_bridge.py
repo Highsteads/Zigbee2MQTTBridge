@@ -25,7 +25,8 @@ import math
 import time
 from datetime import datetime
 
-from z2m_constants import DEVICE_FOLDER_NAME, PROBE_ANSWER_WAIT
+from z2m_bridge_settings import read_bridge_settings
+from z2m_constants import PROBE_ANSWER_WAIT
 from z2m_detection import _interview_unfinished
 from z2m_groups import is_group
 from z2m_helpers import _availability_state
@@ -343,20 +344,30 @@ class BridgeMixin:
                     "mqtt_prefix", self._topic_prefix()) == prefix:
                 self._follow_rename_or_move(ieee, data, other_prefix)
 
+        # A device zigbee2mqtt now describes differently is noted once in the
+        # plugin's own log; nothing about the device changes (v2.21.0).
+        try:
+            self._note_definition_changes(prefix, new_cache)
+        except Exception as e:
+            self.exception_handler(e, log_failing_statement=True,
+                                   context=f"comparing the device descriptions on '{prefix}'")
+
         # Auto-create devices that are brand new to this prefix.
         # Guard: skip the first list for a prefix, which is the startup load.
         # Until 2.11.0 the guard was "old_ieee is non-empty", which read a
         # network holding only its coordinator as no baseline at all: a first
         # device that joined while we were disconnected arrived complete,
         # was cached, skipped, and then never counted as new again.
-        if had_baseline:
+        # From 2.21.0 only while Create New Devices by Themselves is on;
+        # Discover & Create still makes them when it is off.
+        if had_baseline and self._auto_create_on():
             new_ieee = {ieee for ieee in new_cache
                         if new_cache[ieee].get("_mqtt_prefix") == prefix
                         and (ieee not in old_ieee
                              or (ieee in pending
                                  and not _interview_unfinished(new_cache[ieee])))}
             if new_ieee:
-                folder_id       = self._ensure_device_folder(DEVICE_FOLDER_NAME)
+                folder_id       = self._ensure_device_folder(self._new_device_folder_name())
                 existing_names  = self._get_existing_friendly_names()
                 existing_radios = self._existing_radios()
                 for ieee in new_ieee:
@@ -753,6 +764,11 @@ class BridgeMixin:
             ctype = coord.get("type", "")
             if ctype:
                 kv["coordinator"] = str(ctype)
+            # v2.21.0: the coordinator's firmware revision. A number on a
+            # Texas Instruments stick (20240710), text on others.
+            revision = read_bridge_settings(payload)["firmware"]
+            if revision:
+                kv["coordinatorFirmware"] = revision
         kv["permitJoin"]      = bool(payload.get("permit_join", False))
         permit_end = payload.get("permit_join_end")
         kv["permitJoinEnd"]   = "" if permit_end is None else str(permit_end)
@@ -1092,6 +1108,12 @@ class BridgeMixin:
         for trigger in triggers:
             try:
                 if trigger.pluginTypeId != event_id:
+                    continue
+                # An event that can watch one bridge (v2.21.0) carries its
+                # choice in "bridge"; "all", or no choice, watches every one.
+                props = getattr(trigger, "pluginProps", None) or {}
+                bridge = str(props.get("bridge") or "all").strip()
+                if bridge not in ("all", prefix):
                     continue
                 indigo.trigger.execute(trigger)
             except Exception as e:

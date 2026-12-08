@@ -37,6 +37,10 @@ DEVICE_FOLDER_NAME   = "Zigbee2MQTT"
 # Plugin pref holding the id of the folder new devices go in, so a renamed
 # folder is still found (deep review 07-12-2026, finding 171).
 PREF_DEVICE_FOLDER   = "newDeviceFolderId"
+# The folder name that remembered id was found or made for (v2.21.0). When
+# the Folder for New Devices setting names another folder, the id is not used.
+# An install from before 2.21.0 has none: its id was the usual folder's.
+PREF_DEVICE_FOLDER_FOR = "newDeviceFolderFor"
 # What a reading says while the device has not sent one. Indigo holds a zero
 # for every declared state from the moment a device is made, so the number
 # cannot be left out: the display text is what tells it from a real reading,

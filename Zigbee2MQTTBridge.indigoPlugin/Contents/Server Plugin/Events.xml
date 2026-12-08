@@ -6,8 +6,9 @@
      its interview needed a script watching the log.  Every event below is
      raised from a zigbee2mqtt message the plugin already receives.
 
-     None of these take a ConfigUI — they fire for any device on any bridge.
-     The details of the event that fired are written to the matching Z2M
+     Most take no ConfigUI and fire for any device on any bridge. Zigbee
+     Button Pressed chooses a device and press (v2.13.0), and Low Battery
+     Count Changed may watch one bridge (v2.21.0). The details of the event that fired are written to the matching Z2M
      Coordinator device's lastEvent / lastEventDevice / lastEventTime states
      first, so a trigger's actions can read them with a device-state
      substitution (%%d:<coordinator id>:lastEventDevice%%).
@@ -66,6 +67,20 @@
     </Event>
     <Event id="offlineCountChanged">
         <Name>Number of Offline Zigbee Devices Changed</Name>
+    </Event>
+    <!-- v2.21.0. Fires when the number of devices with a low battery
+         changes while the plugin runs, never at its start. -->
+    <Event id="lowBatteryCountChanged">
+        <Name>Low Battery Count Changed</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+            </Field>
+            <Field id="label_bridge_info" type="label" fontSize="small">
+                <Label>Runs when the number of devices whose battery is below the Low Battery setting in the plugin's Configure window, or that zigbee2mqtt says is low, goes up or down. The Z2M Coordinator's Low Battery Devices and Low Battery Device Names states hold the count and the names.</Label>
+            </Field>
+        </ConfigUI>
     </Event>
 
     <Event id="sepButton" isSeparator="true"/>

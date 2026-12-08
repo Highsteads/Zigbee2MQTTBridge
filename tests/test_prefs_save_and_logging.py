@@ -207,7 +207,7 @@ def test_the_plugin_knows_each_fields_default(plugin_mod):
 def test_without_the_defaults_a_first_save_reconnects(plugin_mod):
     """If PluginConfig.xml could not be read, a Save reconnects, as before."""
     after = _dialog_on(FEW, showDebugInfo=True)
-    assert plugin_mod._only_logging_changed(dict(FEW), after, defaults={}) is False
+    assert plugin_mod._save_keeps_connection(dict(FEW), after, defaults={}) is False
     assert plugin_mod._config_defaults("/no/such/folder") == {}
 
 

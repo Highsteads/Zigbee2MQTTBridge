@@ -1375,7 +1375,7 @@
 
     <!-- ================================================================
          z2mCoordinator — Z2M bridge itself (custom device class)
-         One per MQTT prefix (e.g. zigbee2mqtt + zigbee2mqtt_garage).
+         One per MQTT prefix (e.g. zigbee2mqtt + zigbee2mqtt_2).
          Aggregates bridge/state, bridge/info and bridge/devices into a single
          Indigo device so the bridge can be triggered on / shown on control
          pages without scraping the underlying MQTT messages each time.
@@ -1387,7 +1387,7 @@
                 <Label>MQTT Prefix:</Label>
             </Field>
             <Field id="label_mqtt_prefix_info" type="label">
-                <Label>Z2M topic prefix this coordinator represents (e.g. zigbee2mqtt, zigbee2mqtt_garage). Must match a prefix configured in Plugin Preferences.</Label>
+                <Label>Z2M topic prefix this coordinator represents (e.g. zigbee2mqtt or zigbee2mqtt_2). Must match a prefix configured in Plugin Preferences.</Label>
             </Field>
         </ConfigUI>
         <States>
@@ -1405,6 +1405,12 @@
                 <ValueType>String</ValueType>
                 <TriggerLabel>Coordinator Type Changed</TriggerLabel>
                 <ControlPageLabel>Coordinator Type</ControlPageLabel>
+            </State>
+            <!-- v2.21.0: from bridge/info coordinator.meta.revision. -->
+            <State id="coordinatorFirmware">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Coordinator Firmware Changed</TriggerLabel>
+                <ControlPageLabel>Coordinator Firmware</ControlPageLabel>
             </State>
             <State id="permitJoin">
                 <ValueType>Boolean</ValueType>
@@ -1577,6 +1583,18 @@
                 <ValueType>String</ValueType>
                 <TriggerLabel>Missing Router Names Changed</TriggerLabel>
                 <ControlPageLabel>Missing Router Names</ControlPageLabel>
+            </State>
+            <!-- v2.21.0: battery devices below the plugin's Low Battery
+                 setting, or that zigbee2mqtt flags battery_low. -->
+            <State id="lowBatteryCount">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Low Battery Count Changed</TriggerLabel>
+                <ControlPageLabel>Low Battery Devices</ControlPageLabel>
+            </State>
+            <State id="lowBatteryNames">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Low Battery Names Changed</TriggerLabel>
+                <ControlPageLabel>Low Battery Device Names</ControlPageLabel>
             </State>
             <State id="lastBackup">
                 <ValueType>String</ValueType>

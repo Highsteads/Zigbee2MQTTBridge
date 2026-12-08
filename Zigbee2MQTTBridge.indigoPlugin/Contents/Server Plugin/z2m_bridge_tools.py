@@ -518,6 +518,12 @@ class BridgeToolsMixin:
                 indigo.devices[int(valuesDict.get("deviceId") or 0)]
             except (KeyError, TypeError, ValueError):
                 errors["deviceId"] = "Choose the device whose presses this watches."
+        elif typeId == "lowBatteryCountChanged":
+            bridge = str(valuesDict.get("bridge") or "all").strip()
+            if bridge != "all" and bridge not in self._bridge_prefixes():
+                errors["bridge"] = ("Choose a zigbee2mqtt, or All bridges. Set "
+                                    "its topic prefix in the plugin's Configure "
+                                    "window first.")
         return (len(errors) == 0), valuesDict, errors
 
     def button_device_chosen(self, valuesDict=None, typeId="", targetId=0):

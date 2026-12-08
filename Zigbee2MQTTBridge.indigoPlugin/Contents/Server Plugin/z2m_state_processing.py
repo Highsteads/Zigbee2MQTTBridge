@@ -22,7 +22,6 @@ except ImportError:
 
 import time
 
-from z2m_constants import DEVICE_FOLDER_NAME
 from z2m_detection import _interview_unfinished
 from z2m_helpers import (
     _availability_state, _brightness_255_to_100, _hs_to_rgb, _iter_features,
@@ -1110,8 +1109,10 @@ class StateProcessingMixin:
             # was called with no argument here, crashing every reclassify of a
             # device that lived at the root level (folderId=0). Match the other
             # three call sites (discover_create_devices, create_coordinator_devices,
-            # _process_bridge_devices) — all pass DEVICE_FOLDER_NAME.
-            folder_id_to_use = folder_id if folder_id else self._ensure_device_folder(DEVICE_FOLDER_NAME)
+            # _process_bridge_devices) — all ask _new_device_folder_name()
+            # (the Folder for New Devices setting, v2.21.0).
+            folder_id_to_use = (folder_id if folder_id else
+                                self._ensure_device_folder(self._new_device_folder_name()))
             new_dev = indigo.device.create(
                 protocol=indigo.kProtocol.Plugin,
                 name=dev_name,

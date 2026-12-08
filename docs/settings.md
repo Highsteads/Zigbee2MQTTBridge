@@ -7,7 +7,7 @@ nav_order: 7
 
 ## The plugin's settings
 
-Open these with **Plugins → Zigbee2MQTT Bridge → Configure**. When you click **Save**, the plugin reconnects to the broker with the new settings, unless all you changed was one or both of the two logging boxes at the bottom, which need no new connection.
+Open these with **Plugins → Zigbee2MQTT Bridge → Configure**. When you click **Save**, the plugin reconnects to the broker with the new settings, unless all you changed were the **New Devices** settings, the **Low Battery Below** figure or the two logging boxes at the bottom, which need no new connection.
 
 ### MQTT Broker
 
@@ -23,7 +23,21 @@ Open these with **Plugins → Zigbee2MQTT Bridge → Configure**. When you click
 | Setting | What it does |
 |---|---|
 | **Topic Prefix** | zigbee2mqtt's base topic — the word it starts every message with. It is `zigbee2mqtt` to start with, which matches zigbee2mqtt's own starting setting. It must match exactly, or the plugin hears nothing. It cannot be left blank. It can have several parts separated by `/`, such as `house/zigbee2mqtt`, but not `+` or `#`. |
-| **Garage Topic Prefix** | If you run a second zigbee2mqtt, its base topic, such as `zigbee2mqtt_garage`. I use this for a second Zigbee radio in the garage. Leave it blank if you run only one. Devices on both come into the same plugin, and two devices with the same name on the two are kept apart. The two prefixes must be different, and one cannot start with the other, such as `zigbee2mqtt` and `zigbee2mqtt/garage`. |
+| **Second Topic Prefix** | If you run a second zigbee2mqtt, its base topic, such as `zigbee2mqtt_2`. It can be a second Zigbee radio in another building, or a second network for any other reason. Leave it blank if you run only one. Devices on both come into the same plugin, and two devices with the same name on the two are kept apart. The two prefixes must be different, and one cannot start with the other, such as `zigbee2mqtt` and `zigbee2mqtt/second`. |
+
+### New Devices
+
+| Setting | What it does |
+|---|---|
+| **Create New Devices by Themselves** | On to start with: a device or group that joins zigbee2mqtt gets its Indigo device at once, as it always has. Turn it off and nothing is made until you run **Discover & Create Devices**, so you can pair several devices and decide afterwards. A device that joined while it was off is not made later by itself, so run **Discover & Create Devices** for it. |
+| **Folder for New Devices** | The Indigo device folder new devices go in. Leave it blank for the usual **Zigbee2MQTT** folder. The folder is made if it is missing, and if you rename it afterwards the plugin still uses it. Changing this setting moves nothing: devices already made stay where they are. |
+| **Never Create** | zigbee2mqtt names or IEEE addresses, separated by commas, that never get an Indigo device, either by themselves or through **Discover & Create Devices**. A `*` matches anything, so `Kitchen*` covers every name that starts with Kitchen, and `*Remote` every name that ends with Remote. An entry must match the whole name, and capital letters do not matter. Each device it skips is named once in the plugin's own log each time the plugin starts. It never touches a device Indigo already has: delete that one yourself if you no longer want it. |
+
+### Batteries
+
+| Setting | What it does |
+|---|---|
+| **Low Battery Below (%)** | Each **Z2M Coordinator** device counts its own zigbee2mqtt's devices whose battery is below this figure, or that zigbee2mqtt says have a low battery, in **Low Battery Devices**, and names them in **Low Battery Device Names**. The **Low Battery Count Changed** event runs when the count goes up or down. It is 20 to start with, and takes a whole number from 0 to 100. A device that has not sent a battery reading yet is left out, and so is anything on mains power. Nothing is written to the log and no alert is sent: what to do about a low battery is up to your own trigger. |
 
 ### zigbee2mqtt Backups
 
@@ -41,7 +55,7 @@ Open these with **Plugins → Zigbee2MQTT Bridge → Configure**. When you click
 | **Log Routine Activity to the Event Log** | Every command the plugin sends, each status request, devices announcing themselves and the steps of connecting to the broker are written to the plugin's own log file. Tick this to see them in the Indigo Event Log as well. It is off to start with. With this and **Show Debug Info** both ticked, each line still appears once. Warnings and errors always appear in the Event Log whatever this is set to. |
 | **Show Debug Info in Event Log** | Adds a great deal of detail to the Event Log, including the routine activity above. Only useful when chasing a problem. |
 
-The plugin's own log file is in Indigo's **Logs** folder, in a folder named `com.clives.indigoplugin.z2mbridge`, and is called `plugin.log`. It is the place to look if a light did not respond, because it records every command the plugin sent. It also holds every warning and error the plugin writes to the Event Log, beside the commands that led up to them.
+The plugin's own log file is in Indigo's **Logs** folder, in a folder named `com.clives.indigoplugin.z2mbridge`, and is called `plugin.log`. It is the place to look if a light did not respond, because it records every command the plugin sent. It also holds every warning and error the plugin writes to the Event Log, beside the commands that led up to them. To see every message from one or two devices there as well, use **Debug Devices** on the plugin's menu, described on the [Plugin menu](plugin-menu.md) page.
 
 ### Keeping the broker details in one file
 
@@ -98,4 +112,4 @@ Some sensors have a **Separate Devices** section, listing readings such as **Tem
 
 ### Coordinator devices
 
-A **Z2M Coordinator** device has one setting, **MQTT Prefix**, which says which zigbee2mqtt it shows. It must match **Topic Prefix** or **Garage Topic Prefix** in the plugin's settings, and the window will not save one that matches neither. **Create Coordinator Devices** fills it in.
+A **Z2M Coordinator** device has one setting, **MQTT Prefix**, which says which zigbee2mqtt it shows. It must match **Topic Prefix** or **Second Topic Prefix** in the plugin's settings, and the window will not save one that matches neither. **Create Coordinator Devices** fills it in.

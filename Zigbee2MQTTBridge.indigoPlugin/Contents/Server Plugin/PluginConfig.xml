@@ -37,8 +37,42 @@
         <Description>The main zigbee2mqtt root topic. Must match your z2m config (usually "zigbee2mqtt").</Description>
     </Field>
     <Field id="mqtt_garage_topic_prefix" type="textfield" defaultValue="">
-        <Label>Garage Topic Prefix:</Label>
-        <Description>Optional second Z2M instance topic prefix (e.g. "zigbee2mqtt_garage"). Leave blank to disable.</Description>
+        <Label>Second Topic Prefix:</Label>
+        <Description>Optional. A second zigbee2mqtt network's base topic, such as "zigbee2mqtt_2".</Description>
+    </Field>
+
+    <Field id="newDevicesSep" type="separator"/>
+    <Field id="newDevicesLabel" type="label">
+        <Label>--- New Devices ---</Label>
+    </Field>
+    <Field id="autoCreateDevices" type="checkbox" defaultValue="true">
+        <Label>Create New Devices by Themselves</Label>
+    </Field>
+    <Field id="label_autoCreateDevices_info" type="label">
+        <Label>On by default: a device or group that joins zigbee2mqtt gets its Indigo device at once. Off, nothing is made until you run Discover &amp; Create Devices.</Label>
+    </Field>
+    <Field id="newDeviceFolderName" type="textfield" defaultValue="">
+        <Label>Folder for New Devices:</Label>
+    </Field>
+    <Field id="label_newDeviceFolderName_info" type="label">
+        <Label>Leave blank for the usual "Zigbee2MQTT" folder. The folder is made if it is missing, and devices already made stay where they are.</Label>
+    </Field>
+    <Field id="neverCreateDevices" type="textfield" defaultValue="">
+        <Label>Never Create:</Label>
+    </Field>
+    <Field id="label_neverCreateDevices_info" type="label">
+        <Label>zigbee2mqtt names or IEEE addresses, separated by commas, that never get an Indigo device, either by themselves or through Discover &amp; Create. A * matches anything, so "Kitchen*" covers every name that starts with Kitchen. Capital letters do not matter. A device Indigo already has is never touched.</Label>
+    </Field>
+
+    <Field id="batterySep" type="separator"/>
+    <Field id="batteryLabel" type="label">
+        <Label>--- Batteries ---</Label>
+    </Field>
+    <Field id="lowBatteryPercent" type="textfield" defaultValue="20">
+        <Label>Low Battery Below (%):</Label>
+    </Field>
+    <Field id="label_lowBatteryPercent_info" type="label">
+        <Label>Each Z2M Coordinator counts and names its devices whose battery is below this, or that zigbee2mqtt says is low, and the Low Battery Count Changed event runs when the number changes. Nothing is written to the log and no alert is sent.</Label>
     </Field>
 
     <Field id="backupSep" type="separator"/>

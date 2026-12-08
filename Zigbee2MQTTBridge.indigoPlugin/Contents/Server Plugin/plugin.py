@@ -5,9 +5,9 @@
 #              Auto-discovers all device types (lights, relays, sensors, covers) from
 #              the zigbee2mqtt bridge and creates matching Indigo devices in a
 #              "Zigbee2MQTT" device folder via Plugins > Discover & Create Devices.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11, 2.20.12, 2.20.13); Claude Fable 5.2 (2.20.3)
-# Date:        07-12-2026 23:23
-# Version:     2.20.13
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11, 2.20.12, 2.20.13, 2.21.0); Claude Fable 5.2 (2.20.3)
+# Date:        08-12-2026 00:13
+# Version:     2.21.0
 #
 # Release history: docs/changelog.md in the repository.
 
@@ -92,6 +92,7 @@ from z2m_constants import (          # noqa: F401
     PLUGIN_ID, PLUGIN_NAME,
     RECONNECT_DELAY, MQTT_SILENCE_LIMIT, MQTT_WATCHDOG_EVERY,
     STATE_REQUEST_DELAY, DEVICE_FOLDER_NAME, PREF_DEVICE_FOLDER,
+    PREF_DEVICE_FOLDER_FOR,
     _BUTTON_ACTION_VALUES, _ALWAYS_CONSUMED_KEYS, _HANDLED_KEYS_BY_TYPE,
     _HANDLED_KEYS_FALLBACK, _handled_keys_for, _RESERVED_STATE_NAMES,
 )
@@ -131,8 +132,14 @@ def log_activity(*args, **kwargs):
 
 from z2m_actions import ActionsMixin
 from z2m_availability_config import AvailabilityConfigMixin
+from z2m_battery_summary import LowBatteryMixin
 from z2m_bridge import BridgeMixin
+from z2m_bridge_settings import BridgeSettingsMixin
 from z2m_bridge_tools import BridgeToolsMixin
+from z2m_creation import CreationChoicesMixin
+from z2m_debug_devices import DebugDevicesMixin
+from z2m_definition_watch import DefinitionWatchMixin
+from z2m_device_report import DeviceReportMixin
 from z2m_groups import GroupsMixin, is_group
 from z2m_link_health import LinkHealthMixin
 from z2m_scenes import ScenesMixin
@@ -155,6 +162,13 @@ from z2m_state_processing import StateProcessingMixin
 # other change, a broker change above all, reconnects at once.
 LOGGING_PREFS = frozenset({"showDebugInfo", "logActivityToEventLog",
                            "timestampEnabled"})
+# Settings read afresh each time they are used, which change neither the
+# connection nor what is subscribed to (v2.21.0): what is made by itself and
+# where, the Never Create list and the Low Battery level. A Save that changes
+# only these, or the logging ones, keeps MQTT connected too.
+QUIET_SAVE_PREFS = LOGGING_PREFS | frozenset({
+    "autoCreateDevices", "newDeviceFolderName", "neverCreateDevices",
+    "lowBatteryPercent"})
 
 
 def _config_defaults(folder=None):
@@ -176,10 +190,11 @@ def _config_defaults(folder=None):
 CONFIG_DEFAULTS = _config_defaults()
 
 
-def _only_logging_changed(before, after, defaults=None):
-    """True when a Save changed at least one logging setting and nothing
-    else. With no copy of the old values, or no change at all, False, so the
-    Save reconnects as it always has.
+def _save_keeps_connection(before, after, defaults=None):
+    """True when a Save changed at least one setting of QUIET_SAVE_PREFS
+    (the logging ones and, from 2.21.0, the new-device and Low Battery ones)
+    and nothing else. With no copy of the old values, or no change at all,
+    False, so the Save reconnects as it always has.
 
     Only the keys the dialog sent back are compared. Every broker setting is
     a field of the window, so it is always among them; a pref the plugin keeps
@@ -207,7 +222,7 @@ def _only_logging_changed(before, after, defaults=None):
         return before.get(key) if key in before else defaults.get(key)
 
     changed = {k for k in after.keys() if text(old(k)) != text(after.get(k))}
-    return bool(changed) and changed <= LOGGING_PREFS
+    return bool(changed) and changed <= QUIET_SAVE_PREFS
 
 
 # v2.8.3: per-message housekeeping states with no history worth keeping. SQL
@@ -236,10 +251,16 @@ class Plugin(
     ActionsMixin,
     AvailabilityConfigMixin,
     BridgeMixin,
+    BridgeSettingsMixin,
     BridgeToolsMixin,
+    CreationChoicesMixin,
+    DebugDevicesMixin,
+    DefinitionWatchMixin,
+    DeviceReportMixin,
     DeviceStatesMixin,
     GroupsMixin,
     LinkHealthMixin,
+    LowBatteryMixin,
     MenusMixin,
     MqttMixin,
     NativeAttributesMixin,
@@ -372,6 +393,8 @@ class Plugin(
         self._drift_tries    = {}  # type: dict[tuple, dict]
         self._setting_notes  = set()  # type: set[tuple]
         self._drift_daily_at = {}  # type: dict[int, float]
+        # When the broker last refused a device's daily try (P7 audit N1).
+        self._drift_daily_refused_at = {}  # type: dict[int, float]
         # Groups and scenes (deep review 07-12-2026), all guarded by
         # maps_lock: group dev id -> the connection on which zigbee2mqtt last
         # published its state live (finding 26); group dev id -> prefix, for
@@ -516,6 +539,13 @@ class Plugin(
         self._init_link_health()
         # Is zigbee2mqtt's availability tracking on? (v2.19.0)
         self._init_availability_config()
+        # v2.21.0: the low battery summary, the note when zigbee2mqtt
+        # describes a device differently, Debug Devices, and the Never Create
+        # notes.
+        self._init_low_battery()
+        self._init_definition_watch()
+        self._init_debug_devices()
+        self._init_creation_choices()
 
         # Startup banner moved to showPluginInfo on demand (revised 25-May-2026 per Jay).
 
@@ -596,6 +626,13 @@ class Plugin(
             # A retained message is the broker replaying the last one it kept,
             # not something that just happened (v2.13.0).
             self._current_retained = bool(item[2]) if len(item) > 2 else False
+            if self._debug_devices:
+                # Debug Devices (v2.21.0): before handling, so a message that
+                # then fails is still in the plugin's own log.
+                try:
+                    self._debug_note_received(topic, payload, self._current_retained)
+                except Exception as e:
+                    log(f"Debug Devices could not note {topic!r}: {e}", level="ERROR")
             try:
                 self._process_message(topic, payload)
             except Exception as e:
@@ -626,6 +663,14 @@ class Plugin(
             self._check_availability_reports()
         except Exception as e:
             log(f"availability check error: {e}", level="ERROR")
+        try:
+            self._check_low_batteries()
+        except Exception as e:
+            log(f"low battery check error: {e}", level="ERROR")
+        try:
+            self._check_debug_expiry()
+        except Exception as e:
+            log(f"Debug Devices time limit check error: {e}", level="ERROR")
 
     # NB: no stopConcurrentThread override — the base implementation sets
     # stopThread AND writes the wake pipe so self.sleep() returns instantly.
@@ -693,6 +738,15 @@ class Plugin(
             except (TypeError, ValueError):
                 errors["mqtt_silence_limit"] = ("Silence limit must be a number "
                                                 "of seconds, 60 or more.")
+        # v2.21.0. Blank means the usual 20.
+        low_raw = str(valuesDict.get("lowBatteryPercent", "") or "").strip()
+        if low_raw:
+            try:
+                if not 0 <= int(low_raw) <= 100:
+                    raise ValueError
+            except (TypeError, ValueError):
+                errors["lowBatteryPercent"] = ("Give a whole number from 0 to 100, "
+                                               "or leave it blank for 20.")
         return (len(errors) == 0), valuesDict, errors
 
     def closedPrefsConfigUi(self, valuesDict, userCancelled):
@@ -702,12 +756,15 @@ class Plugin(
             self.debug = valuesDict.get("showDebugInfo", False)
             self.log_activity_to_event_log = as_bool(
                 valuesDict.get("logActivityToEventLog", False), False)
-            if _only_logging_changed(before, valuesDict):
+            # A new Low Battery level counts at the next pass, not a minute
+            # later (v2.21.0).
+            self._low_battery_next = 0
+            if _save_keeps_connection(before, valuesDict):
                 # Reconnecting would drop any command sent meanwhile and ask
                 # every mains device for its state again, for nothing
                 # (finding 106).
-                log_activity(self, "Preferences saved: only the logging "
-                                   "settings changed, so MQTT stays connected")
+                log_activity(self, "Preferences saved: nothing the MQTT "
+                                   "connection uses changed, so it stays connected")
                 return
             log("Preferences saved: reconnecting MQTT")
             # Atomic rebuild under one lock — a config save must not race the
@@ -749,9 +806,11 @@ class Plugin(
             dev = self._refresh_state_list_if_missing(
                 dev, self._V210_COORDINATOR_STATES + self._V213_COORDINATOR_STATES
                 + self._V218_COORDINATOR_STATES + self._V219_COORDINATOR_STATES
-                + self._ANNOUNCE_COORDINATOR_STATES)
+                + self._ANNOUNCE_COORDINATOR_STATES + self._F1_COORDINATOR_STATES)
             # Write mqttConnected afresh on the next link check (v2.18.0).
             self._coord_mqtt_shown.pop(prefix, None)
+            # And the low battery summary at the next pass (v2.21.0).
+            self._low_battery_shown.pop(prefix, None)
             # And the availability verdict, now (v2.19.0).
             self._avail_shown.pop(prefix, None)
             self._show_availability_on_coordinator(prefix)
@@ -957,26 +1016,34 @@ class Plugin(
         name alone, and a fresh 'Zigbee2MQTT' folder appeared the next time a
         device paired. The name is the fallback: for the first time, and when
         the remembered folder has been deleted.
+
+        From 2.21.0 the id is remembered with the name it was found for, and
+        used only while that is the name asked for, so a new Folder for New
+        Devices setting takes effect while a renamed folder keeps working.
         """
         folders = list(indigo.devices.folders)
         try:
             stored = int(self.pluginPrefs.get(PREF_DEVICE_FOLDER) or 0)
         except (TypeError, ValueError):
             stored = 0
-        if stored and any(folder.id == stored for folder in folders):
+        stored_for = str(self.pluginPrefs.get(PREF_DEVICE_FOLDER_FOR)
+                         or DEVICE_FOLDER_NAME)
+        if (stored and stored_for == name
+                and any(folder.id == stored for folder in folders)):
             return stored
         for folder in folders:
             if folder.name == name:
-                self._remember_device_folder(folder.id)
+                self._remember_device_folder(folder.id, name)
                 return folder.id
         new_folder = indigo.devices.folder.create(name)
         log(f"Created device folder: '{name}'")
-        self._remember_device_folder(new_folder.id)
+        self._remember_device_folder(new_folder.id, name)
         return new_folder.id
 
-    def _remember_device_folder(self, folder_id):
+    def _remember_device_folder(self, folder_id, name=DEVICE_FOLDER_NAME):
         try:
             self.pluginPrefs[PREF_DEVICE_FOLDER] = int(folder_id)
+            self.pluginPrefs[PREF_DEVICE_FOLDER_FOR] = str(name)
         except Exception as e:
             if self.debug:
                 log(f"could not remember the device folder: {e}")

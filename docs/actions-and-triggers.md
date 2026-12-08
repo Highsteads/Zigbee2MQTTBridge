@@ -82,7 +82,7 @@ Before version 2.13.0 the way to do this was a **Device State Changed** trigger 
 
 ## The plugin's triggers
 
-These are under **Zigbee2MQTT Bridge** when you create a new trigger. Apart from **Zigbee Button Pressed**, none of them needs setting up — each runs for any device on any zigbee2mqtt you connect.
+These are under **Zigbee2MQTT Bridge** when you create a new trigger. Apart from **Zigbee Button Pressed** and **Low Battery Count Changed**, none of them needs setting up — each runs for any device on any zigbee2mqtt you connect.
 
 | Trigger | When it runs |
 |---|---|
@@ -100,6 +100,7 @@ These are under **Zigbee2MQTT Bridge** when you create a new trigger. Apart from
 | **Zigbee2MQTT Bridge Came Online** | zigbee2mqtt comes back after going offline or not answering. It runs when the plugin hears from zigbee2mqtt itself, not when the broker hands back a message it kept from before, and not for where zigbee2mqtt already stands just after the plugin starts. |
 | **Zigbee2MQTT Bridge Needs a Restart** | zigbee2mqtt says it needs restarting for a setting to take effect. It runs when zigbee2mqtt says so while the plugin is listening, not each time the plugin starts or reconnects while the request stands. The coordinator device's **Restart Required** shows a request that stands. |
 | **Number of Offline Zigbee Devices Changed** | A device has gone offline, or come back. The coordinator device's **Offline Devices** says how many are offline now, and **Offline Device Names** which ones. |
+| **Low Battery Count Changed** | The number of devices with a low battery has gone up or down: below the **Low Battery Below** figure in the plugin's settings, or flagged low by zigbee2mqtt. Choose one zigbee2mqtt, or **All bridges**. The coordinator device's **Low Battery Devices** says how many are low now, **Low Battery Device Names** which ones, and **Last Event Device** the device or devices that changed. The plugin checks every minute, and the first check after it starts only takes stock, so a battery that was already low does not set it off. The plugin itself logs nothing and sends no alert, so this trigger is where you decide what happens. |
 | **Zigbee Button Pressed** | A button press — see above. Unlike the others, this one asks which device and which press. |
 
 The two health-report triggers can run up to ten minutes after the event, because zigbee2mqtt sends its health report every ten minutes.

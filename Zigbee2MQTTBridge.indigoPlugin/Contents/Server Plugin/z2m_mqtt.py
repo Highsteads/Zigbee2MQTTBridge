@@ -134,7 +134,9 @@ class MqttMixin:
         return self.pluginPrefs.get("mqtt_topic_prefix", "zigbee2mqtt").strip()
 
     def _garage_prefix(self):
-        """Return the optional garage Z2M topic prefix, or None if not configured."""
+        """Return the optional second zigbee2mqtt topic prefix, or None if
+        not configured. The pref key still says garage, where the first user's
+        second network was; renaming it would lose every stored value."""
         p = self.pluginPrefs.get("mqtt_garage_topic_prefix", "").strip()
         return p if p else None
 
@@ -417,7 +419,21 @@ class MqttMixin:
         success rc — False when not connected, on a non-zero publish rc, or on
         exception. Callers that report 'sent ...' to the user MUST check this
         (v1.9.22): before, a command dropped on a disconnected/wedged client
-        still logged as sent."""
+        still logged as sent.
+
+        Every publish passes through here, so Debug Devices (v2.21.0) notes
+        each command sent to a device being debugged, and whether it went."""
+        ok = self._publish_now(topic, payload)
+        if getattr(self, "_debug_devices", None):
+            try:
+                self._debug_note_sent(topic, payload, ok)
+            except Exception as e:
+                log(f"Debug Devices could not note a command to {topic}: {e}",
+                    level="ERROR")
+        return ok
+
+    def _publish_now(self, topic, payload):
+        """The publish itself: see _publish."""
         result = getattr(self, "_publish_result", None)
         with self.mqtt_lock:
             if not self.mqtt_connected or not self.mqtt_client:

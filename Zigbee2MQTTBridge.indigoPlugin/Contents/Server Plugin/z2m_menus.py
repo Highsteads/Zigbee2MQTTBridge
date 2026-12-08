@@ -30,7 +30,6 @@ try:
 except ImportError:
     log_startup_banner = None
 
-from z2m_constants import DEVICE_FOLDER_NAME
 from z2m_groups import is_group
 from z2m_secondary import is_secondary
 from z2m_link_health import NOT_ANSWERING
@@ -120,7 +119,8 @@ class MenusMixin:
                            existing_radios=None):
         """Attempt to create a single Indigo device from Z2M device_data.
 
-        Returns one of: 'created', 'exists', 'coordinator', 'no_definition', 'error'.
+        Returns one of: 'created', 'exists', 'coordinator', 'no_definition',
+        'never' (on the Never Create list, v2.21.0), 'error'.
         existing_names is a set of (prefix, friendly_name) tuples, updated
         in-place when a device is successfully created. existing_radios is
         the {IEEE: Indigo name} of _existing_radios, read here when the caller
@@ -144,6 +144,11 @@ class MenusMixin:
                 f"while that device was disabled, put '{fname}' in its "
                 f"Friendly Name and enable it.", level="WARNING")
             return "exists"
+        # The Never Create list (v2.21.0). Checked after "exists", so it can
+        # never touch a device Indigo already has, and before the interview,
+        # so a device the user never wants is not warned about either.
+        if self._never_create(d_prefix, fname, ieee):
+            return "never"
 
         definition = device_data.get("definition")
         if _interview_unfinished(device_data):
@@ -197,8 +202,10 @@ class MenusMixin:
 
     def discover_create_devices(self, valuesDict=None, typeId=None):
         """Scan the bridge device cache and create an Indigo device for every
-        Z2M device not already in Indigo.  All devices land in the
-        'Zigbee2MQTT' device folder (created if absent).
+        Z2M device not already in Indigo, except those on the Never Create
+        list. New devices land in the Folder for New Devices setting's folder,
+        'Zigbee2MQTT' unless changed (created if absent). It runs whether or
+        not Create New Devices by Themselves is on.
         """
         if not self.bridge_devices:
             log("No bridge device data yet. "
@@ -206,12 +213,12 @@ class MenusMixin:
                 level="WARNING")
             return
 
-        folder_id       = self._ensure_device_folder(DEVICE_FOLDER_NAME)
+        folder_id       = self._ensure_device_folder(self._new_device_folder_name())
         existing_names  = self._get_existing_friendly_names()
         existing_radios = self._existing_radios()
 
         counts = {"created": 0, "exists": 0, "coordinator": 0,
-                  "no_definition": 0, "error": 0}
+                  "no_definition": 0, "never": 0, "error": 0}
         for device_data in self.bridge_devices.values():
             result = self._try_create_device(device_data, folder_id, existing_names,
                                              existing_radios)
@@ -237,6 +244,9 @@ class MenusMixin:
         if counts["no_definition"]:
             parts.append(f"{counts['no_definition']} device(s) zigbee2mqtt has "
                          f"not finished interviewing skipped")
+        never = counts["never"] + groups.get("never", 0)
+        if never:
+            parts.append(f"{never} on the Never Create list skipped")
         if counts["error"]:
             parts.append(f"{counts['error']} error(s)")
         log(f"Discover & Create complete: {', '.join(parts)}")
@@ -244,7 +254,7 @@ class MenusMixin:
     def create_coordinator_devices(self, valuesDict=None, typeId=None):
         """Create a z2mCoordinator device for every configured MQTT prefix
         that doesn't already have one. Names are 'Z2M Bridge (<prefix>)'."""
-        folder_id = self._ensure_device_folder(DEVICE_FOLDER_NAME)
+        folder_id = self._ensure_device_folder(self._new_device_folder_name())
         prefixes  = [self._topic_prefix()]
         garage    = self._garage_prefix()
         if garage:
@@ -498,9 +508,13 @@ class MenusMixin:
             ("MQTT Broker:", f"{self._effective_broker()}:{self._effective_port()}"),
             ("Topic Prefix:", self._topic_prefix()),
         ]
-        garage = self._garage_prefix()
-        if garage:
-            extras.append(("Garage Prefix:", garage))
+        second = self._garage_prefix()
+        if second:
+            extras.append(("Second Prefix:", second))
+        # zigbee2mqtt's version and the coordinator's type and firmware, per
+        # bridge, from bridge/info (v2.21.0).
+        for prefix in self._bridge_prefixes():
+            extras.append((f"Z2M {prefix}:", self._versions_extra(prefix)))
         extras += [
             ("MQTT Status:", "connected" if self.mqtt_connected else "disconnected"),
             ("Last Message:", last_msg_text),
@@ -561,6 +575,12 @@ class MenusMixin:
             avail_problem = self._availability_problem(prefix)   # v2.19.0
             if avail_problem:
                 problems.append(avail_problem)
+            problems += self._settings_problems(prefix)          # v2.21.0
+        # zigbee2mqtt's own settings, one plain line each per bridge, read
+        # from the bridge/info the plugin already holds (v2.21.0).
+        for prefix in self._bridge_prefixes():
+            for _verdict, text in self._settings_check_lines(prefix):
+                self.logger.info(f"Bridge '{prefix}': {text}")
         if problems:
             for p in problems:
                 self.logger.error(f"Connection test FAILED — {p}")

@@ -109,8 +109,12 @@ class SettingsMixin:
         Re-asserting `restart_device` whenever a device reconnected would
         reboot it in a loop, so this distinction is load-bearing, not tidiness.
         """
-        for feature in exposes or []:
-            if feature.get("features"):
+        if not isinstance(exposes, list):
+            return                # an odd definition offers no settings
+        for feature in exposes:
+            if not isinstance(feature, dict):
+                continue
+            if isinstance(feature.get("features"), list) and feature["features"]:
                 # A light / switch / climate WRAPPER only groups its features:
                 # they are top-level properties and are sent as they are. A
                 # COMPOSITE with a property of its own is a parent: its
@@ -119,7 +123,8 @@ class SettingsMixin:
                 # a composite's children bare, which the device ignores, and
                 # missed their drift (2.11.0).
                 inner_path, inner_label = path, parent_label
-                if feature.get("type") == "composite" and feature.get("property"):
+                if feature.get("type") == "composite" and isinstance(feature.get("property"), str) \
+                        and feature["property"]:
                     inner_path = path + (feature["property"],)
                     inner_label = (feature.get("label")
                                    or feature["property"].replace("_", " ").title())
@@ -127,9 +132,11 @@ class SettingsMixin:
                     feature["features"], inner_path, inner_label)
                 continue
             access = feature.get("access", 0) or 0
+            if isinstance(access, bool) or not isinstance(access, int):
+                continue
             if not (access & ACCESS_SET and access & ACCESS_PUBLISHED):
                 continue
-            if not feature.get("property"):
+            if not isinstance(feature.get("property"), str) or not feature["property"]:
                 continue
             if feature.get("type") not in ("binary", "numeric", "enum", "text"):
                 continue
@@ -153,7 +160,9 @@ class SettingsMixin:
         entry = self.bridge_devices.get(ieee) if ieee else None
         if not entry:
             return []
-        definition = entry.get("definition") or {}
+        definition = entry.get("definition")
+        if not isinstance(definition, dict):
+            return []
         return list(self._iter_settable_exposes(definition.get("exposes") or []))
 
     # ── Stored intent ────────────────────────────────────────────────────────
@@ -516,7 +525,6 @@ class SettingsMixin:
         daily = {}
         if given_up:
             daily = self._drift_daily(dev, now, specs, intended, gave_up_now)
-            self._say_daily_try(dev, daily, given_up)
         retries = dict(to_send)
         to_send.update(daily)
         if not to_send:
@@ -528,9 +536,13 @@ class SettingsMixin:
         else:
             reason = "drift"
         if self._publish_settings(dev, self._nest(specs, to_send), reason=reason):
+            # The daily try's warning only once the broker has taken it, so
+            # reports queued while it was down do not repeat it (P7 audit N1).
+            self._say_daily_try(dev, daily, given_up)
             self._drift_daily_sent(dev, daily, now)
         else:
             self._drift_unsent(dev, retries)
+            self._drift_daily_refused(dev, daily, now)
 
     # ── how often a drifted setting is sent (findings 28 and 44) ─────────────
     # One record per (device id, setting) while it is drifted: the value
@@ -578,7 +590,10 @@ class SettingsMixin:
         up on whose last report still disagreed, at the value its pin wants
         now, except those given up on at this very report (`skip`), which
         wait for the next one. Nothing is counted here: _drift_daily_sent
-        counts the try once the broker has taken it (N5).
+        counts the try once the broker has taken it (N5). A try the broker
+        refused is not that day's, but the next waits DRIFT_RETRY_SECONDS,
+        so reports queued while the broker is down send it once, not each
+        (P7 audit N1).
         """
         wants = {prop: self._coerce_setting(spec, intended[prop])
                  for prop, spec in specs.items() if prop in intended}
@@ -587,6 +602,9 @@ class SettingsMixin:
             last_daily = self._drift_daily_at.get(dev.id)
             if last_daily is not None and now - last_daily < DRIFT_DAILY_SECONDS:
                 return {}
+            refused = self._drift_daily_refused_at.get(dev.id)
+            if refused is not None and now - refused < DRIFT_RETRY_SECONDS:
+                return {}         # the broker refused it lately (P7 audit N1)
             for (dev_id, prop), rec in self._drift_tries.items():
                 if (dev_id != dev.id or not rec["gave_up"] or prop in skip
                         or rec.get("held_since") is not None):
@@ -604,18 +622,18 @@ class SettingsMixin:
         this report showed for each setting it carried."""
         if not daily:
             return
-        if len(daily) == 1 and next(iter(daily)) in given_up:
+        if len(daily) == 1:
+            # Every setting in `given_up` is in the daily try (none was given
+            # up on at this report and its pin is the record's), so a daily
+            # try of one setting is always one this report carried.
             (prop, want), = daily.items()
             log(f"{dev.name}: '{prop}' still reads {given_up[prop][0]!r} instead "
                 f"of {want!r}, so the plugin is sending it once more, as it does "
                 f"once a day after giving up.", level="WARNING")
             return
         names = _join(f"'{p}'" for p in sorted(daily))
-        if len(daily) == 1:
-            told = "still does not read what it was set to, so the plugin is sending it"
-        else:
-            told = "still do not read what they were set to, so the plugin is sending them"
-        log(f"{dev.name}: {names} {told} once more, as it does once a day after "
+        log(f"{dev.name}: {names} still do not read what they were set to, so "
+            f"the plugin is sending them once more, as it does once a day after "
             f"giving up.", level="WARNING")
 
     def _drift_daily_sent(self, dev, props, now):
@@ -625,10 +643,19 @@ class SettingsMixin:
             return
         with self.maps_lock:
             self._drift_daily_at[dev.id] = now
+            self._drift_daily_refused_at.pop(dev.id, None)
             for prop in props:
                 rec = self._drift_tries.get((dev.id, prop))
                 if rec is not None:
                     rec["last"] = now
+
+    def _drift_daily_refused(self, dev, props, now):
+        """The broker refused the daily try: not that day's, but the next
+        waits DRIFT_RETRY_SECONDS (P7 audit N1)."""
+        if not props:
+            return
+        with self.maps_lock:
+            self._drift_daily_refused_at[dev.id] = now
 
     def _drift_agrees(self, dev, prop, now):
         """The device reports the wanted value. Once it has done so for
@@ -659,6 +686,7 @@ class SettingsMixin:
             for key in [k for k in self._drift_tries if k[0] == dev_id]:
                 del self._drift_tries[key]
             self._drift_daily_at.pop(dev_id, None)
+            self._drift_daily_refused_at.pop(dev_id, None)
             for key in [k for k in self._setting_notes if k[0] == dev_id]:
                 self._setting_notes.discard(key)
 

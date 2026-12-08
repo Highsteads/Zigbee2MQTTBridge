@@ -7,6 +7,19 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.21.0 — 8 December 2026
+
+A feature release: reports and settings for finding out what zigbee2mqtt knows, plus a fix from the review.
+
+- A new menu item, Report Device Details..., writes everything zigbee2mqtt and Indigo know about one device to the Event Log, so you can read it before posting it when asking for help.
+- A new menu item, Debug Devices..., logs every message to and from the devices you choose, for 15 minutes up to a day, in the plugin's own log.
+- Test MQTT Connection now checks the zigbee2mqtt settings the plugin relies on, and Show Plugin Info lists each zigbee2mqtt's versions.
+- The coordinator device shows its firmware, how many devices have a low battery and which ones. A new trigger, Low Battery Count Changed, runs when that number goes up or down.
+- The plugin's own log notes when zigbee2mqtt starts describing a device differently, and Refresh Device Capabilities picks up the change.
+- New settings let you stop the plugin creating new devices by itself, name the folder new devices go in, and list devices it should never create.
+- The second prefix setting is now called Second Topic Prefix, for any second zigbee2mqtt network. Your saved value is kept.
+- A device that keeps losing a setting gets one warning a day, not one for every message queued while the broker was down.
+
 ## 2.20.13 — 7 December 2026
 
 The seventh and last batch of fixes from the full review, about the tests, the help pages and follow-ups from the sixth batch.

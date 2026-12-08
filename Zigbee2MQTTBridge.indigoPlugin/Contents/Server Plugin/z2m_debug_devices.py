@@ -1,0 +1,227 @@
+#! /usr/bin/env python
+# -*- coding: utf-8 -*-
+# Filename:    z2m_debug_devices.py
+# Description: Debug Devices... (v2.21.0). For each device ticked, the plugin
+#              writes every message it receives from that device, and every
+#              command it sends to it, to the plugin's own log, until the list
+#              is cleared, the plugin restarts or a time limit passes (an hour
+#              unless another is chosen). Every other device logs as before.
+#
+#              Chasing one misbehaving sensor used to mean Show Debug Info for
+#              the whole plugin, which buries that device under all the rest.
+#
+#              The lines go to the plugin's own log file only (a DEBUG record,
+#              which the Event Log does not show unless Show Debug Info is
+#              ticked), and a long payload is cut. The choice lives in memory,
+#              so a restart ends it. Nothing here sends anything to a device.
+# Author:      CliveS & Claude Opus 5.5
+# Date:        07-12-2026
+# Version:     1.0
+
+import json
+import time
+
+import z2m_helpers
+from z2m_secondary import is_secondary
+
+try:
+    import indigo  # noqa: F401  — injected by the plugin host at runtime
+except ImportError:
+    indigo = None
+
+
+def log(*args, **kwargs):
+    return z2m_helpers.log(*args, **kwargs)
+
+
+DEBUG_MENU_ID          = "debugDevicesMenu"
+DEBUG_MINUTES_DEFAULT  = 60
+DEBUG_MINUTES_MAX      = 24 * 60
+# A payload longer than this many characters is cut, saying how much went.
+DEBUG_PAYLOAD_LIMIT    = 800
+
+
+def _join(names):
+    names = list(names)
+    if len(names) <= 1:
+        return "".join(names)
+    return f"{', '.join(names[:-1])} and {names[-1]}"
+
+
+def _duration(minutes):
+    if minutes % 60 == 0:
+        hours = minutes // 60
+        return f"{hours} hour" if hours == 1 else f"{hours} hours"
+    return f"{minutes} minutes"
+
+
+def read_debug_minutes(raw):
+    """The chosen time limit in minutes; the default for anything odd."""
+    try:
+        minutes = int(float(str(raw).strip()))
+    except (TypeError, ValueError):
+        return DEBUG_MINUTES_DEFAULT
+    if not 1 <= minutes <= DEBUG_MINUTES_MAX:
+        return DEBUG_MINUTES_DEFAULT
+    return minutes
+
+
+def payload_text(payload, limit=DEBUG_PAYLOAD_LIMIT):
+    """A payload as one line of ASCII, cut at `limit` characters."""
+    if isinstance(payload, str):
+        text = json.dumps(payload)
+    else:
+        try:
+            text = json.dumps(payload, default=str)
+        except (TypeError, ValueError):
+            text = repr(payload)
+    text = text.encode("ascii", "backslashreplace").decode("ascii")
+    if len(text) > limit:
+        text = f"{text[:limit]} ... ({len(text) - limit} characters cut)"
+    return text
+
+
+def _chosen_ids(value):
+    """The device ids a list field sent back: a list (indigo.List in Indigo),
+    or text with commas from anything else."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        items = value.split(",")
+    else:
+        try:
+            items = list(value)
+        except TypeError:
+            items = [value]
+    ids = []
+    for item in items:
+        try:
+            ids.append(int(str(item).strip()))
+        except (TypeError, ValueError):
+            continue
+    return ids
+
+
+class DebugDevicesMixin:
+    """See the file header above."""
+
+    def _init_debug_devices(self):
+        # Indigo device id -> when its debugging ends (seconds since 1970).
+        self._debug_devices = {}   # type: dict[int, float]
+
+    # ── The menu ─────────────────────────────────────────────────────────────
+
+    def list_debug_devices(self, filter="", valuesDict=None, typeId="", targetId=0):
+        """Every device of ours that zigbee2mqtt knows by a name: radios and
+        groups, not coordinators or split-out devices."""
+        rows = [(str(d.id), d.name) for d in indigo.devices.iter(self.pluginId)
+                if d.deviceTypeId != "z2mCoordinator" and not is_secondary(d)
+                and str(d.pluginProps.get("friendly_name") or "").strip()]
+        return sorted(rows, key=lambda r: r[1].lower())
+
+    def getMenuActionConfigUiValues(self, menuId):
+        """Open Debug Devices... with the devices being debugged ticked. Every
+        other menu dialog opens as PluginBase opens it, with its defaults."""
+        values = indigo.Dict()
+        errors = indigo.Dict()
+        if menuId == DEBUG_MENU_ID:
+            values["devices"] = [str(dev_id) for dev_id in sorted(self._debug_devices)]
+            values["minutes"] = str(DEBUG_MINUTES_DEFAULT)
+            values["stopAll"] = False
+        return values, errors
+
+    def menu_debug_devices(self, valuesDict=None, typeId=None):
+        values = valuesDict or {}
+        if values.get("stopAll") in (True, "true", "True"):
+            chosen = []
+        else:
+            chosen = _chosen_ids(values.get("devices"))
+        minutes = read_debug_minutes(values.get("minutes"))
+        until = time.time() + minutes * 60
+        devices = {}
+        for dev_id in chosen:
+            try:
+                dev = indigo.devices[dev_id]
+            except KeyError:
+                continue
+            devices[dev.id] = dev.name
+        self._debug_devices = {dev_id: until for dev_id in devices}
+        if not devices:
+            log("Debugging stopped: no device is being debugged now.")
+            return True
+        names = sorted(devices.values(), key=str.lower)
+        them = "it" if len(names) == 1 else "them"
+        log(f"Debugging {_join(names)} for {_duration(minutes)}. Every message "
+            f"received from {them}, and every command sent to {them}, goes to "
+            f"the plugin's own log file.")
+        return True
+
+    # ── Which device a topic belongs to ──────────────────────────────────────
+
+    def _debug_routes(self):
+        """[(prefix, friendly name, IEEE, device)] for the devices being
+        debugged now, longest name first so 'Lamp/Left' beats 'Lamp'."""
+        routes = []
+        for dev_id in list(self._debug_devices):
+            try:
+                dev = indigo.devices[dev_id]
+            except KeyError:
+                self._debug_devices.pop(dev_id, None)
+                continue
+            props = dev.pluginProps
+            fname = str(props.get("friendly_name") or "").strip()
+            if not fname:
+                continue
+            routes.append((self._device_prefix(dev), fname,
+                           str(props.get("ieee_address") or "").strip(), dev))
+        routes.sort(key=lambda r: len(r[0]) + len(r[1]), reverse=True)
+        return routes
+
+    def _debug_device_for(self, topic, payload=None):
+        for prefix, fname, ieee, dev in self._debug_routes():
+            base = f"{prefix}/{fname}"
+            if topic == base or topic.startswith(base + "/"):
+                return dev
+            # A bridge request about this device names it in "id".
+            if topic.startswith(f"{prefix}/bridge/request/") and isinstance(payload, dict):
+                about = str(payload.get("id") or "").strip()
+                if about and about in (fname, ieee):
+                    return dev
+        return None
+
+    # ── The lines ────────────────────────────────────────────────────────────
+
+    def _debug_note_received(self, topic, payload, retained=False):
+        if not self._debug_devices:
+            return
+        dev = self._debug_device_for(topic)
+        if dev is None:
+            return
+        kept = " (retained)" if retained else ""
+        self.logger.debug(f"Debug '{dev.name}': received{kept} {topic} "
+                          f"{payload_text(payload)}")
+
+    def _debug_note_sent(self, topic, payload, ok):
+        if not self._debug_devices:
+            return
+        dev = self._debug_device_for(topic, payload)
+        if dev is None:
+            return
+        outcome = "" if ok else " (not sent: the broker did not take it)"
+        self.logger.debug(f"Debug '{dev.name}': sent {topic} "
+                          f"{payload_text(payload)}{outcome}")
+
+    def _check_debug_expiry(self, now=None):
+        """End the debugging of each device whose time limit has passed."""
+        if not self._debug_devices:
+            return
+        now = time.time() if now is None else now
+        for dev_id, until in list(self._debug_devices.items()):
+            if now < until:
+                continue
+            self._debug_devices.pop(dev_id, None)
+            try:
+                name = indigo.devices[dev_id].name
+            except KeyError:
+                continue
+            self.logger.debug(f"Debug '{name}': ended, its time limit passed.")

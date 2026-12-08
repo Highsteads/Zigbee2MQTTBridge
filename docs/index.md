@@ -19,18 +19,20 @@ The plugin connects to the broker, reads every message zigbee2mqtt sends, and ke
 
 ## What it does for you
 
-- **Creates all your devices in one go.** One menu item makes an Indigo device for every Zigbee device zigbee2mqtt knows about, picks the right kind for each, and puts them all in a **Zigbee2MQTT** folder.
-- **Adds new ones by itself.** Pair a new device in zigbee2mqtt while the plugin is running and its Indigo device appears without you doing anything, and renaming a device in zigbee2mqtt renames it in Indigo too.
+- **Creates all your devices in one go.** One menu item makes an Indigo device for every Zigbee device zigbee2mqtt knows about, picks the right kind for each, and puts them all in a **Zigbee2MQTT** folder, or a folder you name.
+- **Adds new ones by itself.** Pair a new device in zigbee2mqtt while the plugin is running and its Indigo device appears without you doing anything, and renaming a device in zigbee2mqtt renames it in Indigo too. You can turn this off, or list devices the plugin should never make.
 - **Controls lights, plugs, blinds, locks and radiator valves** with Indigo's usual controls, including brightness, colour and colour temperature on bulbs that have them.
 - **Brings in every reading** — temperature, humidity, motion, doors and windows, water leaks, smoke, power and energy, battery level, and anything else a device reports.
 - **Fills in Indigo's own battery and energy readings,** and turns a device red in Indigo when zigbee2mqtt says it has gone offline.
+- **Counts the devices with a low battery** on each coordinator device, names them, and runs a trigger when the count goes up or down.
 - **Keeps settings on the device where you put them.** Some sensors forget their settings after a battery change, and the plugin notices and puts them back.
 - **Turns zigbee2mqtt groups into devices,** so a group of lights switches together with one message, and stores and recalls Zigbee scenes in the lights themselves.
 - **Gives a sensor's extra readings their own devices** — a presence sensor that also measures temperature can have its temperature as a proper Indigo temperature sensor.
 - **Handles firmware updates**, telling you when one is waiting and installing it only when you ask.
 - **Runs triggers** when a button is pressed, a device joins or leaves the network, a firmware update finishes, devices go offline, or zigbee2mqtt itself does.
 - **Looks after zigbee2mqtt itself** — backs it up to the Mac, restarts it, and checks it for routers that have stopped answering.
-- **Works with two zigbee2mqtt set-ups at once.** I run one for the house and a second for the garage, and both feed the same plugin.
+- **Helps you find out what is wrong.** Report Device Details writes everything zigbee2mqtt and Indigo know about one device to the log, Debug Devices logs every message to and from the devices you choose, Test MQTT Connection checks the zigbee2mqtt settings the plugin relies on, and the plugin notes it when zigbee2mqtt starts describing a device differently.
+- **Works with two zigbee2mqtt set-ups at once,** such as a second Zigbee network in an outbuilding, and both feed the same plugin.
 
 ## Where to go next
 

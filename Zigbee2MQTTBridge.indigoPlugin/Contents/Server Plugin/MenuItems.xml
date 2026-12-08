@@ -27,6 +27,19 @@
         <Name>Report Network Health</Name>
         <CallbackMethod>report_network_health</CallbackMethod>
     </MenuItem>
+    <MenuItem id="reportDeviceDetailsMenu">
+        <Name>Report Device Details...</Name>
+        <CallbackMethod>menu_report_device</CallbackMethod>
+        <ConfigUI>
+            <Field id="targetDevice" type="menu">
+                <Label>Device:</Label>
+                <List class="self" method="list_report_devices" dynamicReload="true"/>
+            </Field>
+            <Field id="label_report_info" type="label">
+                <Label>Writes one block to the Event Log with everything zigbee2mqtt and Indigo know about the device, as a helper on a forum asks for it. It asks the device nothing. Read it through before posting it anywhere public: it holds the device's addresses and names, but never the network key or the broker password.</Label>
+            </Field>
+        </ConfigUI>
+    </MenuItem>
     <MenuItem id="networkMapMenu">
         <Name>Report Network Map...</Name>
         <CallbackMethod>menu_network_map</CallbackMethod>
@@ -152,6 +165,31 @@
     <MenuItem id="toggleTimestamps">
         <Name>Toggle Timestamps in Log (on/off)</Name>
         <CallbackMethod>menuToggleTimestamps</CallbackMethod>
+    </MenuItem>
+    <MenuItem id="debugDevicesMenu">
+        <Name>Debug Devices...</Name>
+        <CallbackMethod>menu_debug_devices</CallbackMethod>
+        <ConfigUI>
+            <Field id="devices" type="list" rows="10">
+                <Label>Devices:</Label>
+                <List class="self" method="list_debug_devices" dynamicReload="true"/>
+            </Field>
+            <Field id="minutes" type="menu" defaultValue="60">
+                <Label>For:</Label>
+                <List>
+                    <Option value="15">15 minutes</Option>
+                    <Option value="60">1 hour</Option>
+                    <Option value="240">4 hours</Option>
+                    <Option value="1440">24 hours</Option>
+                </List>
+            </Field>
+            <Field id="stopAll" type="checkbox" defaultValue="false">
+                <Label>Stop debugging every device:</Label>
+            </Field>
+            <Field id="label_debug_info" type="label">
+                <Label>Every message received from the devices ticked, and every command sent to them, goes to the plugin's own log file until the time is up, the plugin restarts or the list is cleared. Tick none, or tick Stop, to end it. Every other device logs as before.</Label>
+            </Field>
+        </ConfigUI>
     </MenuItem>
     <MenuItem id="sep3" isSeparator="true"/>
     <MenuItem id="testMqttConnection">

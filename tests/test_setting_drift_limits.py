@@ -11,7 +11,7 @@
 #              device's step, or one that is not finite (nan, inf), is never
 #              sent and never stops the check, and a stored one is named once.
 # Author:      CliveS & Claude Opus 5.5
-# Date:        07-12-2026
+# Date:        08-12-2026
 
 import time
 
@@ -456,7 +456,10 @@ def test_a_daily_try_the_broker_refused_is_tried_at_the_next_report(
     monkeypatch.setattr(plugin, "_publish", working)
     clock[0] += 600
     plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
-    assert len(sent) == 4, "sent at the next report"
+    assert len(sent) == 3, "not again within half an hour (P7 audit N1)"
+    clock[0] += 30 * 60
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    assert len(sent) == 4, "sent at the first report after half an hour"
     clock[0] += 600
     plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
     assert len(sent) == 4, "and then not again that day"
@@ -600,3 +603,89 @@ def test_saving_nan_or_inf_sends_nothing_and_says_why(plugin, make_device, sent,
     assert sent == [(f"{PREFIX}/Bedroom Wall/set", {"motion_sensitivity": "high"})]
     assert any("not valid" in m for m in _warnings(logs))
     assert logs.at("ERROR") == []
+
+
+# ── P7 audit N1 to N3 ────────────────────────────────────────────────────────
+
+def _given_up(plugin, dev, clock):
+    for minutes in (0, 30, 60, 90):
+        clock[0] = 5000.0 + minutes * 60
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+
+
+def test_reports_queued_while_the_broker_is_down_give_one_daily_warning(
+        plugin, make_device, sent, clock, monkeypatch, logs):
+    """N1: three reports drained while the broker is down send the daily try
+    once and say nothing about it, because the broker never took it."""
+    dev = _sensor(plugin, make_device, absence_delay_timer="120")
+    _given_up(plugin, dev, clock)
+    working = plugin._publish
+    refused = []
+    monkeypatch.setattr(plugin, "_publish",
+                        lambda topic, payload: refused.append(payload) and False)
+    clock[0] += 24 * 3600
+    warned = len(_warnings(logs))
+    for _ in range(3):
+        clock[0] += 1
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    assert refused == [{"absence_delay_timer": 120}], "one try, not one a report"
+    assert not any("once a day" in m for m in _warnings(logs)[warned:])
+    monkeypatch.setattr(plugin, "_publish", working)
+    clock[0] += 30 * 60
+    for _ in range(3):
+        clock[0] += 1
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    assert len(sent) == 4
+    daily = [m for m in _warnings(logs)[warned:] if "once a day" in m]
+    assert len(daily) == 1, "one warning, once the broker took it"
+
+
+def test_a_given_up_setting_the_device_now_reads_right_is_not_sent_daily(
+        plugin, make_device, sent, clock):
+    """N2: a setting given up on that the device now reports correctly is
+    left out of the daily try, even before it has held for half an hour."""
+    dev = _sensor(plugin, make_device, absence_delay_timer="120",
+                  motion_sensitivity="high")
+    for minutes in (0, 30, 60, 90):
+        clock[0] = 5000.0 + minutes * 60
+        plugin._check_setting_drift(dev, {"absence_delay_timer": 60,
+                                          "motion_sensitivity": "low"})
+    clock[0] += 24 * 3600 - 60
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 120})   # now right
+    clock[0] += 60
+    before = len(sent)
+    plugin._check_setting_drift(dev, {"motion_sensitivity": "low"})
+    assert sent[before:] == [(f"{PREFIX}/Bedroom Wall/set",
+                              {"motion_sensitivity": "high"})]
+
+
+def test_the_dialog_save_clears_the_daily_clock(plugin, make_device, sent, clock):
+    """N3: saving the device's dialog resets its daily clock. The save also
+    drops every send record, and a new daily try waits a day from the new
+    records' sends, so this is checked on the clock itself."""
+    dev = _sensor(plugin, make_device, absence_delay_timer="120")
+    _given_up(plugin, dev, clock)
+    clock[0] += 24 * 3600
+    plugin._check_setting_drift(dev, {"absence_delay_timer": 60})
+    assert dev.id in plugin._drift_daily_at
+    plugin.closedDeviceConfigUi({"z2mset_absence_delay_timer": "120"}, False,
+                                "z2mOccupancySensor", dev.id)
+    assert dev.id not in plugin._drift_daily_at
+    assert dev.id not in plugin._drift_daily_refused_at
+
+
+@pytest.mark.parametrize("exposes", [
+    "x", None, [None, 7, "x"], [{"features": "x"}],
+    [{"property": 5, "type": "numeric", "access": 7}],
+    [{"property": "absence_delay_timer", "type": "numeric", "access": "7"}],
+    [{"type": "composite", "property": 9, "features": [
+        {"property": "a", "type": "binary", "access": 7}]}],
+])
+def test_an_odd_definition_offers_no_settings_and_no_exception(
+        plugin, make_device, exposes):
+    dev = _sensor(plugin, make_device, absence_delay_timer="120")
+    plugin.bridge_devices[IEEE]["definition"] = {"exposes": exposes}
+    names = [f["property"] for f in plugin._managed_settings_for(dev)]
+    assert "absence_delay_timer" not in names
+    plugin.bridge_devices[IEEE]["definition"] = "odd"
+    assert plugin._managed_settings_for(dev) == []

@@ -185,7 +185,7 @@ One for each zigbee2mqtt you run, made with **Plugins → Zigbee2MQTT Bridge →
 | **MQTT Connected** | Whether the plugin is connected to the MQTT broker. While it is false, everything else here is the last value heard. |
 | **Availability Tracking** | Whether zigbee2mqtt reports devices going offline: **enabled**, **some devices**, **disabled**, **probably off** or **unknown**. Without it a dead device never turns red. |
 | **Battery Device Offline After** | How long zigbee2mqtt lets a battery device stay silent before it calls it offline, for example **25 h**. Empty when zigbee2mqtt does not say. |
-| **Z2M Version**, **Coordinator Type** | The version of zigbee2mqtt and the kind of Zigbee radio it runs. |
+| **Z2M Version**, **Coordinator Type**, **Coordinator Firmware** | The version of zigbee2mqtt, the kind of Zigbee radio it runs, and the firmware revision the radio reports, such as **20240710** for a Texas Instruments radio. Firmware stays empty when zigbee2mqtt does not say. |
 | **Permit Join**, **Permit Join End** | Whether pairing is open, and when it closes. |
 | **Network Channel**, **PAN ID**, **Extended PAN ID** | The radio channel and identity of your Zigbee network. |
 | **Device Count** | How many devices zigbee2mqtt has. |
@@ -201,6 +201,7 @@ One for each zigbee2mqtt you run, made with **Plugins → Zigbee2MQTT Bridge →
 | **Recent Announcements** | The announcements of the last 15 minutes, newest first and at most ten, as JSON text for a script to read. See [Actions and triggers](actions-and-triggers.md#knowing-which-device-it-was). |
 | **Offline Devices**, **Offline Device Names** | How many of your devices on this zigbee2mqtt are offline right now, and which. One place to watch the whole network from, on a control page or in a trigger. |
 | **Missing Routers**, **Missing Router Names** | What **Check for Missing Routers** last found. |
+| **Low Battery Devices**, **Low Battery Device Names** | How many of your devices on this zigbee2mqtt have a battery below the **Low Battery Below** figure in the plugin's settings, 20% to start with, or that zigbee2mqtt says is low, and which. A device that has not sent a battery reading yet is left out. The names are cut short with a count of the rest once they pass 200 characters. Read again every minute. |
 | **Last Backup** | When **Back Up zigbee2mqtt** last saved a backup of this zigbee2mqtt. |
 
 ## Separate devices for extra readings
