@@ -12,8 +12,9 @@
 #
 #              The move is made in Indigo alone. Nothing is published to
 #              zigbee2mqtt or to either device: no rename, no remove, no
-#              setting. Renaming the new device, and removing the dead one,
-#              stay with zigbee2mqtt's own pages.
+#              setting. (The kept device restarts, and as at any start the
+#              plugin then asks it for its state.) Renaming the new device,
+#              and removing the dead one, stay with zigbee2mqtt's own pages.
 #
 #              The new device is chosen from zigbee2mqtt's device lists as
 #              the plugin last heard them (bridge/devices of every network):
@@ -606,13 +607,15 @@ class ReplaceDeviceMixin:
         made = (f" The Indigo device the plugin had made for the new one is "
                 f"switched off and is now called '{copy_name}': delete it when "
                 f"you are ready." if copy is not None else "")
+        asks = (" As at any start, the plugin then asks the device for its "
+                "current state." if running else "")
         off = ("" if running else f" '{name}' is switched off in Indigo, so it "
                                   f"receives nothing until you enable it.")
         log(f"{name}: it is now the zigbee2mqtt device '{new_fname}' ({model}) on "
             f"'{self._bridge_label(new_prefix)}', in place of '{old_fname}'. Its "
             f"Indigo id, name, folder, triggers and settings are kept, and "
-            f"{shown}. Nothing was deleted, and nothing was sent to zigbee2mqtt "
-            f"or to either device.{made}{off}")
+            f"{shown}. Nothing was deleted, and the move itself sent nothing to "
+            f"zigbee2mqtt.{asks}{made}{off}")
         if had_pins or had_held:
             kept, how = [], []
             if had_pins:

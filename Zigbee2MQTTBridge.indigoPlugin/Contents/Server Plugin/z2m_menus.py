@@ -31,7 +31,7 @@ except ImportError:
     log_startup_banner = None
 
 from z2m_groups import is_group
-from z2m_replace_marks import MADE_PROP
+from z2m_replace_marks import MADE_PROP, is_replaced
 from z2m_secondary import is_secondary
 from z2m_link_health import NOT_ANSWERING
 from z2m_detection import (
@@ -73,6 +73,10 @@ class MenusMixin:
         other bridge doesn't block that bridge's device from being created."""
         names = set()
         for dev in indigo.devices.iter(self.pluginId):
+            # A copy retired by Replace a Device keeps a name zigbee2mqtt may
+            # give to another device later; it must not block that one.
+            if is_replaced(dev):
+                continue
             fn = dev.pluginProps.get("friendly_name", "")
             if fn:
                 names.add((self._device_prefix(dev), fn))
@@ -92,7 +96,7 @@ class MenusMixin:
         radios = {}
         for dev in indigo.devices.iter(self.pluginId):
             if (dev.deviceTypeId == "z2mCoordinator" or is_secondary(dev)
-                    or is_group(dev)):
+                    or is_group(dev) or is_replaced(dev)):
                 continue
             ieee = (dev.pluginProps.get("ieee_address") or "").strip()
             if ieee:

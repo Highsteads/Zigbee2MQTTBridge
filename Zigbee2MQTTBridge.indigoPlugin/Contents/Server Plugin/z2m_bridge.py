@@ -32,6 +32,7 @@ from z2m_groups import is_group
 from z2m_helpers import _availability_state
 from z2m_link_health import LINK_ERROR, NOT_ANSWERING, OFFLINE_ERROR
 from z2m_secondary import is_secondary
+from z2m_replace_marks import is_replaced
 
 # The coordinator's announce-only states (deep review 07-12-2026, findings 9,
 # 42 and 97). Zigbee_Power_Cycle_Watch.py reads them, so the state names and
@@ -597,8 +598,11 @@ class BridgeMixin:
             # still holding a name a device now has (zigbee2mqtt never lets a
             # device and a group share one) must not take that device's
             # address, or the device's rename lands on the group (finding 27).
+            # A copy Replace a Device retired keeps the old name and address
+            # for the record only: healing it would hand it a live device's
+            # radio while it is switched off and hears nothing.
             if dev.deviceTypeId == "z2mCoordinator" or is_secondary(dev) \
-                    or is_group(dev):
+                    or is_group(dev) or is_replaced(dev):
                 continue
             if self._device_prefix(dev) != prefix:
                 continue
@@ -624,6 +628,7 @@ class BridgeMixin:
                         del self.ieee_map[stored]
                         for other in indigo.devices.iter(self.pluginId):
                             if other.id != dev.id and not is_secondary(other) and \
+                                    not is_replaced(other) and \
                                     (other.pluginProps.get("ieee_address") or "").strip() == stored:
                                 self.ieee_map[stored] = other.id
                                 break

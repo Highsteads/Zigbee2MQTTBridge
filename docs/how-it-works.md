@@ -121,7 +121,7 @@ The move is made in Indigo only. The Indigo device takes the new device's zigbee
 
 If the plugin had already made an Indigo device for the new one, that device is switched off and renamed with **(replaced, safe to delete)** after its name. The plugin never deletes it, and never sends its messages to it again, even if you enable it. The plugin takes over only a device it made by itself in the last 7 days. One that is older, or that you made by hand, is refused, and the window says to delete it first if it is not wanted.
 
-Nothing is sent to zigbee2mqtt or to either device. Settings the plugin keeps on the device, and reporting figures it holds, stay on the Indigo device, but they were written for the old device. So the plugin stops putting them back by itself until you apply them: save the device's settings for the first, and run **Re-apply Reporting...** for the second.
+The move itself sends nothing to zigbee2mqtt or to either device. As at any start, the plugin then asks the kept device for its current state. Settings the plugin keeps on the device, and reporting figures it holds, stay on the Indigo device, but they were written for the old device. So the plugin stops putting them back by itself until you apply them: save the device's settings for the first, and run **Re-apply Reporting...** for the second.
 
 The plugin does not rename the new device in zigbee2mqtt or remove the old one. Both are done in zigbee2mqtt's own pages. The Indigo device follows a rename by itself, as any device does.
 

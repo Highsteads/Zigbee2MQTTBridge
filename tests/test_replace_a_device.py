@@ -276,7 +276,8 @@ def test_the_log_says_what_moved_and_that_nothing_was_deleted_or_sent(house, log
         "PLUG-2) on 'zigbee2mqtt', in place of 'Kettle Plug'. Its Indigo id, name, "
         "folder, triggers and settings are kept, and it shows the old device's "
         "last readings until the new one reports. Nothing was deleted, and "
-        "nothing was sent to zigbee2mqtt or to either device.")
+        "the move itself sent nothing to zigbee2mqtt. As at any start, the "
+            "plugin then asks the device for its current state.")
     # zigbee2mqtt still lists the dead plug: removing it is left to the user.
     assert said[-1] == (
         "Kettle Plug: zigbee2mqtt still lists the old device 'Kettle Plug'. "
@@ -981,8 +982,14 @@ def test_the_action_s_dialog_checks_every_field(house):
 
 # ── Nothing is published, and nothing happens by itself ─────────────────────
 
-def test_nothing_is_ever_published_by_replace_a_device(house, make_action):
+def test_nothing_is_ever_published_by_replace_a_device(house, make_action,
+                                                       monkeypatch):
     plugin = house.plugin
+    # Fire the start-up state request at once (audit N3): the 2-second timer
+    # used to hide it, so an empty wire proved nothing about the restart.
+    monkeypatch.setattr(plugin, "_schedule_state_request",
+                        lambda _id, fname, type_id, prefix, dev_props=None:
+                        plugin._request_state(fname, type_id, prefix, dev_props))
     _with_settings(house)
     plugin.pluginPrefs["putHeldReportingBack"] = True
     house.copy()
@@ -1001,7 +1008,12 @@ def test_nothing_is_ever_published_by_replace_a_device(house, make_action):
     plugin.deviceStopComm(house.kept())
     plugin.deviceStartComm(house.kept())
     plugin._drain_queue()
-    assert house.wire.sent == []
+    # The only thing on the wire is the ordinary start-up question to the
+    # kept device, which now answers as the new plug.
+    sent = [s for s in house.wire.sent if s[0] == "publish"]
+    assert sent and all(topic.endswith("/Kettle Plug New/get")
+                        for _kind, topic, _payload in sent), house.wire.sent
+    assert [s for s in house.wire.sent if s[0] != "publish"] == []
 
 
 def test_only_the_menu_item_and_the_action_can_start_a_move():

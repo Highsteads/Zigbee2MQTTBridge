@@ -131,8 +131,11 @@ def _handled_keys_for(device_type_id):
 
 # Indigo-reserved state names to avoid as dynamic state IDs (silently shadow
 # native device properties — see global CLAUDE.md and feedback_indigo_state_visibility).
+# "fanMode" is NOT here: it is a property of Indigo's thermostat class only, and
+# the thermostat already writes fan_mode to deviceFanMode. A fan or air purifier
+# reporting fan_mode has always had a dynamic fanMode state that triggers read.
 _RESERVED_STATE_NAMES = {
-    "batteryLevel", "brightnessLevel", "onOffState", "sensorValue", "fanMode",
+    "batteryLevel", "brightnessLevel", "onOffState", "sensorValue",
     "whiteTemperature", "redLevel", "greenLevel", "blueLevel",
     "coolerIsOn", "heaterIsOn", "hvacOperationMode", "temperatureInput1",
     "setpointHeat", "setpointCool",
