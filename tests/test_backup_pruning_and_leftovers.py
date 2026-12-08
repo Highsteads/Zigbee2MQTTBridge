@@ -223,9 +223,13 @@ def test_a_full_path_is_used_as_given(plugin, logs, tmp_path):
 # ── 133: the default folder in the tests is the test's own ──────────────────
 
 def _never_shared(path):
-    real = os.path.realpath(path)
-    return not any(real == top or real.startswith(top + os.sep)
-                   for top in ("/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"))
+    """The folder must not sit straight in a shared temporary folder, where
+    every run would share it. pytest's own folder may itself be under /tmp
+    (it is on Linux, and so on GitHub), so only the folder's parent counts."""
+    parent = os.path.dirname(os.path.realpath(path))
+    shared = {os.path.realpath(top)
+              for top in ("/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp")}
+    return parent not in shared
 
 
 def test_the_default_backup_folder_is_in_this_tests_scratch(plugin, tmp_path_factory):
