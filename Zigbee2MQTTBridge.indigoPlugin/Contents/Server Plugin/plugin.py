@@ -5,9 +5,9 @@
 #              Auto-discovers all device types (lights, relays, sensors, covers) from
 #              the zigbee2mqtt bridge and creates matching Indigo devices in a
 #              "Zigbee2MQTT" device folder via Plugins > Discover & Create Devices.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11, 2.20.12, 2.20.13, 2.21.0); Claude Fable 5.2 (2.20.3)
-# Date:        08-12-2026 00:13
-# Version:     2.21.0
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11, 2.20.12, 2.20.13, 2.21.0, 2.22.0); Claude Fable 5.2 (2.20.3)
+# Date:        08-12-2026 00:29
+# Version:     2.22.0
 #
 # Release history: docs/changelog.md in the repository.
 
@@ -134,17 +134,20 @@ from z2m_actions import ActionsMixin
 from z2m_availability_config import AvailabilityConfigMixin
 from z2m_battery_summary import LowBatteryMixin
 from z2m_bridge import BridgeMixin
+from z2m_bridge_commands import BridgeCommandsMixin
 from z2m_bridge_settings import BridgeSettingsMixin
 from z2m_bridge_tools import BridgeToolsMixin
 from z2m_creation import CreationChoicesMixin
 from z2m_debug_devices import DebugDevicesMixin
 from z2m_definition_watch import DefinitionWatchMixin
+from z2m_device_commands import DeviceCommandsMixin
 from z2m_device_report import DeviceReportMixin
 from z2m_groups import GroupsMixin, is_group
 from z2m_link_health import LinkHealthMixin
 from z2m_scenes import ScenesMixin
 from z2m_network_map import NetworkMapMixin
 from z2m_device_states import DeviceStatesMixin
+from z2m_event_filters import EventFiltersMixin
 from z2m_menus import MenusMixin
 from z2m_mqtt import MqttMixin
 from z2m_native import NativeAttributesMixin
@@ -251,13 +254,16 @@ class Plugin(
     ActionsMixin,
     AvailabilityConfigMixin,
     BridgeMixin,
+    BridgeCommandsMixin,
     BridgeSettingsMixin,
     BridgeToolsMixin,
     CreationChoicesMixin,
     DebugDevicesMixin,
     DefinitionWatchMixin,
+    DeviceCommandsMixin,
     DeviceReportMixin,
     DeviceStatesMixin,
+    EventFiltersMixin,
     GroupsMixin,
     LinkHealthMixin,
     LowBatteryMixin,
@@ -546,6 +552,8 @@ class Plugin(
         self._init_definition_watch()
         self._init_debug_devices()
         self._init_creation_choices()
+        # v2.22.0: the safety stops of moves a user started (hold to dim).
+        self._init_device_commands()
 
         # Startup banner moved to showPluginInfo on demand (revised 25-May-2026 per Jay).
 
@@ -671,6 +679,16 @@ class Plugin(
             self._check_debug_expiry()
         except Exception as e:
             log(f"Debug Devices time limit check error: {e}", level="ERROR")
+        # v2.22.0: a move a user started and never stopped, and a log level
+        # the user set for a while.
+        try:
+            self._check_move_safety()
+        except Exception as e:
+            log(f"safety stop check error: {e}", level="ERROR")
+        try:
+            self._check_log_level_put_back()
+        except Exception as e:
+            log(f"log level put back check error: {e}", level="ERROR")
 
     # NB: no stopConcurrentThread override — the base implementation sets
     # stopThread AND writes the wake pipe so self.sleep() returns instantly.

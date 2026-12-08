@@ -499,6 +499,9 @@ class MqttMixin:
         if result is not None:
             result.rc = None   # a refusal left from an earlier publish is not this one's
         if self._publish(topic, payload):
+            # A command that went cancels the safety stop of a move on the
+            # same light (v2.22.0, hold to dim).
+            self._note_command_sent(topic, payload)
             outage = self._command_may_not_arrive(topic, dev)
             if outage is None:
                 log_activity(self, f'sent "{dev.name}" {verb}')

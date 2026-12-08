@@ -1,0 +1,226 @@
+#! /usr/bin/env python
+# -*- coding: utf-8 -*-
+# Filename:    test_log_level_for_a_while.py
+# Description: Set zigbee2mqtt Log Level sends once, remembers the level it
+#              found and when to put it back, survives a restart, and puts
+#              back only that level, only once, and only if nobody else
+#              changed it in the meantime.
+# Author:      CliveS & Claude Opus 5.5
+# Date:        08-12-2026
+# Version:     1.0
+"""zigbee2mqtt: bridge/request/options {"options": {"advanced": {"log_level":
+"debug"}}}, reply {"data": {"restart_required": false}, "status": "ok"}; the
+level in force is bridge/info's log_level."""
+
+import json
+import time
+
+import pytest
+
+from conftest import FakeAction, plugin_module
+
+HOUSE  = "zigbee2mqtt"
+SECOND = "zigbee2mqtt_second"
+
+
+def _published(plugin, monkeypatch, works=True):
+    out = []
+    monkeypatch.setattr(plugin, "_publish", lambda t, p: out.append((t, p)) or works)
+    return out
+
+
+def _live(plugin, prefix=HOUSE, level="info"):
+    plugin.mqtt_connected = True
+    plugin._bridge_state_cache[prefix] = "online"
+    plugin._bridge_info_cache[prefix] = {"log_level": level}
+
+
+def _answer(plugin, body, prefix=HOUSE, status="ok", error=None, data=None):
+    payload = {"status": status, "data": data or {"restart_required": False},
+               "transaction": body["transaction"]}
+    if error:
+        payload["error"] = error
+    plugin._process_message(f"{prefix}/bridge/response/options", payload)
+
+
+def _plans(plugin):
+    raw = plugin.pluginPrefs.get("logLevelPutBack", "")
+    return json.loads(raw) if raw else {}
+
+
+def test_by_default_nothing_is_stored_and_nothing_is_put_back(plugin, monkeypatch):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    plugin._check_log_level_put_back(now=time.time() + 10 ** 6)
+    assert out == [] and _plans(plugin) == {}
+
+
+def test_a_timed_level_is_sent_once_and_remembered(plugin, monkeypatch, logs):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    before = time.time()
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    assert len(out) == 1
+    topic, body = out[0]
+    assert topic == f"{HOUSE}/bridge/request/options"
+    assert body["options"] == {"advanced": {"log_level": "debug"}}
+    plan = _plans(plugin)[HOUSE]
+    assert plan["found"] == "info" and plan["set"] == "debug"
+    assert before + 15 * 60 - 1 <= plan["until"] <= time.time() + 15 * 60 + 1
+    assert plugin.prefs_saved >= 1
+    assert logs.event_messages[0].startswith(
+        f"Asked zigbee2mqtt on '{HOUSE}' to log at debug. The plugin puts it back to info at about ")
+    _answer(plugin, body)
+    assert logs.activity_has(f"zigbee2mqtt on '{HOUSE}' now logs at debug.")
+
+
+def test_it_is_put_back_once_when_the_time_is_up(plugin, monkeypatch, logs):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "60"})
+    _answer(plugin, out[0][1])
+    plugin._bridge_info_cache[HOUSE] = {"log_level": "debug"}
+    until = _plans(plugin)[HOUSE]["until"]
+    plugin._check_log_level_put_back(now=until - 1)
+    assert len(out) == 1
+    plugin._check_log_level_put_back(now=until + 1)
+    plugin._check_log_level_put_back(now=until + 2)
+    assert len(out) == 2
+    assert out[1][1]["options"] == {"advanced": {"log_level": "info"}}
+    assert _plans(plugin) == {}
+    _answer(plugin, out[1][1])
+    assert logs.activity_has(f"zigbee2mqtt on '{HOUSE}' logs at info again, as it did before")
+
+
+def test_a_restart_in_between_still_puts_it_back(plugin, monkeypatch):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    stored = dict(plugin.pluginPrefs)
+    later = plugin_module.Plugin("com.clives.indigoplugin.z2mbridge", "Zigbee2MQTT Bridge",
+                                 "test", stored)
+    sent = _published(later, monkeypatch)
+    _live(later, level="debug")
+    later._check_log_level_put_back(now=time.time() + 16 * 60)
+    assert [p["options"] for _t, p in sent] == [{"advanced": {"log_level": "info"}}]
+    assert len(out) == 1
+
+
+def test_someone_elses_change_is_left_alone_and_said(plugin, monkeypatch, logs):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    plugin._bridge_info_cache[HOUSE] = {"log_level": "warning"}
+    plugin._check_log_level_put_back(now=time.time() + 16 * 60)
+    assert len(out) == 1 and _plans(plugin) == {}
+    assert "someone changed it since. The plugin has left it as it is." in logs.event_messages[-1]
+
+
+def test_already_back_sends_nothing(plugin, monkeypatch, logs):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    plugin._check_log_level_put_back(now=time.time() + 16 * 60)
+    assert len(out) == 1 and _plans(plugin) == {}
+    assert logs.activity_has("already logs at info again")
+
+
+def test_it_waits_while_the_bridge_cannot_be_heard(plugin, monkeypatch):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    plugin._bridge_info_cache[HOUSE] = {"log_level": "debug"}
+    plugin._bridge_state_cache[HOUSE] = "offline"
+    plugin._check_log_level_put_back(now=time.time() + 16 * 60)
+    assert len(out) == 1 and HOUSE in _plans(plugin)
+    plugin._bridge_state_cache[HOUSE] = "online"
+    plugin._check_log_level_put_back(now=time.time() + 17 * 60)
+    assert len(out) == 2
+
+
+def test_a_put_back_that_cannot_be_sent_is_said_and_not_tried_again(plugin, monkeypatch, logs):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    plugin._bridge_info_cache[HOUSE] = {"log_level": "debug"}
+    monkeypatch.setattr(plugin, "_publish", lambda t, p: out.append((t, p)) and False)
+    plugin._check_log_level_put_back(now=time.time() + 16 * 60)
+    plugin._check_log_level_put_back(now=time.time() + 17 * 60)
+    assert len(out) == 2 and _plans(plugin) == {}
+    assert any("could not ask zigbee2mqtt" in m for m in logs.at("WARNING"))
+
+
+def test_a_refused_level_is_reported_and_forgotten(plugin, monkeypatch, logs):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    _answer(plugin, out[0][1], status="error", error="Invalid options")
+    assert logs.at("WARNING") == [f"zigbee2mqtt on '{HOUSE}' refused to log at debug: Invalid options"]
+    assert _plans(plugin) == {}
+
+
+def test_never_leaves_it_and_stores_nothing(plugin, monkeypatch, logs):
+    out = _published(plugin, monkeypatch)
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "warning", "putBack": "never"})
+    assert len(out) == 1 and _plans(plugin) == {}
+    assert logs.event_messages == [
+        f"Asked zigbee2mqtt on '{HOUSE}' to log at warning and leave it there."]
+
+
+def test_a_timed_level_with_no_known_level_is_refused(plugin, monkeypatch, logs):
+    out = _published(plugin, monkeypatch)
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    assert out == [] and _plans(plugin) == {}
+    assert "Nothing was sent" in logs.at("WARNING")[0]
+
+
+def test_a_second_timed_level_keeps_the_first_found_level(plugin, monkeypatch):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    plugin._bridge_info_cache[HOUSE] = {"log_level": "debug"}
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "warning", "putBack": "60"})
+    plan = _plans(plugin)[HOUSE]
+    assert plan["found"] == "info" and plan["set"] == "warning"
+    assert len(out) == 2
+
+
+def test_the_action_does_the_same(plugin, monkeypatch):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    plugin.action_set_log_level(FakeAction(props={"bridge": "all", "level": "debug",
+                                                  "putBack": "15"}))
+    assert len(out) == 1 and HOUSE in _plans(plugin)
+
+
+@pytest.mark.parametrize("values", [
+    {"bridge": HOUSE, "level": "loud", "putBack": "15"},
+    {"bridge": HOUSE, "level": "debug", "putBack": "7"},
+    {"bridge": "gone", "level": "debug", "putBack": "15"},
+    {},
+])
+def test_odd_choices_send_nothing(plugin, monkeypatch, logs, values):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    plugin.menu_set_log_level(values)
+    assert out == [] and len(logs.at("WARNING")) == 1
+
+
+def test_the_action_dialog_checks_every_field(plugin):
+    import indigo
+    ok, _v, errors = plugin.validateActionConfigUi(
+        indigo.Dict({"bridge": "none", "level": "loud", "putBack": "7"}), "setLogLevel", 0)
+    assert not ok and {"bridge", "level", "putBack"} <= set(errors.keys())
+    ok, _v, errors = plugin.validateActionConfigUi(
+        indigo.Dict({"bridge": "all", "level": "debug", "putBack": "15"}), "setLogLevel", 0)
+    assert ok, errors
+
+
+def test_unreadable_stored_plans_are_ignored(plugin, monkeypatch):
+    out = _published(plugin, monkeypatch)
+    _live(plugin, level="debug")
+    for raw in ("{not json", "[1, 2]", json.dumps({HOUSE: {"found": "loud", "set": "debug",
+                                                            "until": 0}})):
+        plugin.pluginPrefs["logLevelPutBack"] = raw
+        plugin._check_log_level_put_back(now=time.time())
+    assert out == []

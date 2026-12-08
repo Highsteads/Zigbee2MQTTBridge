@@ -7,6 +7,18 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.22.0 — 8 December 2026
+
+A feature release: commands you choose, for pairing, identifying, dimming and troubleshooting. Each runs only when you pick it, and none repeats by itself.
+
+- Interview a Device Again... asks zigbee2mqtt to interview a device whose first interview failed or never finished. The plugin then creates it as it does any new device.
+- Enable Pairing... now opens one zigbee2mqtt or all of them, for the time you choose, and through a router near the new device if you want. New actions, Enable Zigbee Pairing and Disable Zigbee Pairing, do the same from a schedule or a control page.
+- Identify, from the menu or an action, makes a device blink or beep so you can tell which one it is. Start Light Effect starts one of a light's own effects, such as candle or breathe.
+- Set zigbee2mqtt Log Level... turns zigbee2mqtt's log up or down and puts it back by itself after 15 minutes or an hour, even across a restart, unless someone has changed it in the meantime.
+- Start and Stop Brightening or Dimming, and Start and Stop Warmer or Cooler, let a held button dim a light or change its shade of white, with a stop of their own in case the release is lost.
+- Set Cover Tilt sets the tilt of a blind's slats, on blinds that zigbee2mqtt says can tilt.
+- Every trigger about a device can now watch one zigbee2mqtt and one device, and every trigger about zigbee2mqtt can watch one of them. Triggers saved before keep running for everything.
+
 ## 2.21.0 — 8 December 2026
 
 A feature release: reports and settings for finding out what zigbee2mqtt knows, plus a fix from the review.

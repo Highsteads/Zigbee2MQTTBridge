@@ -44,7 +44,7 @@ The plugin has not yet had zigbee2mqtt's list of devices.
 
 zigbee2mqtt has not finished setting the device up after pairing, or its first attempt failed, so the plugin does not yet know what kind of device it is. Wake it — press its button, or set off its sensor — and let zigbee2mqtt finish. The plugin creates the device by itself once zigbee2mqtt has done so, or you can run **Discover & Create Devices** again.
 
-If the log says zigbee2mqtt **could not finish interviewing** the device, waiting will not help. Interview it again from zigbee2mqtt's own page, or pair it again, and then run **Discover & Create Devices**.
+If the log says zigbee2mqtt **could not finish interviewing** the device, waiting will not help. Interview it again with **Plugins → Zigbee2MQTT Bridge → Interview a Device Again...**, or pair it again. Once the interview works, the plugin creates the device by itself, or you can run **Discover & Create Devices**.
 
 ## A device shows "offline" in red
 

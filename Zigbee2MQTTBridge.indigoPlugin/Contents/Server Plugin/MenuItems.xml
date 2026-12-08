@@ -138,6 +138,62 @@
             </Field>
         </ConfigUI>
     </MenuItem>
+    <MenuItem id="interviewDeviceMenu">
+        <Name>Interview a Device Again...</Name>
+        <CallbackMethod>menu_interview_device</CallbackMethod>
+        <ConfigUI>
+            <Field id="targetDevice" type="menu">
+                <Label>Device:</Label>
+                <List class="self" method="list_interview_devices" dynamicReload="true"/>
+            </Field>
+            <Field id="label_interview_info" type="label">
+                <Label>Asks zigbee2mqtt to ask the device again what it is and what it can do. Devices whose interview failed or has not finished are listed first, then those not in Indigo. A battery device must be awake: press its button or set off its sensor first. Once the interview succeeds, the plugin creates the device as it does any new one.</Label>
+            </Field>
+        </ConfigUI>
+    </MenuItem>
+    <MenuItem id="identifyDeviceMenu">
+        <Name>Identify a Device...</Name>
+        <CallbackMethod>menu_identify_device</CallbackMethod>
+        <ConfigUI>
+            <Field id="targetDevice" type="menu">
+                <Label>Device:</Label>
+                <List class="self" method="list_identify_devices" dynamicReload="true"/>
+            </Field>
+            <Field id="label_identify_info" type="label">
+                <Label>The device shows which one it is, usually by blinking or beeping for a few seconds. Only devices that zigbee2mqtt says can do this are listed. A battery device must be awake.</Label>
+            </Field>
+        </ConfigUI>
+    </MenuItem>
+    <MenuItem id="setLogLevelMenu">
+        <Name>Set zigbee2mqtt Log Level...</Name>
+        <CallbackMethod>menu_set_log_level</CallbackMethod>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+            </Field>
+            <Field id="level" type="menu" defaultValue="debug">
+                <Label>Log level:</Label>
+                <List>
+                    <Option value="error">Error</Option>
+                    <Option value="warning">Warning</Option>
+                    <Option value="info">Info</Option>
+                    <Option value="debug">Debug</Option>
+                </List>
+            </Field>
+            <Field id="putBack" type="menu" defaultValue="15">
+                <Label>Put it back:</Label>
+                <List>
+                    <Option value="15">After 15 minutes</Option>
+                    <Option value="60">After an hour</Option>
+                    <Option value="never">Never</Option>
+                </List>
+            </Field>
+            <Field id="label_level_info" type="label">
+                <Label>zigbee2mqtt keeps the level in its own settings, so the plugin puts back the level it found, once, after the time chosen, even across a restart. If someone changes the level in the meantime, the plugin leaves it alone and says so. Debug fills a small hub's log fast, so keep it short.</Label>
+            </Field>
+        </ConfigUI>
+    </MenuItem>
     <MenuItem id="restartBridgeMenu">
         <Name>Restart zigbee2mqtt...</Name>
         <CallbackMethod>menu_restart_bridge</CallbackMethod>
@@ -154,12 +210,38 @@
 
     <MenuItem id="sepJoin" isSeparator="true"/>
     <MenuItem id="permitJoinEnable">
-        <Name>Enable Pairing (Permit Join, 254s)</Name>
+        <Name>Enable Pairing...</Name>
         <CallbackMethod>permit_join_enable</CallbackMethod>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+                <CallbackMethod>dialog_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="via" type="menu" defaultValue="coordinator">
+                <Label>Through:</Label>
+                <List class="self" method="list_pairing_routers" dynamicReload="true"/>
+            </Field>
+            <Field id="seconds" type="textfield" defaultValue="254">
+                <Label>For (1 to 254 seconds):</Label>
+            </Field>
+            <Field id="label_pairing_info" type="label">
+                <Label>Opens the network to new devices for the time given, once. With two networks, choose the one the new device belongs to, so it cannot join the other. Pair through a router near the new device when it is far from the coordinator: routers are listed once one zigbee2mqtt is chosen.</Label>
+            </Field>
+        </ConfigUI>
     </MenuItem>
     <MenuItem id="permitJoinDisable">
-        <Name>Disable Pairing (Permit Join Off)</Name>
+        <Name>Disable Pairing...</Name>
         <CallbackMethod>permit_join_disable</CallbackMethod>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+            </Field>
+            <Field id="label_pairing_info" type="label">
+                <Label>Closes the whole network to new devices at once.</Label>
+            </Field>
+        </ConfigUI>
     </MenuItem>
     <MenuItem id="sep2" isSeparator="true"/>
     <MenuItem id="toggleTimestamps">

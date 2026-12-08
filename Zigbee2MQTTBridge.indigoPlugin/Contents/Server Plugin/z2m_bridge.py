@@ -990,11 +990,13 @@ class BridgeMixin:
             log(f"{dev.name}: rejoined the Zigbee network "
                 f"(leave count {was.get('leave_count')} -> {leaves})",
                 level="WARNING")
-            self._fire_event("deviceRejoined", prefix, dev.name)
+            self._fire_event("deviceRejoined", prefix, dev.name, ieee=ieee,
+                             fname=self._event_identity(dev)[1])
         if self._counter_rose(was.get("network_address_changes"), changes):
             log(f"{dev.name}: changed network address "
                 f"({was.get('network_address_changes')} -> {changes})")
-            self._fire_event("deviceAddressChanged", prefix, dev.name)
+            self._fire_event("deviceAddressChanged", prefix, dev.name, ieee=ieee,
+                             fname=self._event_identity(dev)[1])
 
     @staticmethod
     def _counter_rose(before, after):
@@ -1076,19 +1078,25 @@ class BridgeMixin:
             else:
                 log(f"Zigbee device '{name}' {verb} ({prefix})")
 
+        ieee = data.get("ieee_address") or None
+        fname = data.get("friendly_name") or None
         if announced is None:
-            self._fire_event(event_id, prefix, name)
+            self._fire_event(event_id, prefix, name, ieee=ieee, fname=fname)
         else:
             when, states = announced
-            self._fire_event(event_id, prefix, name, extra_states=states, when=when)
+            self._fire_event(event_id, prefix, name, extra_states=states, when=when,
+                             ieee=ieee, fname=fname)
 
-    def _fire_event(self, event_id, prefix, device_name, extra_states=None, when=None):
+    def _fire_event(self, event_id, prefix, device_name, extra_states=None, when=None,
+                    ieee=None, fname=None):
         """Record the event on the coordinator, then execute matching triggers.
 
         The coordinator states are written FIRST so a trigger's own actions can
         read the device name straight out of them — plugin events carry no
         payload of their own. extra_states (an announce's own states) go in
         the same write, and `when` is the moment the event was handled.
+        `ieee` and `fname` name the device to a trigger that watches one
+        (v2.22.0, finding 143).
         """
         when = time.time() if when is None else when
         try:
@@ -1109,11 +1117,10 @@ class BridgeMixin:
             try:
                 if trigger.pluginTypeId != event_id:
                     continue
-                # An event that can watch one bridge (v2.21.0) carries its
-                # choice in "bridge"; "all", or no choice, watches every one.
-                props = getattr(trigger, "pluginProps", None) or {}
-                bridge = str(props.get("bridge") or "all").strip()
-                if bridge not in ("all", prefix):
+                # A trigger may watch one bridge (v2.21.0) and one device
+                # (v2.22.0); one with no choice stored watches every one.
+                if not self._trigger_matches(trigger, event_id, prefix,
+                                             ieee=ieee, fname=fname):
                     continue
                 indigo.trigger.execute(trigger)
             except Exception as e:

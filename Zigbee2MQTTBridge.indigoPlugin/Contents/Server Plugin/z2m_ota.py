@@ -161,7 +161,9 @@ class OtaMixin:
                 if len(short) > RELEASE_NOTES_SHOWN:
                     short = short[:RELEASE_NOTES_SHOWN].rstrip() + "..."
                 log(f"{dev.name}: release notes: {short}")
-            self._fire_event("otaUpdateAvailable", self._device_prefix(dev), dev.name)
+            ieee, fname = self._event_identity(dev)
+            self._fire_event("otaUpdateAvailable", self._device_prefix(dev), dev.name,
+                             ieee=ieee, fname=fname)
 
         if previous == STATE_SCHEDULED and state == STATE_UPDATING:
             log(f"{dev.name}: the scheduled firmware update has started. The "
@@ -197,8 +199,9 @@ class OtaMixin:
                 self._announce_update_finished(
                     dev.name, self._format_firmware_version(now_version),
                     dev_id=dev.id)
+                ieee, fname = self._event_identity(dev)
                 self._fire_event("otaUpdateFinished", self._device_prefix(dev),
-                                 dev.name)
+                                 dev.name, ieee=ieee, fname=fname)
             else:
                 # Back to `available` means the device is still on the old
                 # image: the update did not take.
@@ -573,7 +576,13 @@ class OtaMixin:
         self._ota_failed_at[key] = now
         if now - last < 300:
             return False
-        self._fire_event("otaUpdateFailed", prefix, name)
+        try:
+            dev = indigo.devices[dev_id] if dev_id is not None else None
+        except KeyError:
+            dev = None
+        ieee, fname = self._event_identity(dev)
+        self._fire_event("otaUpdateFailed", prefix, name, ieee=ieee,
+                         fname=fname if dev is not None else name)
         return True
 
     # ── Replies from zigbee2mqtt ─────────────────────────────────────────────

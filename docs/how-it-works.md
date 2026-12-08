@@ -37,7 +37,7 @@ If a device first made as a general sensor later turns out to be a button — so
 
 ## New devices
 
-When zigbee2mqtt sends a new list with a device the plugin has not seen before, the plugin creates its Indigo device by itself, in the **Zigbee2MQTT** folder. zigbee2mqtt has to finish setting a new device up — it calls this the **interview** — before the plugin knows what the device can do, so a device part-way through pairing is created as soon as its interview is complete. If zigbee2mqtt says the interview failed, the Event Log says so, and the device is created once you have had zigbee2mqtt interview it again.
+When zigbee2mqtt sends a new list with a device the plugin has not seen before, the plugin creates its Indigo device by itself, in the **Zigbee2MQTT** folder. zigbee2mqtt has to finish setting a new device up — it calls this the **interview** — before the plugin knows what the device can do, so a device part-way through pairing is created as soon as its interview is complete. If zigbee2mqtt says the interview failed, the Event Log says so, and the device is created once you have had zigbee2mqtt interview it again, with **Plugins → Zigbee2MQTT Bridge → Interview a Device Again...**.
 
 The plugin only creates a device by itself when it sees it arrive. A device that finished pairing while the plugin was stopped is not new to it when it starts, so run **Discover & Create Devices** for that one. This is deliberate: creating everything in the first list would bring back any Indigo device you had deleted on purpose.
 

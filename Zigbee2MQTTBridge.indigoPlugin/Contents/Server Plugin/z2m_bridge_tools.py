@@ -49,6 +49,9 @@ def log_activity(*args, **kwargs):
 # house bridge took 21 s when measured (02-10-2026); give it room.
 REPLY_WAIT = {"backup": 180, "coordinator_check": 180, "restart": 60,
               "device/configure": 120, "permit_join": 60,
+              # v2.22.0: an interview asks the device everything again, and
+              # a battery device may take a while to wake.
+              "device/interview": 300, "options": 60,
               # The house network map took 130 s on 02-10-2026 (17 routers,
               # a second apart); allow for a much larger network.
               "networkmap": 900}
@@ -149,9 +152,11 @@ class BridgeToolsMixin:
         """bridge/response/<kind>: act only on a reply to one of our requests."""
         if not isinstance(payload, dict):
             return
-        request = self._bridge_requests.pop(str(payload.get("transaction") or ""), None)
+        transaction = str(payload.get("transaction") or "")
+        request = self._bridge_requests.pop(transaction, None)
         if request is None:
             return
+        request["transaction"] = transaction
         ok = str(payload.get("status") or "").lower() == "ok"
         data = payload.get("data") or {}
         error = payload.get("error") or "no reason given"
@@ -171,6 +176,10 @@ class BridgeToolsMixin:
                     level="WARNING")
         elif kind == "permit_join":
             self._report_permit_join(prefix, request, data, ok, error)
+        elif kind == "device/interview":                       # v2.22.0
+            self._report_interview(prefix, request, data, ok, error)
+        elif kind == "options":                                # v2.22.0
+            self._report_options_reply(prefix, request, data, ok, error)
         elif kind == "device/configure":
             name = request.get("name", "The device")
             if ok:
@@ -202,6 +211,10 @@ class BridgeToolsMixin:
                     "permit_join": ("the request to open pairing"
                                     if request.get("seconds") else
                                     "the request to close pairing"),
+                    "device/interview": f"the request to interview {request.get('name', 'the device')} again",
+                    "options": ("the request to put its log level back"
+                                if request.get("purpose") == "restore" else
+                                "the request to change its log level"),
                     }.get(kind, kind)
             log(f"zigbee2mqtt on '{request['prefix']}' did not answer {what}. "
                 f"Check it is running, then try again.", level="WARNING")
@@ -217,8 +230,10 @@ class BridgeToolsMixin:
         granted = data.get("time") if isinstance(data, dict) else None
         if isinstance(granted, bool) or not isinstance(granted, int):
             granted = asked       # zigbee2mqtt echoes the time; if not, ours
+        via = request.get("router")
+        through = f" through {via}" if via else ""
         if granted > 0:
-            log(f"zigbee2mqtt on '{prefix}' is open for pairing for "
+            log(f"zigbee2mqtt on '{prefix}' is open for pairing{through} for "
                 f"{granted} seconds. New devices can join now.")
         else:
             log(f"zigbee2mqtt on '{prefix}' has closed pairing.")
@@ -518,12 +533,10 @@ class BridgeToolsMixin:
                 indigo.devices[int(valuesDict.get("deviceId") or 0)]
             except (KeyError, TypeError, ValueError):
                 errors["deviceId"] = "Choose the device whose presses this watches."
-        elif typeId == "lowBatteryCountChanged":
-            bridge = str(valuesDict.get("bridge") or "all").strip()
-            if bridge != "all" and bridge not in self._bridge_prefixes():
-                errors["bridge"] = ("Choose a zigbee2mqtt, or All bridges. Set "
-                                    "its topic prefix in the plugin's Configure "
-                                    "window first.")
+        else:
+            # The bridge choice of the bridge events and the bridge and
+            # device choices of the device events (v2.21.0, v2.22.0).
+            self._validate_event_filters(valuesDict, typeId, errors)
         return (len(errors) == 0), valuesDict, errors
 
     def button_device_chosen(self, valuesDict=None, typeId="", targetId=0):

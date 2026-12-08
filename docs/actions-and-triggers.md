@@ -35,6 +35,13 @@ These are under **Device Actions** when you add an action.
 | **Recall Zigbee Scene** | Puts every light in the group back as the scene stored it, all at the same moment. |
 | **Remove Zigbee Scene** | Deletes a stored scene from the lights. |
 | **Fade Light to Brightness** | Changes a light to the brightness you set, gradually, over the number of seconds you set. 0% fades it off. The bulb does the fading itself. One that cannot fade simply changes at once. |
+| **Identify** | Makes the device show which one it is, usually by blinking or beeping for a few seconds. It is accepted only for a device zigbee2mqtt says can do this. A battery device must be awake. |
+| **Start Light Effect** | For a single light. Starts one of the effects zigbee2mqtt says that light has, such as blink, breathe or candle. The list shows only that light's own effects. Where it lists a stop or finish effect, choose that to end one early. |
+| **Start Brightening or Dimming** | For a light or a group. The light gets brighter or dimmer, at the speed you set, until **Stop Brightening or Dimming** — made for a button held down to dim and let go to stop. Full brightness is 255, so the starting speed of 40 takes about six seconds from dim to full. Tick **Turn on from off** to let a light that is off come on as it brightens. In case the stop never arrives, the plugin stops the light itself after the number of seconds you set, 10 to start with. Any other command from Indigo to the light stops it too. |
+| **Stop Brightening or Dimming** | Stops the light where it has got to. |
+| **Start Warmer or Cooler** | The same for the shade of white, on a light or group that can change it. The light gets warmer or cooler until **Stop Warmer or Cooler**, or until the plugin's own stop after the seconds you set. |
+| **Stop Warmer or Cooler** | Stops the shade of white where it has got to. |
+| **Set Cover Tilt** | For a blind with slats that tilt, sets the tilt from 0 to 100. It is accepted only for a blind zigbee2mqtt says can tilt. |
 | **Set Up Zigbee Device Again** | Asks zigbee2mqtt to run the device's setup again, as it does when a device first pairs. It is the usual cure for a device that has stopped reporting. A battery device must be awake: press its button or set off its sensor first. |
 
 These are under the plugin's own name, not **Device Actions**. Most act on zigbee2mqtt itself. **Update Device Firmware** is here so that an update, which can leave a device unusable if it is interrupted, is not filed beside Turn On and Toggle:
@@ -46,6 +53,9 @@ These are under the plugin's own name, not **Device Actions**. Most act on zigbe
 | **Report Zigbee Network Map** | Writes the network map report to the log — see [The plugin menu](plugin-menu.md). |
 | **Check zigbee2mqtt for Missing Routers** | Asks zigbee2mqtt whether any router it knows about has stopped answering, and writes the answer to the log and the coordinator device. |
 | **Restart zigbee2mqtt** | Restarts the zigbee2mqtt you choose. Every device on it stops answering for about half a minute. With the **Zigbee2MQTT Bridge Needs a Restart** trigger, it can restart zigbee2mqtt in the night after you change one of its settings. |
+| **Enable Zigbee Pairing** | Lets new devices join one zigbee2mqtt, or all of them, for 1 to 254 seconds, through the coordinator or through a router you choose. It is the same as **Enable Pairing...** in the plugin menu, so a control page button or a schedule can open the network. |
+| **Disable Zigbee Pairing** | Stops new devices joining one zigbee2mqtt, or all of them, straight away. |
+| **Set zigbee2mqtt Log Level** | Sets zigbee2mqtt's own log level, and puts the old one back after 15 minutes or an hour, or never — see **Set zigbee2mqtt Log Level...** in [The plugin menu](plugin-menu.md). |
 
 If one of the actions that act on zigbee2mqtt itself names one the plugin no longer listens to, because a **Topic Prefix** has changed since you saved the action, it does nothing and the Event Log says so. Open the action and choose again.
 
@@ -82,7 +92,7 @@ Before version 2.13.0 the way to do this was a **Device State Changed** trigger 
 
 ## The plugin's triggers
 
-These are under **Zigbee2MQTT Bridge** when you create a new trigger. Apart from **Zigbee Button Pressed** and **Low Battery Count Changed**, none of them needs setting up — each runs for any device on any zigbee2mqtt you connect.
+These are under **Zigbee2MQTT Bridge** when you create a new trigger. To start with, each runs for any device on any zigbee2mqtt you connect, so none of them needs setting up. If you want, a trigger about a device can watch one zigbee2mqtt, one device, or both, and a trigger about zigbee2mqtt itself can watch one zigbee2mqtt. Choose **Any device** or pick one from the list, which also holds devices zigbee2mqtt knows that are not in Indigo yet. For a device that has not joined yet, choose **A name or address typed below** and type its zigbee2mqtt name, or its address (0x and 16 characters), which stays the same if the device is renamed. A trigger saved before version 2.22.0 holds no choice, and runs for any device on any zigbee2mqtt, as it always did.
 
 | Trigger | When it runs |
 |---|---|

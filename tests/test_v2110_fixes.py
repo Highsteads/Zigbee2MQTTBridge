@@ -291,10 +291,10 @@ def _fired(plugin, monkeypatch):
     real = plugin._fire_event
 
 
-    def record(event, prefix, name):
+    def record(event, prefix, name, **kwargs):
         if event == "otaUpdateFailed":
             out.append((event, name))
-        return real(event, prefix, name)
+        return real(event, prefix, name, **kwargs)
 
     monkeypatch.setattr(plugin, "_fire_event", record)
     return out

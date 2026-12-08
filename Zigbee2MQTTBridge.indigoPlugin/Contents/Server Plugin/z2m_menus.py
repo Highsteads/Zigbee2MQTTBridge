@@ -154,8 +154,9 @@ class MenusMixin:
         if _interview_unfinished(device_data):
             if _interview_gave_up(device_data):
                 log(f"  skip: zigbee2mqtt could not finish interviewing "
-                    f"'{fname}'. Interview it again (or pair it again) in "
-                    f"zigbee2mqtt, then run Discover & Create Devices.",
+                    f"'{fname}'. Interview it again with Plugins, Zigbee2MQTT "
+                    f"Bridge, Interview a Device Again..., or pair it again, "
+                    f"then run Discover & Create Devices.",
                     level="WARNING")
             else:
                 log(f"  skip (not yet interviewed by z2m): {fname}", level="WARNING")
@@ -723,22 +724,41 @@ class MenusMixin:
                     level="WARNING")
 
     def permit_join_enable(self, valuesDict=None, typeId=None):
-        """Menu: open both bridges for pairing (254s, z2m's maximum window).
-        The log says pairing is open only once zigbee2mqtt answers that it is
-        (finding 100); the coordinator tile's permitJoin state follows too."""
-        self._permit_join(PERMIT_JOIN_SECONDS)
+        """Menu: open pairing (v2.22.0: on the zigbee2mqtt, through the
+        device and for the time the dialog chose; with no dialog values, every
+        bridge for 254 s, zigbee2mqtt's maximum, as before). The log says
+        pairing is open only once zigbee2mqtt answers that it is (finding
+        100); the coordinator tile's permitJoin state follows too."""
+        if valuesDict is None:
+            self._permit_join(PERMIT_JOIN_SECONDS)
+        else:
+            self._run_pairing(valuesDict, True, "Enable Pairing")
+        return True
 
     def permit_join_disable(self, valuesDict=None, typeId=None):
-        """Menu: close both bridges to pairing immediately (v1.10.0)."""
-        self._permit_join(0)
+        """Menu: close pairing at once (v1.10.0), on the zigbee2mqtt the
+        dialog chose (v2.22.0), every bridge with no dialog values. Closing
+        always closes the whole network, never one router."""
+        if valuesDict is None:
+            self._permit_join(0)
+        else:
+            self._run_pairing(valuesDict, False, "Disable Pairing")
+        return True
 
-    def _permit_join(self, seconds):
-        """Ask every bridge to open (seconds > 0) or close pairing. The answer
-        comes back on bridge/response/permit_join with our transaction."""
-        for prefix in self._bridge_prefixes():
-            if self._bridge_request(prefix, "permit_join", {"time": seconds},
-                                    seconds=seconds):
-                what = (f"open pairing for {seconds} seconds" if seconds
+    def _permit_join(self, seconds, prefixes=None, router=None):
+        """Ask each bridge (every one unless named) to open (seconds > 0) or
+        close pairing, through one router when `router` names one (v2.22.0,
+        finding 144). The answer comes back on bridge/response/permit_join
+        with our transaction. Sent once: nothing here ever opens it again."""
+        seconds = max(0, min(PERMIT_JOIN_SECONDS, int(seconds)))
+        body = {"time": seconds}
+        if router and seconds:
+            body["device"] = router
+        for prefix in (self._bridge_prefixes() if prefixes is None else prefixes):
+            if self._bridge_request(prefix, "permit_join", body, seconds=seconds,
+                                    router=body.get("device")):
+                through = f" through {router}" if body.get("device") else ""
+                what = (f"open pairing{through} for {seconds} seconds" if seconds
                         else "close pairing")
                 log(f"Asked zigbee2mqtt on '{prefix}' to {what}.")
 

@@ -6,9 +6,11 @@
      its interview needed a script watching the log.  Every event below is
      raised from a zigbee2mqtt message the plugin already receives.
 
-     Most take no ConfigUI and fire for any device on any bridge. Zigbee
-     Button Pressed chooses a device and press (v2.13.0), and Low Battery
-     Count Changed may watch one bridge (v2.21.0). The details of the event that fired are written to the matching Z2M
+     Zigbee Button Pressed chooses a device and press (v2.13.0). Low Battery
+     Count Changed may watch one bridge (v2.21.0), and from v2.22.0 every
+     bridge event may too, and every device event may watch one bridge and
+     one device (finding 143). A trigger saved before then holds no choice
+     and fires for any device on any bridge, as it always did. The details of the event that fired are written to the matching Z2M
      Coordinator device's lastEvent / lastEventDevice / lastEventTime states
      first, so a trigger's actions can read them with a device-state
      substitution (%%d:<coordinator id>:lastEventDevice%%).
@@ -18,55 +20,249 @@
 
     <Event id="deviceJoined">
         <Name>Zigbee Device Joined the Network</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+                <CallbackMethod>dialog_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="device" type="menu" defaultValue="any">
+                <Label>Device:</Label>
+                <List class="self" method="list_event_devices" dynamicReload="true"/>
+            </Field>
+            <Field id="deviceText" type="textfield" defaultValue="" visibleBindingId="device" visibleBindingValue="typed">
+                <Label>Name or IEEE address:</Label>
+            </Field>
+            <Field id="label_device_info" type="label" fontSize="small">
+                <Label>Runs for the device chosen, or any device. A device not in Indigo yet can be chosen from zigbee2mqtt's list, or typed by its zigbee2mqtt name or its address (0x and 16 characters).</Label>
+            </Field>
+        </ConfigUI>
     </Event>
     <Event id="deviceLeft">
         <Name>Zigbee Device Left the Network</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+                <CallbackMethod>dialog_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="device" type="menu" defaultValue="any">
+                <Label>Device:</Label>
+                <List class="self" method="list_event_devices" dynamicReload="true"/>
+            </Field>
+            <Field id="deviceText" type="textfield" defaultValue="" visibleBindingId="device" visibleBindingValue="typed">
+                <Label>Name or IEEE address:</Label>
+            </Field>
+            <Field id="label_device_info" type="label" fontSize="small">
+                <Label>Runs for the device chosen, or any device. A device not in Indigo yet can be chosen from zigbee2mqtt's list, or typed by its zigbee2mqtt name or its address (0x and 16 characters).</Label>
+            </Field>
+        </ConfigUI>
     </Event>
     <Event id="deviceAnnounced">
         <Name>Zigbee Device Announced Itself</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+                <CallbackMethod>dialog_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="device" type="menu" defaultValue="any">
+                <Label>Device:</Label>
+                <List class="self" method="list_event_devices" dynamicReload="true"/>
+            </Field>
+            <Field id="deviceText" type="textfield" defaultValue="" visibleBindingId="device" visibleBindingValue="typed">
+                <Label>Name or IEEE address:</Label>
+            </Field>
+            <Field id="label_device_info" type="label" fontSize="small">
+                <Label>Runs for the device chosen, or any device. A device not in Indigo yet can be chosen from zigbee2mqtt's list, or typed by its zigbee2mqtt name or its address (0x and 16 characters).</Label>
+            </Field>
+        </ConfigUI>
     </Event>
 
     <Event id="sepInterview" isSeparator="true"/>
 
     <Event id="deviceInterviewFailed">
         <Name>Zigbee Device Interview Failed</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+                <CallbackMethod>dialog_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="device" type="menu" defaultValue="any">
+                <Label>Device:</Label>
+                <List class="self" method="list_event_devices" dynamicReload="true"/>
+            </Field>
+            <Field id="deviceText" type="textfield" defaultValue="" visibleBindingId="device" visibleBindingValue="typed">
+                <Label>Name or IEEE address:</Label>
+            </Field>
+            <Field id="label_device_info" type="label" fontSize="small">
+                <Label>Runs for the device chosen, or any device. A device not in Indigo yet can be chosen from zigbee2mqtt's list, or typed by its zigbee2mqtt name or its address (0x and 16 characters).</Label>
+            </Field>
+        </ConfigUI>
     </Event>
     <Event id="deviceInterviewSuccessful">
         <Name>Zigbee Device Interview Succeeded</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+                <CallbackMethod>dialog_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="device" type="menu" defaultValue="any">
+                <Label>Device:</Label>
+                <List class="self" method="list_event_devices" dynamicReload="true"/>
+            </Field>
+            <Field id="deviceText" type="textfield" defaultValue="" visibleBindingId="device" visibleBindingValue="typed">
+                <Label>Name or IEEE address:</Label>
+            </Field>
+            <Field id="label_device_info" type="label" fontSize="small">
+                <Label>Runs for the device chosen, or any device. A device not in Indigo yet can be chosen from zigbee2mqtt's list, or typed by its zigbee2mqtt name or its address (0x and 16 characters).</Label>
+            </Field>
+        </ConfigUI>
     </Event>
 
     <Event id="sepHealth" isSeparator="true"/>
 
     <Event id="deviceRejoined">
         <Name>Zigbee Device Rejoined (leave count rose)</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+                <CallbackMethod>dialog_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="device" type="menu" defaultValue="any">
+                <Label>Device:</Label>
+                <List class="self" method="list_event_devices" dynamicReload="true"/>
+            </Field>
+            <Field id="deviceText" type="textfield" defaultValue="" visibleBindingId="device" visibleBindingValue="typed">
+                <Label>Name or IEEE address:</Label>
+            </Field>
+            <Field id="label_device_info" type="label" fontSize="small">
+                <Label>Runs for the device chosen, or any device. A device not in Indigo yet can be chosen from zigbee2mqtt's list, or typed by its zigbee2mqtt name or its address (0x and 16 characters).</Label>
+            </Field>
+        </ConfigUI>
     </Event>
     <Event id="deviceAddressChanged">
         <Name>Zigbee Device Changed Network Address</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+                <CallbackMethod>dialog_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="device" type="menu" defaultValue="any">
+                <Label>Device:</Label>
+                <List class="self" method="list_event_devices" dynamicReload="true"/>
+            </Field>
+            <Field id="deviceText" type="textfield" defaultValue="" visibleBindingId="device" visibleBindingValue="typed">
+                <Label>Name or IEEE address:</Label>
+            </Field>
+            <Field id="label_device_info" type="label" fontSize="small">
+                <Label>Runs for the device chosen, or any device. A device not in Indigo yet can be chosen from zigbee2mqtt's list, or typed by its zigbee2mqtt name or its address (0x and 16 characters).</Label>
+            </Field>
+        </ConfigUI>
     </Event>
 
     <Event id="otaUpdateAvailable">
         <Name>Zigbee Device Firmware Update Available</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+                <CallbackMethod>dialog_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="device" type="menu" defaultValue="any">
+                <Label>Device:</Label>
+                <List class="self" method="list_event_devices" dynamicReload="true"/>
+            </Field>
+            <Field id="deviceText" type="textfield" defaultValue="" visibleBindingId="device" visibleBindingValue="typed">
+                <Label>Name or IEEE address:</Label>
+            </Field>
+            <Field id="label_device_info" type="label" fontSize="small">
+                <Label>Runs for the device chosen, or any device. A device not in Indigo yet can be chosen from zigbee2mqtt's list, or typed by its zigbee2mqtt name or its address (0x and 16 characters).</Label>
+            </Field>
+        </ConfigUI>
     </Event>
     <Event id="otaUpdateFinished">
         <Name>Zigbee Device Firmware Update Finished</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+                <CallbackMethod>dialog_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="device" type="menu" defaultValue="any">
+                <Label>Device:</Label>
+                <List class="self" method="list_event_devices" dynamicReload="true"/>
+            </Field>
+            <Field id="deviceText" type="textfield" defaultValue="" visibleBindingId="device" visibleBindingValue="typed">
+                <Label>Name or IEEE address:</Label>
+            </Field>
+            <Field id="label_device_info" type="label" fontSize="small">
+                <Label>Runs for the device chosen, or any device. A device not in Indigo yet can be chosen from zigbee2mqtt's list, or typed by its zigbee2mqtt name or its address (0x and 16 characters).</Label>
+            </Field>
+        </ConfigUI>
     </Event>
     <Event id="otaUpdateFailed">
         <Name>Zigbee Device Firmware Update Failed</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+                <CallbackMethod>dialog_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="device" type="menu" defaultValue="any">
+                <Label>Device:</Label>
+                <List class="self" method="list_event_devices" dynamicReload="true"/>
+            </Field>
+            <Field id="deviceText" type="textfield" defaultValue="" visibleBindingId="device" visibleBindingValue="typed">
+                <Label>Name or IEEE address:</Label>
+            </Field>
+            <Field id="label_device_info" type="label" fontSize="small">
+                <Label>Runs for the device chosen, or any device. A device not in Indigo yet can be chosen from zigbee2mqtt's list, or typed by its zigbee2mqtt name or its address (0x and 16 characters).</Label>
+            </Field>
+        </ConfigUI>
     </Event>
 
     <Event id="sepBridge" isSeparator="true"/>
 
     <Event id="bridgeOffline">
         <Name>Zigbee2MQTT Bridge Went Offline</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
     </Event>
     <Event id="bridgeOnline">
         <Name>Zigbee2MQTT Bridge Came Online</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
     </Event>
     <Event id="bridgeRestartRequired">
         <Name>Zigbee2MQTT Bridge Needs a Restart</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
     </Event>
     <Event id="offlineCountChanged">
         <Name>Number of Offline Zigbee Devices Changed</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+            </Field>
+        </ConfigUI>
     </Event>
     <!-- v2.21.0. Fires when the number of devices with a low battery
          changes while the plugin runs, never at its start. -->

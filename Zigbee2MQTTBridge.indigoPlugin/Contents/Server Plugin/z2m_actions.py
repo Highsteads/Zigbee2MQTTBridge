@@ -669,6 +669,12 @@ class ActionsMixin:
             choice = str(valuesDict.get("bridge") or "")
             if choice in ("", "none") or (choice == "all" and typeId == "restartBridge"):
                 errors["bridge"] = "Choose a zigbee2mqtt."
+        # v2.22.0: pairing, the log level and the device commands.
+        if typeId in ("enableZigbeePairing", "disableZigbeePairing"):
+            self._validate_pairing_action(valuesDict, typeId, errors)
+        if typeId == "setLogLevel":
+            self._validate_log_level_action(valuesDict, errors)
+        self._validate_device_command_action(valuesDict, typeId, deviceId, errors)
         if typeId == "publishCustom":
             raw = (valuesDict.get("json_payload") or "").strip()
             try:

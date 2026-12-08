@@ -191,6 +191,106 @@
         </ConfigUI>
     </Action>
 
+    <!-- v2.22.0: commands a user chooses. Each is checked against
+         zigbee2mqtt's own description of the device before it is sent. -->
+    <Action id="identifyDevice"
+            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mCover,self.z2mRepeater,self.z2mButton,self.z2mLock,self.z2mThermostat"
+            uiPath="DeviceActions">
+        <Name>Identify</Name>
+        <ConfigUI>
+            <Field id="label_identify_info" type="label" fontSize="small">
+                <Label>The device shows which one it is, usually by blinking or beeping for a few seconds. Only devices that zigbee2mqtt says can do this are accepted. A battery device must be awake.</Label>
+            </Field>
+        </ConfigUI>
+        <CallbackMethod>action_identify</CallbackMethod>
+    </Action>
+
+    <Action id="startLightEffect" deviceFilter="self.z2mLight" uiPath="DeviceActions">
+        <Name>Start Light Effect</Name>
+        <ConfigUI>
+            <Field id="effect" type="menu">
+                <Label>Effect:</Label>
+                <List class="self" method="list_device_effects" dynamicReload="true"/>
+            </Field>
+            <Field id="label_effect_info" type="label" fontSize="small">
+                <Label>The effects listed are the ones zigbee2mqtt says this light has. Where it lists a stop or finish effect, choose that to end one early.</Label>
+            </Field>
+        </ConfigUI>
+        <CallbackMethod>action_start_effect</CallbackMethod>
+    </Action>
+
+    <Action id="startBrightnessMove" deviceFilter="self.z2mLight,self.z2mGroupLight" uiPath="DeviceActions">
+        <Name>Start Brightening or Dimming</Name>
+        <ConfigUI>
+            <Field id="direction" type="menu" defaultValue="up">
+                <Label>Direction:</Label>
+                <List>
+                    <Option value="up">Brighter</Option>
+                    <Option value="down">Dimmer</Option>
+                </List>
+            </Field>
+            <Field id="rate" type="textfield" defaultValue="40">
+                <Label>Speed (1 to 255 a second):</Label>
+            </Field>
+            <Field id="turnOn" type="checkbox" defaultValue="false">
+                <Label>Turn on from off:</Label>
+            </Field>
+            <Field id="safetySeconds" type="textfield" defaultValue="10">
+                <Label>Stop by itself after (seconds):</Label>
+            </Field>
+            <Field id="label_move_info" type="label" fontSize="small">
+                <Label>The light keeps changing until Stop Brightening or Dimming, or any other command to it from Indigo. If neither comes within the time above, the plugin stops it, in case the stop was lost. Full brightness is 255, so 40 takes about six seconds from dim to full.</Label>
+            </Field>
+        </ConfigUI>
+        <CallbackMethod>action_start_brightness_move</CallbackMethod>
+    </Action>
+
+    <Action id="stopBrightnessMove" deviceFilter="self.z2mLight,self.z2mGroupLight" uiPath="DeviceActions">
+        <Name>Stop Brightening or Dimming</Name>
+        <CallbackMethod>action_stop_brightness_move</CallbackMethod>
+    </Action>
+
+    <Action id="startColorTempMove" deviceFilter="self.z2mLight,self.z2mGroupLight" uiPath="DeviceActions">
+        <Name>Start Warmer or Cooler</Name>
+        <ConfigUI>
+            <Field id="direction" type="menu" defaultValue="warmer">
+                <Label>Direction:</Label>
+                <List>
+                    <Option value="warmer">Warmer</Option>
+                    <Option value="cooler">Cooler</Option>
+                </List>
+            </Field>
+            <Field id="rate" type="textfield" defaultValue="40">
+                <Label>Speed (1 to 500 mireds a second):</Label>
+            </Field>
+            <Field id="safetySeconds" type="textfield" defaultValue="10">
+                <Label>Stop by itself after (seconds):</Label>
+            </Field>
+            <Field id="label_move_info" type="label" fontSize="small">
+                <Label>The white keeps changing until Stop Warmer or Cooler, or any other command to the light from Indigo. If neither comes within the time above, the plugin stops it, in case the stop was lost.</Label>
+            </Field>
+        </ConfigUI>
+        <CallbackMethod>action_start_color_temp_move</CallbackMethod>
+    </Action>
+
+    <Action id="stopColorTempMove" deviceFilter="self.z2mLight,self.z2mGroupLight" uiPath="DeviceActions">
+        <Name>Stop Warmer or Cooler</Name>
+        <CallbackMethod>action_stop_color_temp_move</CallbackMethod>
+    </Action>
+
+    <Action id="setCoverTilt" deviceFilter="self.z2mCover" uiPath="DeviceActions">
+        <Name>Set Cover Tilt</Name>
+        <ConfigUI>
+            <Field id="tilt" type="textfield" defaultValue="50">
+                <Label>Tilt (0-100):</Label>
+            </Field>
+            <Field id="label_tilt_info" type="label" fontSize="small">
+                <Label>Only covers that zigbee2mqtt says can tilt are accepted.</Label>
+            </Field>
+        </ConfigUI>
+        <CallbackMethod>action_set_cover_tilt</CallbackMethod>
+    </Action>
+
     <Action id="sepBridgeTools"/>
 
     <Action id="backupBridge">
@@ -244,6 +344,75 @@
             </Field>
         </ConfigUI>
         <CallbackMethod>action_restart_bridge</CallbackMethod>
+    </Action>
+
+    <!-- v2.22.0, finding 144: pairing from a trigger, schedule or control
+         page, on one zigbee2mqtt or every one. -->
+    <Action id="enableZigbeePairing">
+        <Name>Enable Zigbee Pairing</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+                <CallbackMethod>dialog_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="via" type="menu" defaultValue="coordinator">
+                <Label>Through:</Label>
+                <List class="self" method="list_pairing_routers" dynamicReload="true"/>
+            </Field>
+            <Field id="seconds" type="textfield" defaultValue="254">
+                <Label>For (1 to 254 seconds):</Label>
+            </Field>
+            <Field id="label_pairing_info" type="label" fontSize="small">
+                <Label>Opens the network to new devices for the time given, once. Pair through a router near the new device when it is far from the coordinator. Routers are listed once one zigbee2mqtt is chosen.</Label>
+            </Field>
+        </ConfigUI>
+        <CallbackMethod>action_enable_pairing</CallbackMethod>
+    </Action>
+
+    <Action id="disableZigbeePairing">
+        <Name>Disable Zigbee Pairing</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+            </Field>
+            <Field id="label_pairing_info" type="label" fontSize="small">
+                <Label>Closes the whole network to new devices at once.</Label>
+            </Field>
+        </ConfigUI>
+        <CallbackMethod>action_disable_pairing</CallbackMethod>
+    </Action>
+
+    <Action id="setLogLevel">
+        <Name>Set zigbee2mqtt Log Level</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+            </Field>
+            <Field id="level" type="menu" defaultValue="debug">
+                <Label>Log level:</Label>
+                <List>
+                    <Option value="error">Error</Option>
+                    <Option value="warning">Warning</Option>
+                    <Option value="info">Info</Option>
+                    <Option value="debug">Debug</Option>
+                </List>
+            </Field>
+            <Field id="putBack" type="menu" defaultValue="15">
+                <Label>Put it back:</Label>
+                <List>
+                    <Option value="15">After 15 minutes</Option>
+                    <Option value="60">After an hour</Option>
+                    <Option value="never">Never</Option>
+                </List>
+            </Field>
+            <Field id="label_level_info" type="label" fontSize="small">
+                <Label>zigbee2mqtt keeps the level in its own settings. The plugin puts back the level it found, once, after the time chosen, even across a restart, unless someone has changed it since. Debug fills a small hub's log fast.</Label>
+            </Field>
+        </ConfigUI>
+        <CallbackMethod>action_set_log_level</CallbackMethod>
     </Action>
 
 </Actions>
