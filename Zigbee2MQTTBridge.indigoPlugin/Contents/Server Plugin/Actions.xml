@@ -82,6 +82,55 @@
          back with the deviceFilter without a word. The deviceFilter alone
          gives the device list; uiPath only says where the action is filed,
          so it now sits under the plugin's own name. -->
+    <!-- v2.23.0: any feature the device says it can be told, chosen from a
+         list, with a value checked against zigbee2mqtt's definition. The
+         hidden featureKind is never empty: a visibility test is a "contains",
+         and every string contains the empty one. -->
+    <Action id="setDeviceFeature"
+            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mRepeater,self.z2mCover,self.z2mButton,self.z2mLock,self.z2mThermostat"
+            uiPath="DeviceActions">
+        <Name>Set Device Feature</Name>
+        <ConfigUI>
+            <Field id="feature" type="menu" defaultValue="none">
+                <Label>Feature:</Label>
+                <List class="self" method="list_settable_features" dynamicReload="true"/>
+                <CallbackMethod>set_feature_chosen</CallbackMethod>
+            </Field>
+            <Field id="featureKind" type="textfield" defaultValue="none" hidden="true">
+                <Label>Kind:</Label>
+            </Field>
+            <Field id="featureHeld" type="textfield" defaultValue="no" hidden="true">
+                <Label>Held:</Label>
+            </Field>
+            <Field id="enumValue" type="menu" defaultValue="none" visibleBindingId="featureKind" visibleBindingValue="enum" alwaysUseInDialogHeightCalc="true">
+                <Label>Value:</Label>
+                <List class="self" method="list_feature_values" dynamicReload="true"/>
+            </Field>
+            <Field id="binaryValue" type="checkbox" defaultValue="false" visibleBindingId="featureKind" visibleBindingValue="binary">
+                <Label>On:</Label>
+                <Description>Tick for on, untick for off</Description>
+            </Field>
+            <Field id="numberValue" type="textfield" defaultValue="" visibleBindingId="featureKind" visibleBindingValue="number">
+                <Label>Number:</Label>
+            </Field>
+            <Field id="textValue" type="textfield" defaultValue="" visibleBindingId="featureKind" visibleBindingValue="text">
+                <Label>Text:</Label>
+            </Field>
+            <Field id="featureTakes" type="textfield" defaultValue="" readonly="YES" visibleBindingId="featureKind" visibleBindingValue="number, text">
+                <Label>It takes:</Label>
+            </Field>
+            <Field id="featureHeldNote" type="textfield" defaultValue="" readonly="YES" visibleBindingId="featureHeld" visibleBindingValue="yes">
+                <Label>Held:</Label>
+            </Field>
+            <Field id="label_feature_info" type="label" fontSize="small">
+                <Label>The list is what zigbee2mqtt says this device can be told. A number may also be one of the names the list gives after "or", such as previous. Commands are sent once and nothing is reported back, so take care with one that restarts or resets a device, above all in a schedule.</Label>
+            </Field>
+            <Field id="label_feature_held_info" type="label" fontSize="small">
+                <Label>A feature marked "held" is kept at a value by this device's own Device Settings. A change made here is put back at the device's next report. To change the value kept, open the device's own settings (Edit Device Settings) and use its Device Settings section. A value kept by a script of your own, or by a lock on the device itself, is put back in the same way, and this list cannot show those. A battery device must be awake to take a change. The value is sent once and never repeated.</Label>
+            </Field>
+        </ConfigUI>
+        <CallbackMethod>action_set_device_feature</CallbackMethod>
+    </Action>
     <Action id="updateFirmware"
             deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mCover,self.z2mRepeater,self.z2mButton,self.z2mLock,self.z2mThermostat">
         <Name>Update Device Firmware</Name>
@@ -101,9 +150,16 @@
         </ConfigUI>
     </Action>
 
-    <!-- v2.13.0 -->
+    <!-- v2.13.0. v2.23.0: the three Stop actions have a window with a note
+         and nothing to set, so that Indigo never reads a step made from one
+         as not completely configured. -->
     <Action id="stopCover" deviceFilter="self.z2mCover" uiPath="DeviceActions">
         <Name>Stop Blind</Name>
+        <ConfigUI>
+            <Field id="label_stop_info" type="label" fontSize="small">
+                <Label>Stops the blind where it is. There is nothing to set.</Label>
+            </Field>
+        </ConfigUI>
         <CallbackMethod>action_stop_cover</CallbackMethod>
     </Action>
 
@@ -239,7 +295,7 @@
                 <Label>Stop by itself after (seconds):</Label>
             </Field>
             <Field id="label_move_info" type="label" fontSize="small">
-                <Label>The light keeps changing until Stop Brightening or Dimming, or any other command to it from Indigo. If neither comes within the time above, the plugin stops it, in case the stop was lost. Full brightness is 255, so 40 takes about six seconds from dim to full.</Label>
+                <Label>The light keeps changing until Stop Brightening or Dimming. If no stop comes within the time above, the plugin sends one, in case the stop was lost. Any other command to the light from Indigo cancels that safety stop and does not stop the light, so end with the Stop action. Full brightness is 255, so 40 takes about six seconds from dim to full.</Label>
             </Field>
         </ConfigUI>
         <CallbackMethod>action_start_brightness_move</CallbackMethod>
@@ -247,6 +303,11 @@
 
     <Action id="stopBrightnessMove" deviceFilter="self.z2mLight,self.z2mGroupLight" uiPath="DeviceActions">
         <Name>Stop Brightening or Dimming</Name>
+        <ConfigUI>
+            <Field id="label_stop_info" type="label" fontSize="small">
+                <Label>Stops a light that Start Brightening or Dimming set changing, and leaves it at the brightness it has reached. There is nothing to set.</Label>
+            </Field>
+        </ConfigUI>
         <CallbackMethod>action_stop_brightness_move</CallbackMethod>
     </Action>
 
@@ -267,7 +328,7 @@
                 <Label>Stop by itself after (seconds):</Label>
             </Field>
             <Field id="label_move_info" type="label" fontSize="small">
-                <Label>The white keeps changing until Stop Warmer or Cooler, or any other command to the light from Indigo. If neither comes within the time above, the plugin stops it, in case the stop was lost.</Label>
+                <Label>The white keeps changing until Stop Warmer or Cooler. If no stop comes within the time above, the plugin sends one, in case the stop was lost. Any other command to the light from Indigo cancels that safety stop and does not stop the light, so end with the Stop action.</Label>
             </Field>
         </ConfigUI>
         <CallbackMethod>action_start_color_temp_move</CallbackMethod>
@@ -275,6 +336,11 @@
 
     <Action id="stopColorTempMove" deviceFilter="self.z2mLight,self.z2mGroupLight" uiPath="DeviceActions">
         <Name>Stop Warmer or Cooler</Name>
+        <ConfigUI>
+            <Field id="label_stop_info" type="label" fontSize="small">
+                <Label>Stops a light that Start Warmer or Cooler set changing, and leaves its white where it has reached. There is nothing to set.</Label>
+            </Field>
+        </ConfigUI>
         <CallbackMethod>action_stop_color_temp_move</CallbackMethod>
     </Action>
 

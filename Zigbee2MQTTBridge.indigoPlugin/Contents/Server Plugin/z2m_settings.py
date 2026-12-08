@@ -740,8 +740,13 @@ class SettingsMixin:
                 f"one of the device's controls, so the plugin no longer puts it "
                 f"back. Saving the device's dialog removes it.", level="WARNING")
 
-    def _publish_settings(self, dev, values, reason=""):
-        """Publish a settings payload to the device's /set topic."""
+    def _publish_settings(self, dev, values, reason="", asked=False):
+        """Publish a settings payload to the device's /set topic. `asked` is
+        True when a person has just saved it in the device's dialog: only
+        then is it remembered as a command, so that zigbee2mqtt saying the
+        device did not take it is passed on (v2.23.0). A setting put back by
+        the drift check is never remembered: a battery device that has gone
+        back to sleep refuses those as a matter of course (design point 28)."""
         if not values:
             return False
         fname = (dev.ownerProps.get("friendly_name") or "").strip()
@@ -750,6 +755,8 @@ class SettingsMixin:
         prefix = self._device_prefix(dev)
         topic = f"{prefix}/{fname}/set"
         if self._publish(topic, values):
+            if asked:
+                self._remember_command(topic, values, dev)
             detail = f" ({reason})" if reason else ""
             log(f"{dev.name}: applied {json.dumps(values, sort_keys=True)}{detail}")
             return True
@@ -1036,7 +1043,8 @@ class SettingsMixin:
                 to_send[prop] = want
             if to_send:
                 self._publish_settings(dev, self._nest(specs, to_send),
-                                       reason="saved from the device dialog")
+                                       reason="saved from the device dialog",
+                                       asked=True)
         except Exception as e:
             self.exception_handler(e, log_failing_statement=True,
                                    context=f"applying settings for '{dev.name}'")

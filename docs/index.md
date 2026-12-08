@@ -25,6 +25,8 @@ The plugin connects to the broker, reads every message zigbee2mqtt sends, and ke
 - **Brings in every reading** — temperature, humidity, motion, doors and windows, water leaks, smoke, power and energy, battery level, and anything else a device reports.
 - **Fills in Indigo's own battery and energy readings,** and turns a device red in Indigo when zigbee2mqtt says it has gone offline.
 - **Counts the devices with a low battery** on each coordinator device, names them, and runs a trigger when the count goes up or down.
+- **Sets anything a device can be told.** The Set Device Feature action lists what each device takes — a plug's power-on behaviour, a sensor's sensitivity — and checks the value before it is sent, so there is no JSON to type.
+- **Says when a device did not take a command.** The device shows what was sent and why it was not taken, a trigger runs, and a setting puts it in the Event Log as well.
 - **Keeps settings on the device where you put them.** Some sensors forget their settings after a battery change, and the plugin notices and puts them back.
 - **Turns zigbee2mqtt groups into devices,** so a group of lights switches together with one message, and stores and recalls Zigbee scenes in the lights themselves.
 - **Gives a sensor's extra readings their own devices** — a presence sensor that also measures temperature can have its temperature as a proper Indigo temperature sensor.

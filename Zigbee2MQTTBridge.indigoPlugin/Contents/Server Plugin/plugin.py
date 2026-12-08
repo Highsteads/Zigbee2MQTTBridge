@@ -5,9 +5,9 @@
 #              Auto-discovers all device types (lights, relays, sensors, covers) from
 #              the zigbee2mqtt bridge and creates matching Indigo devices in a
 #              "Zigbee2MQTT" device folder via Plugins > Discover & Create Devices.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11, 2.20.12, 2.20.13, 2.21.0, 2.22.0); Claude Fable 5.2 (2.20.3)
-# Date:        08-12-2026 00:29
-# Version:     2.22.0
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11, 2.20.12, 2.20.13, 2.21.0, 2.22.0, 2.23.0); Claude Fable 5.2 (2.20.3)
+# Date:        08-12-2026 01:16
+# Version:     2.23.0
 #
 # Release history: docs/changelog.md in the repository.
 
@@ -137,6 +137,7 @@ from z2m_bridge import BridgeMixin
 from z2m_bridge_commands import BridgeCommandsMixin
 from z2m_bridge_settings import BridgeSettingsMixin
 from z2m_bridge_tools import BridgeToolsMixin
+from z2m_command_problems import CommandProblemsMixin, PROBLEM_STATES
 from z2m_creation import CreationChoicesMixin
 from z2m_debug_devices import DebugDevicesMixin
 from z2m_definition_watch import DefinitionWatchMixin
@@ -153,6 +154,7 @@ from z2m_mqtt import MqttMixin
 from z2m_native import NativeAttributesMixin
 from z2m_ota import OtaMixin
 from z2m_secondary import SecondaryDevicesMixin, is_secondary
+from z2m_set_feature import SetFeatureMixin
 from z2m_settings import SettingsMixin
 from z2m_state_processing import StateProcessingMixin
 
@@ -171,7 +173,10 @@ LOGGING_PREFS = frozenset({"showDebugInfo", "logActivityToEventLog",
 # only these, or the logging ones, keeps MQTT connected too.
 QUIET_SAVE_PREFS = LOGGING_PREFS | frozenset({
     "autoCreateDevices", "newDeviceFolderName", "neverCreateDevices",
-    "lowBatteryPercent"})
+    "lowBatteryPercent",
+    # v2.23.0: where a command a device did not take is said, and whether
+    # zigbee2mqtt's other warnings are kept. Both are read at each use.
+    "showCommandProblemsInEventLog", "logZigbee2mqttProblems"})
 
 
 def _config_defaults(folder=None):
@@ -257,6 +262,7 @@ class Plugin(
     BridgeCommandsMixin,
     BridgeSettingsMixin,
     BridgeToolsMixin,
+    CommandProblemsMixin,
     CreationChoicesMixin,
     DebugDevicesMixin,
     DefinitionWatchMixin,
@@ -274,6 +280,7 @@ class Plugin(
     OtaMixin,
     ScenesMixin,
     SecondaryDevicesMixin,
+    SetFeatureMixin,
     SettingsMixin,
     StateProcessingMixin,
     indigo.PluginBase,
@@ -554,6 +561,8 @@ class Plugin(
         self._init_creation_choices()
         # v2.22.0: the safety stops of moves a user started (hold to dim).
         self._init_device_commands()
+        # v2.23.0: commands sent, and the ones zigbee2mqtt says were not taken.
+        self._init_command_problems()
 
         # Startup banner moved to showPluginInfo on demand (revised 25-May-2026 per Jay).
 
@@ -689,6 +698,11 @@ class Plugin(
             self._check_log_level_put_back()
         except Exception as e:
             log(f"log level put back check error: {e}", level="ERROR")
+        # v2.23.0: say the commands devices did not take, a burst as one line.
+        try:
+            self._check_command_problems()
+        except Exception as e:
+            log(f"command problem check error: {e}", level="ERROR")
 
     # NB: no stopConcurrentThread override — the base implementation sets
     # stopThread AND writes the wake pipe so self.sleep() returns instantly.
@@ -808,6 +822,9 @@ class Plugin(
                 f"history keeps a row per message", level="WARNING")
 
     def deviceStartComm(self, dev):
+        # Debug Devices works out a debugged device's topics again when it
+        # restarts: its zigbee2mqtt name or bridge may be what changed.
+        self._debug_device_restarted(dev)
         # Coordinator devices have no friendly_name — they're indexed by mqtt_prefix
         if dev.deviceTypeId == "z2mCoordinator":
             prefix = dev.pluginProps.get("mqtt_prefix", "").strip()
@@ -918,6 +935,9 @@ class Plugin(
         # v2.1.0 added the per-device network-health counters — register them
         # before bridge/health arrives, or every write is refused server-side.
         dev = self._refresh_state_list_if_missing(dev, self._V210_HEALTH_STATES)
+        # v2.23.0 added the two command problem states to every device. Said
+        # in the plugin's own log: it is every device at once, and routine.
+        dev = self._refresh_state_list_if_missing(dev, PROBLEM_STATES, quiet=True)
 
         # Ensure all custom states exist — guards against states added to Devices.xml
         # after a device was originally created (avoids "state key not defined" errors)

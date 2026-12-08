@@ -393,6 +393,9 @@ class GroupsMixin:
             self._apply_light_capabilities(dev)
         # v2.15.0 added "scenes" — register it on group devices made by 2.14.0.
         dev = self._refresh_state_list_if_missing(dev, ("scenes",))
+        # v2.23.0: a group can fail to take a command too.
+        dev = self._refresh_state_list_if_missing(
+            dev, ("lastCommandProblem", "lastCommandProblemTime"), quiet=True)
         self._ensure_device_states(dev)
         self._keep_churn_out_of_sql_logger(dev)
         self._seed_group_state(dev)

@@ -168,3 +168,22 @@ def test_nothing_is_sent_by_itself(plugin, devices, monkeypatch):
         plugin._drain_queue()
     plugin._process_message(f"{HOUSE}/Study Bulb", {"state": "ON", "brightness": 10})
     assert out == []
+
+
+@pytest.mark.parametrize("raw", ["inf", "-inf", "1e999", "nan"])
+def test_a_tilt_too_large_to_be_a_number_is_refused_not_raised(plugin, devices, monkeypatch,
+                                                               logs, raw):
+    """float() takes "inf" and int() raises OverflowError on it (2.23.0)."""
+    out = _published(plugin, monkeypatch)
+    plugin.action_set_cover_tilt(FakeAction(props={"tilt": raw}), dev=devices["Study Blind"])
+    assert out == [] and len(logs.at("ERROR")) == 1
+    ok, _v, errors = plugin.validateActionConfigUi(indigo.Dict({"tilt": raw}), "setCoverTilt", 7403)
+    assert not ok and set(errors.keys()) == {"tilt"}
+
+
+def test_identify_is_refused_in_the_dialogs_own_alert(plugin, devices):
+    """An error keyed on a label field shows nothing, so the reason goes in
+    the alert sheet Indigo drops down for "showAlertText" (2.23.0)."""
+    ok, _v, errors = plugin.validateActionConfigUi(indigo.Dict({}), "identifyDevice", 7402)
+    assert not ok and set(errors.keys()) == {"showAlertText"}
+    assert "no way for this device to identify itself" in errors["showAlertText"]

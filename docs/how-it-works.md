@@ -91,8 +91,16 @@ From then on, every time the device reports, the plugin compares what it says wi
 
 Leave a setting on **-- not managed --**, or blank, and the plugin leaves it alone. That is how every setting starts.
 
+## Commands that do not arrive
+
+When Indigo sends a command, the plugin hands it to the broker and zigbee2mqtt passes it to the device over the radio. If the device does not answer, because it is switched off at the wall, out of range or asleep, zigbee2mqtt says so in its own log and tells nobody else. The plugin listens to that log, and when a line names a device and a command the plugin sent in the last minute and a half, it writes what happened onto the device's **Last Command Problem**, runs the **Zigbee Command Not Answered** trigger and notes it in its own log file.
+
+It is a warning in the Event Log only if you ask for that, with **Show Command Problems in the Event Log** in the plugin's settings. Then each problem is one warning, and it is not repeated while the problem stands, which is until the device next reports. Devices that fail together are one line. A device that zigbee2mqtt already calls offline never warns, since you have been told about that once.
+
+The plugin only acts on lines about its own commands. What zigbee2mqtt logs about a command sent from its own web page, or from another program, is left alone.
+
 ## What goes in the log
 
-The Indigo Event Log only shows things you might need to know about: devices joining or leaving the network, a device going offline or coming back, a command that could not be delivered or may not arrive, a setting put back, a firmware update, and anything that went wrong. Routine activity — each command sent, each status request, the steps of connecting to the broker — is written to the plugin's own log file instead, so the Event Log does not fill up with it. The [Settings](settings.md) page shows how to have it in the Event Log as well. Every warning and error goes to the plugin's own log file too, so that file shows a problem beside the commands that led up to it.
+The Indigo Event Log only shows things you might need to know about: devices joining or leaving the network, a device going offline or coming back, a command that could not be delivered or may not arrive, a command a device did not take if you have asked to see those, a setting put back, a firmware update, and anything that went wrong. Routine activity — each command sent, each status request, the steps of connecting to the broker — is written to the plugin's own log file instead, so the Event Log does not fill up with it. The [Settings](settings.md) page shows how to have it in the Event Log as well. Every warning and error goes to the plugin's own log file too, so that file shows a problem beside the commands that led up to it.
 
 The plugin also tells SQL Logger, if you use it, not to keep a history of **LastSeen**, **Link Quality** and **Messages / sec**, which change with every message a device sends and would otherwise fill the history with thousands of rows a day. Every reading you care about — temperatures, motion, doors, power — is kept as before.

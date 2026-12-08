@@ -222,3 +222,35 @@ def test_the_dialogs_check_the_light_and_the_fields(plugin, lights):
     assert check("startColorTempMove", 7501, warm) == (True, set())
     assert check("startColorTempMove", 7502, warm)[1] == {"direction"}
     assert check("startColorTempMove", 7501, dict(warm, direction="up"))[1] == {"direction"}
+
+
+@pytest.mark.parametrize("field", ["rate", "safetySeconds"])
+@pytest.mark.parametrize("raw", ["inf", "-inf", "1e999", "nan"])
+def test_a_number_too_large_to_be_one_is_refused_not_raised(plugin, lights, monkeypatch,
+                                                            logs, field, raw):
+    """float() takes "inf" and int() raises OverflowError on it (2.23.0)."""
+    good = {"direction": "up", "rate": "40", "turnOn": False, "safetySeconds": "10"}
+    ok, _v, errors = plugin.validateActionConfigUi(
+        indigo.Dict(dict(good, **{field: raw})), "startBrightnessMove", 7501)
+    assert not ok and set(errors.keys()) == {field}
+    out = _published(plugin, monkeypatch)
+    _start(plugin, lights["Lounge Lamp"], **dict(good, **{field: raw}))
+    assert out == [] and plugin._move_safety == {} and len(logs.at("ERROR")) == 1
+
+
+def test_the_stop_actions_have_a_window_with_nothing_to_set(plugin, lights):
+    """Indigo may read a step made from an action with no window as "not
+    completely configured", so each Stop has one that holds a note only
+    (2.23.0). It still saves with nothing in it."""
+    import os
+    import xml.etree.ElementTree as ET
+    from conftest import SERVER_DIR
+    root = ET.parse(os.path.join(SERVER_DIR, "Actions.xml")).getroot()
+    actions = {a.get("id"): a for a in root.iter("Action")}
+    for action_id in ("stopBrightnessMove", "stopColorTempMove", "stopCover"):
+        fields = actions[action_id].findall("ConfigUI/Field")
+        assert fields and {f.get("type") for f in fields} == {"label"}, action_id
+        assert actions[action_id].find("CallbackMethod") is not None
+    for action_id in ("stopBrightnessMove", "stopColorTempMove"):
+        ok, _v, errors = plugin.validateActionConfigUi(indigo.Dict({}), action_id, 7501)
+        assert ok and not errors

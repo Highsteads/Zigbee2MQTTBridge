@@ -79,7 +79,8 @@ Choose **Plugins → Zigbee2MQTT Bridge → Set Up a Device Again...**. It asks 
 ## A light or plug does not respond
 
 - Look in the Event Log for a line saying the command was **not delivered**. If there is one, the plugin could not reach the broker — see the sections above.
-- If there is no such line, the command reached zigbee2mqtt. Check whether the device responds from zigbee2mqtt's own web page. If it does not, the trouble is between zigbee2mqtt and the device, often power or range.
+- If there is no such line, the command reached zigbee2mqtt. Look at the device's **Last Command Problem**. If zigbee2mqtt said the device did not take the command, it says what was sent and why, such as the device not answering in time. To see these in the Event Log as they happen, tick **Show Command Problems in the Event Log** in the plugin's **Configure** window.
+- Check whether the device responds from zigbee2mqtt's own web page. If it does not, the trouble is between zigbee2mqtt and the device, often power or range.
 - The plugin's own log file records every command it sent. The [Settings](settings.md) page says where it is.
 - To watch one device closely, choose **Plugins → Zigbee2MQTT Bridge → Debug Devices...**, tick it and try again. Every message from it and every command to it then goes to the plugin's own log file, for the time you chose.
 
@@ -110,6 +111,10 @@ A **Device State Changed** trigger on **Button Action** runs when the kind of pr
 ## A setting sent to a battery device does not take
 
 Battery devices only listen while they are awake. Press the device's button or set off its sensor, then send the setting again. If you set it in the device's **Device Settings** section instead, the plugin sends it again by itself when the device reports something different, at most once every half hour. After three tries it says so, and from then on sends it only once a day: one send and one warning a day for the device, however many of its settings will not take. If it has come to that, check the device in zigbee2mqtt, then save the device's window to let it try again at once.
+
+## Several devices stopped taking commands at the same moment
+
+With **Show Command Problems in the Event Log** ticked, the Event Log says so in one line, with how many devices and some of their names. Devices that fail together usually share a router that has lost power or gone out of reach: a plug pulled out, or a light switched off at the wall. **Plugins → Zigbee2MQTT Bridge → Check for Missing Routers...** names a router that has stopped answering, and **Report Network Map...** shows which devices talk through which router.
 
 ## The log says "MQTT silent"
 

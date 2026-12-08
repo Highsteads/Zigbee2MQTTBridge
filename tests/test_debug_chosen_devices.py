@@ -185,6 +185,128 @@ def test_a_device_chosen_then_deleted_is_dropped_quietly(plugin, two):
 
 
 def test_with_nothing_chosen_a_message_costs_no_lookup(plugin, two, monkeypatch):
-    monkeypatch.setattr(plugin, "_debug_routes",
-                        lambda: (_ for _ in ()).throw(AssertionError("looked up")))
+    """Counted after the drain: the run loop logs and carries on past an
+    exception, so a lookup that raised could never fail this test (F1 audit,
+    item 4)."""
+    calls = []
+    real_for = plugin._debug_device_for
+    real_build = plugin._build_debug_routes
+    monkeypatch.setattr(plugin, "_debug_device_for",
+                        lambda *a, **k: calls.append("for") or real_for(*a, **k))
+    monkeypatch.setattr(plugin, "_build_debug_routes",
+                        lambda: calls.append("build") or real_build())
+    plugin.mqtt_connected = True
+    plugin.mqtt_client = _Client()
     _receive(plugin, f"{HOUSE}/Hall Lamp", {"state": "ON"})
+    plugin._publish(f"{HOUSE}/Hall Lamp/set", {"state": "ON"})
+    assert calls == []
+    _choose(plugin, [two[0].id])
+    _receive(plugin, f"{HOUSE}/Hall Lamp", {"state": "ON"})
+    assert calls.count("for") == 1          # and the count can be seen to move
+
+
+def test_the_routes_are_worked_out_at_the_menu_not_for_each_message(plugin, two,
+                                                                    monkeypatch):
+    """F1 audit, item 1: fifty messages for a device not chosen used to cost
+    fifty look-ups of every debugged device."""
+    lamp, door = two
+    _choose(plugin, [lamp.id])
+    looked = []
+    real = indigo.devices.__class__.__getitem__
+
+    def counting(self, key):
+        looked.append(key)
+        return real(self, key)
+
+    monkeypatch.setattr(indigo.devices.__class__, "__getitem__", counting)
+    for _ in range(50):
+        plugin._debug_note_received(f"{HOUSE}/Back Door", {"contact": True})
+        plugin._debug_note_sent(f"{HOUSE}/Back Door/set", {"x": 1}, True)
+    assert looked == []
+    plugin._debug_note_received(f"{HOUSE}/Hall Lamp", {"state": "ON"})
+    assert looked == [lamp.id]              # one, for the line that was written
+
+
+def test_a_debugged_device_that_restarts_has_its_topics_worked_out_again(plugin, two):
+    lamp, _door = two
+    _choose(plugin, [lamp.id])
+    lamp.pluginProps["friendly_name"] = "Landing Lamp"
+    plugin._debug_device_restarted(lamp)
+    plugin.logger.records.clear()
+    _receive(plugin, f"{HOUSE}/Hall Lamp", {"state": "ON"})
+    _receive(plugin, f"{HOUSE}/Landing Lamp", {"state": "ON"})
+    assert len(_debug_lines(plugin)) == 1 and "Landing Lamp" in _debug_lines(plugin)[0]
+
+
+def test_device_start_works_the_topics_out_again(plugin, two, monkeypatch):
+    lamp, door = two
+    _choose(plugin, [lamp.id])
+    built = []
+    monkeypatch.setattr(plugin, "_build_debug_routes", lambda: built.append(1))
+    plugin._debug_device_restarted(door)        # not debugged: nothing to do
+    assert built == []
+    plugin.deviceStartComm(lamp)
+    assert built == [1]
+
+
+def test_messages_queued_past_the_time_limit_are_not_logged(plugin, two, monkeypatch):
+    """F1 audit, item 1: the limit was checked only after a drain, so twenty
+    queued messages handled after it were all logged before 'ended'."""
+    lamp, _door = two
+    _choose(plugin, [lamp.id], minutes="1")
+    plugin.logger.records.clear()
+    for _ in range(20):
+        plugin.msg_queue.put((f"{HOUSE}/Hall Lamp", {"state": "ON"}, False))
+    late = time.time() + 61
+    monkeypatch.setattr(time, "time", lambda: late)
+    plugin._drain_queue()
+    assert _debug_lines(plugin) == ["Debug 'Hall Lamp': ended, its time limit passed."]
+    assert plugin._debug_devices == {} and plugin._debug_route_list == ()
+
+
+def test_a_command_sent_past_the_time_limit_is_not_logged(plugin, two):
+    lamp, _door = two
+    _choose(plugin, [lamp.id], minutes="1")
+    plugin.logger.records.clear()
+    assert plugin._debug_device_for(f"{HOUSE}/Hall Lamp/set", {"state": "ON"},
+                                    now=time.time() + 61) is None
+    assert plugin._debug_device_for(f"{HOUSE}/Hall Lamp/set", {"state": "ON"}) is lamp
+
+
+def test_the_longest_name_wins_whichever_was_chosen_first(plugin, make_device):
+    short = make_device(8411, "Lamp", "z2mLight",
+                        pluginProps={"friendly_name": "Lamp", "mqtt_prefix": HOUSE})
+    longer = make_device(8412, "Lamp Left", "z2mLight",
+                         pluginProps={"friendly_name": "Lamp/Left", "mqtt_prefix": HOUSE})
+    _choose(plugin, [short.id, longer.id])
+    assert plugin._debug_device_for(f"{HOUSE}/Lamp/Left") is longer
+    assert plugin._debug_device_for(f"{HOUSE}/Lamp/Left/set") is longer
+    assert plugin._debug_device_for(f"{HOUSE}/Lamp") is short
+    assert [route[1] for route in plugin._debug_route_list] == ["Lamp/Left", "Lamp"]
+
+
+def test_the_end_is_said_before_a_later_message_is_noted(plugin, two):
+    """A message that arrives after one device's time is up, and before the
+    run loop has looked, says 'ended' first and then notes the message of the
+    device still being watched."""
+    lamp, door = two
+    _choose(plugin, [lamp.id], minutes="15")
+    plugin._debug_devices[door.id] = time.time() + 3600
+    plugin._debug_devices[lamp.id] = time.time() - 1
+    plugin._build_debug_routes()
+    plugin.logger.records.clear()
+    plugin._debug_note_received(f"{HOUSE}/Back Door", {"contact": False})
+    lines = _debug_lines(plugin)
+    assert len(lines) == 2
+    assert lines[0] == "Debug 'Hall Lamp': ended, its time limit passed."
+    assert lines[1].startswith("Debug 'Back Door': received")
+    assert list(plugin._debug_devices) == [door.id]
+
+
+def test_a_watched_device_deleted_from_indigo_is_dropped_at_its_next_message(plugin, two):
+    lamp, door = two
+    _choose(plugin, [lamp.id, door.id])
+    del indigo.devices._by_id[lamp.id]
+    _receive(plugin, f"{HOUSE}/Hall Lamp", {"state": "ON"})
+    assert list(plugin._debug_devices) == [door.id]
+    assert [route[3] for route in plugin._debug_route_list] == [door.id]

@@ -226,6 +226,10 @@ class BridgeMixin:
                     self._process_bridge_health(payload, effective_prefix)
                 elif bt == "event":
                     self._process_bridge_event(payload, effective_prefix)
+                elif bt == "logging":
+                    # zigbee2mqtt's own log (v2.23.0): a command a device
+                    # did not take is said here and nowhere else.
+                    self._process_bridge_logging(payload, effective_prefix)
                 elif bt == "response" and len(parts) >= 6 \
                         and parts[3] == "device" and parts[4] == "ota_update":
                     # The whole tail: "update/abort" must not read as "update",

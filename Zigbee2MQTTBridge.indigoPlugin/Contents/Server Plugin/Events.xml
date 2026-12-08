@@ -165,6 +165,31 @@
         </ConfigUI>
     </Event>
 
+    <!-- v2.23.0: zigbee2mqtt said a device did not take a command the plugin
+         sent for a user or an automation. Fired once for each problem, which
+         stands until the device's next report; the device's lastCommandProblem
+         state holds the words. Never fired for a device zigbee2mqtt already
+         reports offline. -->
+    <Event id="commandNotAnswered">
+        <Name>Zigbee Command Not Answered</Name>
+        <ConfigUI>
+            <Field id="bridge" type="menu" defaultValue="all">
+                <Label>zigbee2mqtt:</Label>
+                <List class="self" filter="all" method="list_bridge_prefixes" dynamicReload="true"/>
+                <CallbackMethod>dialog_choice_changed</CallbackMethod>
+            </Field>
+            <Field id="device" type="menu" defaultValue="any">
+                <Label>Device:</Label>
+                <List class="self" method="list_event_devices" dynamicReload="true"/>
+            </Field>
+            <Field id="deviceText" type="textfield" defaultValue="" visibleBindingId="device" visibleBindingValue="typed">
+                <Label>Name or IEEE address:</Label>
+            </Field>
+            <Field id="label_device_info" type="label" fontSize="small">
+                <Label>Runs when zigbee2mqtt says the device chosen, or any device, did not take a command this plugin sent: once for each problem, which lasts until the device next reports. The device's lastCommandProblem state says what was sent and why it was not taken. A device zigbee2mqtt already reports offline does not run it. For a group, type the group's zigbee2mqtt name.</Label>
+            </Field>
+        </ConfigUI>
+    </Event>
     <Event id="otaUpdateAvailable">
         <Name>Zigbee Device Firmware Update Available</Name>
         <ConfigUI>

@@ -78,14 +78,15 @@ def _whole(raw, low, high, default=None):
     text = str(raw if raw is not None else "").strip()
     if not text and default is not None:
         return default
+    # "inf" and "1e999" are numbers to float() and an OverflowError to int().
     try:
         number = float(text)
-    except ValueError:
+        whole  = int(number)
+    except (ValueError, OverflowError):
         return None
-    if number != number or number != int(number):
+    if number != whole:
         return None
-    number = int(number)
-    return number if low <= number <= high else None
+    return whole if low <= whole <= high else None
 
 
 def _writable(feature):
@@ -318,11 +319,14 @@ class DeviceCommandsMixin:
     def action_stop_color_temp_move(self, action, dev=None, callerWaitingForResult=None):
         self._stop_move(action, dev, MOVE_COLOR_TEMP, "Stop Warmer or Cooler")
 
-    def _note_command_sent(self, topic, payload):
+    def _note_command_sent(self, topic, payload, dev=None):
         """Any command from the plugin to a light cancels the safety stop of
         a move on it. A payload of one move's own keys (its start or its stop)
         touches only that move, so starting warmer does not cancel the safety
-        stop of a dim still running. Called before every device command."""
+        stop of a dim still running. Called for every device command that
+        went, which is also remembered for a while in case zigbee2mqtt says
+        the device did not take it (v2.23.0, z2m_command_problems)."""
+        self._remember_command(topic, payload, dev)
         safety = getattr(self, "_move_safety", None)
         if not safety:
             return
@@ -388,8 +392,11 @@ class DeviceCommandsMixin:
             dev = None
         if typeId == "identifyDevice":
             if self._feature_for(dev, "identify") is None:
-                errors["label_identify_info"] = ("zigbee2mqtt lists no way for this "
-                                                 "device to identify itself.")
+                # A label cannot show an error, so say it in the dialog's
+                # own alert sheet.
+                errors["showAlertText"] = ("zigbee2mqtt lists no way for this "
+                                           "device to identify itself, so this "
+                                           "action cannot be saved for it.")
         elif typeId == "startLightEffect":
             effects = self._effect_values(dev)
             if not effects:

@@ -180,8 +180,13 @@ def test_a_second_timed_level_keeps_the_first_found_level(plugin, monkeypatch):
     plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
     plugin._bridge_info_cache[HOUSE] = {"log_level": "debug"}
     plugin.menu_set_log_level({"bridge": HOUSE, "level": "warning", "putBack": "60"})
+    # The first plan stands until zigbee2mqtt takes the second level.
     plan = _plans(plugin)[HOUSE]
-    assert plan["found"] == "info" and plan["set"] == "warning"
+    assert plan["found"] == "info" and plan["set"] == "debug"
+    _answer(plugin, out[1][1])
+    plan = _plans(plugin)[HOUSE]
+    assert plan["found"] == "info" and plan["set"] == "warning" and plan["pending"] == []
+    assert plan["until"] > time.time() + 59 * 60
     assert len(out) == 2
 
 
@@ -224,3 +229,185 @@ def test_unreadable_stored_plans_are_ignored(plugin, monkeypatch):
         plugin.pluginPrefs["logLevelPutBack"] = raw
         plugin._check_log_level_put_back(now=time.time())
     assert out == []
+
+
+# ── A second level on top of a timed one (2.23.0, audit of 2.22.0) ───────────
+
+def _two_levels(plugin, out, second, back):
+    """debug for 15 minutes, taken; then a second level, not yet answered."""
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    _answer(plugin, out[0][1])
+    plugin._bridge_info_cache[HOUSE] = {"log_level": "debug"}
+    first = _plans(plugin)[HOUSE]["until"]
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": second, "putBack": back})
+    return first
+
+
+def test_a_refused_second_level_keeps_the_first_put_back(plugin, monkeypatch, logs):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    first = _two_levels(plugin, out, "warning", "60")
+    _answer(plugin, out[1][1], status="error", error="Invalid options")
+    plan = _plans(plugin)[HOUSE]
+    assert (plan["set"], plan["found"], plan["until"], plan["pending"]) == (
+        "debug", "info", first, [])
+    warning = logs.at("WARNING")[-1]
+    assert warning.startswith(f"zigbee2mqtt on '{HOUSE}' refused to log at warning: "
+                              f"Invalid options. It still logs at debug, as set before")
+    assert "still puts it back to info at about " in warning
+    plugin._check_log_level_put_back(now=first + 1)
+    assert out[-1][1]["options"] == {"advanced": {"log_level": "info"}}
+    assert len(out) == 3 and _plans(plugin) == {}
+
+
+def test_a_second_level_that_never_took_is_not_blamed_on_someone_else(plugin, monkeypatch, logs):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    first = _two_levels(plugin, out, "warning", "60")
+    plugin._check_log_level_put_back(now=first + 1)
+    assert out[-1][1]["options"] == {"advanced": {"log_level": "info"}}
+    assert len(out) == 3 and _plans(plugin) == {}
+    assert not any("someone changed it" in m for m in logs.event_messages)
+
+
+def test_a_second_level_taken_but_never_answered_goes_back_at_its_own_time(plugin, monkeypatch):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    first = _two_levels(plugin, out, "warning", "60")
+    plugin._bridge_info_cache[HOUSE] = {"log_level": "warning"}
+    plugin._check_log_level_put_back(now=first + 1)
+    plan = _plans(plugin)[HOUSE]
+    assert len(out) == 2 and plan["set"] == "warning" and plan["pending"] == []
+    plugin._check_log_level_put_back(now=plan["until"] + 1)
+    assert out[-1][1]["options"] == {"advanced": {"log_level": "info"}}
+    assert len(out) == 3 and _plans(plugin) == {}
+
+
+@pytest.mark.parametrize("second, back", [("debug", "never"), ("warning", "never"),
+                                          ("info", "60")])
+def test_never_or_the_level_found_ends_an_earlier_plan_once_taken(plugin, monkeypatch,
+                                                                    second, back):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    _two_levels(plugin, out, second, back)
+    assert _plans(plugin)[HOUSE]["set"] == "debug"       # not before it is taken
+    _answer(plugin, out[1][1])
+    assert _plans(plugin) == {}
+    plugin._bridge_info_cache[HOUSE] = {"log_level": second}
+    plugin._check_log_level_put_back(now=time.time() + 10 ** 6)
+    assert len(out) == 2
+
+
+def test_a_refused_never_keeps_the_first_put_back(plugin, monkeypatch):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    first = _two_levels(plugin, out, "warning", "never")
+    _answer(plugin, out[1][1], status="error", error="Invalid options")
+    plugin._check_log_level_put_back(now=first + 1)
+    assert out[-1][1]["options"] == {"advanced": {"log_level": "info"}}
+    assert len(out) == 3 and _plans(plugin) == {}
+
+
+def test_a_never_that_took_without_an_answer_is_left_alone(plugin, monkeypatch, logs):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    first = _two_levels(plugin, out, "warning", "never")
+    plugin._bridge_info_cache[HOUSE] = {"log_level": "warning"}
+    plugin._check_log_level_put_back(now=first + 1)
+    assert len(out) == 2 and _plans(plugin) == {}
+    assert logs.activity_has("which it was last asked to keep, so nothing was put back")
+    assert not any("someone changed it" in m for m in logs.event_messages)
+
+
+def test_a_first_level_refused_while_a_second_waits_keeps_the_second(plugin, monkeypatch):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "warning", "putBack": "60"})
+    _answer(plugin, out[0][1], status="error", error="Invalid options")
+    assert _plans(plugin)[HOUSE]["set"] == "info"         # nothing is in force yet
+    _answer(plugin, out[1][1])
+    plan = _plans(plugin)[HOUSE]
+    assert (plan["set"], plan["found"], plan["pending"]) == ("warning", "info", [])
+
+
+def test_the_run_loop_puts_it_back(plugin, monkeypatch):
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    plugin._bridge_info_cache[HOUSE] = {"log_level": "debug"}
+    plugin._drain_queue()
+    assert len(out) == 1                                  # not before its time
+    stored = _plans(plugin)
+    stored[HOUSE]["until"] = time.time() - 1
+    plugin.pluginPrefs["logLevelPutBack"] = json.dumps(stored)
+    plugin._drain_queue()
+    plugin._drain_queue()
+    assert [p["options"] for _t, p in out[1:]] == [{"advanced": {"log_level": "info"}}]
+
+
+def test_a_gone_bridges_plan_is_dropped_and_said(plugin, monkeypatch, logs):
+    out = _published(plugin, monkeypatch)
+    plugin.pluginPrefs["logLevelPutBack"] = json.dumps(
+        {"zigbee2mqtt_gone": {"found": "info", "set": "debug", "until": 0}})
+    plugin._check_log_level_put_back(now=time.time())
+    assert out == [] and _plans(plugin) == {}
+    assert "no longer configured" in logs.at("WARNING")[-1]
+
+
+def test_two_threads_cannot_undo_each_others_plans(plugin, monkeypatch):
+    """A set on one bridge whose publish lets the other bridge's put-back run
+    in the middle of it (the run loop is another thread): the plan put back
+    must not be stored again, and its level must go back only once."""
+    plugin.pluginPrefs["mqtt_garage_topic_prefix"] = SECOND
+    _live(plugin)
+    _live(plugin, prefix=SECOND)
+    out, held = [], []
+
+    def publish(topic, payload):
+        held.append(plugin._put_back_lock.locked())
+        out.append((topic, payload))
+        if topic.startswith(SECOND) and len(out) == 2:
+            plugin._check_log_level_put_back(now=time.time() + 16 * 60)
+        return True
+
+    monkeypatch.setattr(plugin, "_publish", publish)
+    plugin.menu_set_log_level({"bridge": HOUSE, "level": "debug", "putBack": "15"})
+    plugin._bridge_info_cache[HOUSE] = {"log_level": "debug"}
+    plugin.menu_set_log_level({"bridge": SECOND, "level": "debug", "putBack": "60"})
+    assert list(_plans(plugin)) == [SECOND]
+    plugin._check_log_level_put_back(now=time.time() + 17 * 60)
+    restores = [t for t, p in out if p["options"] == {"advanced": {"log_level": "info"}}]
+    assert restores == [f"{HOUSE}/bridge/request/options"]
+    assert held == [False] * len(out)                     # never across a publish
+
+
+@pytest.mark.parametrize("seconds", ["inf", "-inf", "1e999", "nan", "Infinity"])
+def test_a_number_too_large_to_be_one_is_refused_not_raised(plugin, monkeypatch, logs, seconds):
+    from z2m_bridge_commands import read_pairing_seconds
+    assert read_pairing_seconds(seconds) is None
+    import indigo
+    ok, _v, errors = plugin.validateActionConfigUi(
+        indigo.Dict({"bridge": HOUSE, "via": "coordinator", "seconds": seconds}),
+        "enableZigbeePairing", 0)
+    assert not ok and "seconds" in errors
+    out = _published(plugin, monkeypatch)
+    plugin.permit_join_enable({"bridge": HOUSE, "seconds": seconds})
+    assert out == [] and "nothing was sent" in logs.at("WARNING")[0]
+
+
+def test_a_change_to_the_plans_waits_for_the_one_in_hand(plugin, monkeypatch):
+    """The plans are read, changed and stored under one lock, so a set on a
+    menu thread waits while the run loop is in the middle of a put-back."""
+    import threading
+    out = _published(plugin, monkeypatch)
+    _live(plugin)
+    setter = threading.Thread(target=plugin.menu_set_log_level, daemon=True, args=(
+        {"bridge": HOUSE, "level": "debug", "putBack": "15"},))
+    with plugin._put_back_lock:
+        setter.start()
+        setter.join(timeout=0.3)
+        assert setter.is_alive() and _plans(plugin) == {}
+        assert len(out) == 1                              # sent, not yet stored
+    setter.join(timeout=5)
+    assert not setter.is_alive() and _plans(plugin)[HOUSE]["set"] == "debug"

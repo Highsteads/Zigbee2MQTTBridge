@@ -25,6 +25,8 @@
 # Version:     1.0
 
 import json
+import re
+import unicodedata
 
 import z2m_helpers
 from z2m_detection import _interview_unfinished
@@ -45,8 +47,20 @@ REPORT_MENU_ID = "reportDeviceDetailsMenu"
 # The list value of a device only zigbee2mqtt knows: "ieee:" and its address.
 ZIGBEE_ONLY    = "ieee:"
 # An option whose name holds one of these is left out of the report.
-SECRET_WORDS   = ("password", "passwd", "secret", "token", "key", "install",
-                  "credential", "auth")
+SECRET_WORDS   = ("password", "passwd", "passphrase", "secret", "token", "key",
+                  "install", "credential", "auth", "user_code", "usercode",
+                  "pin_code", "pincode")
+# Short ones count only as a whole word of the name ("pin", "PIN", "doorPin",
+# "wifi_pass"), so "mapping" and "bypass_time" are not taken for secrets.
+SECRET_WHOLE_WORDS = frozenset({"pin", "pass", "pwd", "psk"})
+_WORD_BREAK    = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|[^A-Za-z0-9]+")
+# zigbee2mqtt's units and labels carry these; the Event Log is kept ASCII.
+_PLAIN_TEXT    = {"\u00b0C": "degC", "\u00b0F": "degF", "\u00b0": "deg",
+                  "\u00b5": "u", "\u03bc": "u", "\u00b2": "2", "\u00b3": "3",
+                  "\u2103": "degC", "\u2109": "degF", "\u2126": "ohm",
+                  "\u03a9": "ohm", "\u2013": "-", "\u2014": "-",
+                  "\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"',
+                  "\u00d7": "x", "\u2026": "..."}
 # Longest option value shown, in characters.
 VALUE_LIMIT    = 200
 
@@ -68,8 +82,25 @@ def _text(value):
 
 
 def _is_secret(name):
-    low = str(name).lower()
-    return any(word in low for word in SECRET_WORDS)
+    text = str(name)
+    low = text.lower()
+    if any(word in low for word in SECRET_WORDS):
+        return True
+    words = {w.lower() for w in _WORD_BREAK.split(text) if w}
+    return bool(words & SECRET_WHOLE_WORDS)
+
+
+def plain_ascii(text):
+    """A report line as plain ASCII: a degree sign becomes 'deg', an accent
+    is dropped, and anything else that is not ASCII becomes '?'."""
+    text = str(text)
+    if text.isascii():
+        return text
+    for odd, plain in _PLAIN_TEXT.items():
+        text = text.replace(odd, plain)
+    text = "".join(c for c in unicodedata.normalize("NFKD", text)
+                   if not unicodedata.combining(c))
+    return text.encode("ascii", "replace").decode("ascii")
 
 
 def _without_secrets(value):
@@ -204,7 +235,8 @@ class DeviceReportMixin:
             log("Report Device Details: No device chosen, or the one chosen is no "
                 "longer known. Choose a device from the list.", level="WARNING")
             return True
-        log("\n".join(self._device_report_lines(dev, entry, prefix)))
+        log("\n".join(plain_ascii(line)
+                      for line in self._device_report_lines(dev, entry, prefix)))
         return True
 
     def _report_subject(self, chosen):
@@ -415,6 +447,14 @@ class DeviceReportMixin:
         lines = []
         for name, raw in sorted(intended.items()):
             spec = specs.get(name)
+            if _is_secret(name):
+                # A lock's code, say: that one is kept is worth saying, what
+                # it is kept at is not (F1 audit, item 2).
+                gone = "" if spec is not None else (", but zigbee2mqtt no longer "
+                                                    "offers it for this device")
+                lines.append(f"  Managed setting {name}: kept (its value is not "
+                             f"shown){gone}.")
+                continue
             if spec is None:
                 lines.append(f"  Managed setting {name}: kept at {raw}, but zigbee2mqtt "
                              f"no longer offers it for this device.")

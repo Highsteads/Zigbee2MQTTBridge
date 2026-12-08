@@ -675,6 +675,9 @@ class ActionsMixin:
         if typeId == "setLogLevel":
             self._validate_log_level_action(valuesDict, errors)
         self._validate_device_command_action(valuesDict, typeId, deviceId, errors)
+        # v2.23.0: the feature and its value, against zigbee2mqtt's definition.
+        if typeId == "setDeviceFeature":
+            self._validate_set_feature_action(valuesDict, deviceId, errors)
         if typeId == "publishCustom":
             raw = (valuesDict.get("json_payload") or "").strip()
             try:

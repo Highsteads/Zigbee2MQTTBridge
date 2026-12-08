@@ -500,8 +500,10 @@ class MqttMixin:
             result.rc = None   # a refusal left from an earlier publish is not this one's
         if self._publish(topic, payload):
             # A command that went cancels the safety stop of a move on the
-            # same light (v2.22.0, hold to dim).
-            self._note_command_sent(topic, payload)
+            # same light (v2.22.0, hold to dim), and is remembered for a
+            # minute and a half in case zigbee2mqtt says the device did not
+            # take it (v2.23.0).
+            self._note_command_sent(topic, payload, dev)
             outage = self._command_may_not_arrive(topic, dev)
             if outage is None:
                 log_activity(self, f'sent "{dev.name}" {verb}')

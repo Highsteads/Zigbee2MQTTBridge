@@ -43,6 +43,10 @@ def log(*args, **kwargs):
     return z2m_helpers.log(*args, **kwargs)
 
 
+def log_activity(*args, **kwargs):
+    return z2m_helpers.log_activity(*args, **kwargs)
+
+
 class NativeAttributesMixin:
     """See the file header above."""
 
@@ -233,11 +237,13 @@ class NativeAttributesMixin:
     _ANNOUNCE_COORDINATOR_STATES = ("lastAnnounceDevice", "lastAnnounceTime",
                                     "recentAnnounces")
 
-    def _refresh_state_list_if_missing(self, dev, required_keys):
+    def _refresh_state_list_if_missing(self, dev, required_keys, quiet=False):
         """Re-register the device's state list when a declared state is absent.
 
         Returns the device to keep using — refreshed if the list was rebuilt,
-        since the local copy is stale immediately afterwards.
+        since the local copy is stale immediately afterwards. `quiet` says the
+        routine line in the plugin's own log, for states added to every device
+        at once (v2.23.0); a refresh that fails is a WARNING either way.
         """
         missing = [k for k in required_keys if k not in dev.states]
         if not missing:
@@ -245,8 +251,12 @@ class NativeAttributesMixin:
         try:
             dev.stateListOrDisplayStateIdChanged()
             dev.refreshFromServer()
-            log(f"{dev.name}: registered {len(missing)} new state(s) added in "
-                f"this version ({', '.join(missing)})")
+            said = (f"{dev.name}: registered {len(missing)} new state(s) added in "
+                    f"this version ({', '.join(missing)})")
+            if quiet:
+                log_activity(self, said)
+            else:
+                log(said)
         except Exception as e:
             log(f"{dev.name}: could not refresh the state list for "
                 f"{', '.join(missing)}: {e}", level="WARNING")

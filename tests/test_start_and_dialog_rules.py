@@ -230,6 +230,7 @@ def _button(plugin, make_device, missing=()):
     # The health counters have their own refresh; give the device those so
     # the only refresh counted is the one for the action list.
     states.update({key: 0 for key in plugin._V210_HEALTH_STATES})
+    states.update(lastCommandProblem="", lastCommandProblemTime="")   # v2.23.0
     states["pressCount"] = 7
     dev = _device(make_device, 7130, "Fob", "z2mButton", has_battery=True)
     dev.states = states
@@ -344,3 +345,16 @@ def test_a_bridge_a_group_and_a_split_out_device_are_not_checked(plugin, type_id
     _cache(plugin)
     assert plugin.validateDeviceConfigUi(
         {"friendly_name": "No Such"}, type_id, 0)[0] is True
+
+
+def test_a_device_made_before_the_command_problem_states_gets_them_at_start(
+        plugin, make_device, monkeypatch, logs):
+    """2.23.0 adds lastCommandProblem and its time. A device made earlier has
+    its list of states read again when it starts, and the Event Log is told
+    nothing about it."""
+    dev = _button(plugin, make_device)
+    del dev.states["lastCommandProblem"], dev.states["lastCommandProblemTime"]
+    _start(plugin, dev, monkeypatch)
+    assert dev.refreshed == 1
+    assert not any("new state" in m for m in logs.event_messages)
+    assert logs.activity_has("registered 2 new state(s)")

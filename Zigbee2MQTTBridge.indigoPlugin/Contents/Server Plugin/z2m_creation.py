@@ -50,19 +50,39 @@ def never_create_patterns(raw):
     return [entry.strip() for entry in entries if entry.strip()]
 
 
-def _pattern_regex(pattern):
-    """A whole-name match where * stands for any run of characters, and
-    every other character, ? and [ included, stands for itself."""
-    return re.compile(".*".join(re.escape(part) for part in pattern.split("*")),
-                      re.IGNORECASE | re.DOTALL)
+def wildcard_match(pattern, name):
+    """True when `name` matches `pattern` whole, where * stands for any run
+    of characters and every other character, ? and [ included, stands for
+    itself. Case is ignored.
+
+    Done by finding the pieces between the stars in order, which takes time
+    in step with the length of the name. The regular expression this
+    replaces took 5.6 s on the message thread for '*a*a*a*a*a*a*a*a*a*b'
+    against forty a's (F1 audit, item 3)."""
+    name = name.lower()
+    parts = pattern.lower().split("*")
+    if len(parts) == 1:
+        return name == parts[0]
+    first, last = parts[0], parts[-1]
+    if len(name) < len(first) + len(last) \
+            or not name.startswith(first) or not name.endswith(last):
+        return False
+    at, end = len(first), len(name) - len(last)
+    for part in parts[1:-1]:
+        if not part:
+            continue              # two stars together are one
+        found = name.find(part, at, end)
+        if found < 0:
+            return False
+        at = found + len(part)
+    return True
 
 
 def never_create_match(patterns, *names):
     """The first entry that matches one of `names` whole, or None."""
     wanted = [str(n).strip() for n in names if n is not None and str(n).strip()]
     for pattern in patterns:
-        regex = _pattern_regex(pattern)
-        if any(regex.fullmatch(name) for name in wanted):
+        if any(wildcard_match(pattern, name) for name in wanted):
             return pattern
     return None
 

@@ -2,7 +2,7 @@
 
 **Bring your Zigbee lights, plugs, sensors, blinds, locks and radiator valves into Indigo, through zigbee2mqtt.**
 
-**Version:** 2.22.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
+**Version:** 2.23.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
 
 **[Read the full guide](https://highsteads.github.io/Zigbee2MQTTBridge/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -14,15 +14,17 @@ This plugin lets [Indigo](https://www.indigodomo.com) see and control the Zigbee
 
 - **Creates all your devices in one go,** picking the right kind for each and putting them in a **Zigbee2MQTT** folder (or one you name), and adds new ones by itself when you pair them. You can turn that off, or list devices it should never make.
 - **Controls lights, plugs, blinds, locks and radiator valves** with Indigo's usual controls, including colour and shade of white on bulbs that have them.
-- **Goes beyond Indigo's usual controls** — hold a button to dim or change the shade of white and let go to stop, a light's own effects such as candle or breathe, the tilt of a blind's slats, and Identify, which makes a device blink or beep so you can tell which one it is.
+- **Goes beyond Indigo's usual controls** — hold a button to dim or change the shade of white and let go to stop, a light's own effects such as candle or breathe, the tilt of a blind's slats, and Identify, which makes a device blink or beep so you can tell which one it is. *Built from the documents, not yet proven on hardware.*
+- **Sets anything a device can be told** with the Set Device Feature action, which lists what each device takes, such as a plug's power-on behaviour or a sensor's sensitivity, and checks the value before it is sent. *Built from the documents, not yet proven on hardware.*
+- **Says when a device did not take a command.** The device shows what was sent and why it was not taken, a trigger runs, and a setting puts it in the Event Log as well. *Built from zigbee2mqtt's source, not yet proven on hardware.*
 - **Brings in every reading** — temperature, humidity, motion and presence, doors and windows, water leaks, smoke, power and energy — and anything else a device reports.
 - **Fills in Indigo's own battery and energy readings,** turns a device red when zigbee2mqtt says it has gone offline, and keeps a count of devices with a low battery on the coordinator, with a trigger when it changes.
 - **Keeps settings on the device where you put them.** Some sensors forget their settings after a battery change, and the plugin notices and puts them back.
 - **Gives a sensor's extra readings their own devices,** so a presence sensor's temperature can be a proper Indigo temperature sensor.
 - **Handles firmware updates,** telling you when one is waiting and installing it only when you ask.
 - **Runs triggers** when a device joins or leaves, a button is pressed a particular way, a firmware update finishes, or zigbee2mqtt goes offline, for any device or for the one device and zigbee2mqtt you choose.
-- **Opens the network for pairing** on the zigbee2mqtt you choose, for as long as you choose, and through a router near the new device if you want, from the menu, a schedule or a control page.
-- **Looks after zigbee2mqtt itself** — backs it up to the Mac, restarts it, checks it for routers that have stopped answering, interviews a device again when its first interview failed, and turns its log up for a while and back down again by itself.
+- **Opens the network for pairing** on the zigbee2mqtt you choose, for as long as you choose, and through a router near the new device if you want, from the menu, a schedule or a control page. *Pairing through a chosen router is built from the documents, not yet proven on hardware.*
+- **Looks after zigbee2mqtt itself** — backs it up to the Mac, restarts it, checks it for routers that have stopped answering, interviews a device again when its first interview failed, and turns its log up for a while and back down again by itself. *The last two are built from the documents, not yet proven on hardware.*
 - **Helps you find out what is wrong** — a report of everything zigbee2mqtt and Indigo know about one device, a log of every message to and from the devices you choose, a check of the zigbee2mqtt settings the plugin relies on, and a note when zigbee2mqtt starts describing a device differently.
 - **Works with two zigbee2mqtt set-ups at once,** such as a second Zigbee network in an outbuilding, both feeding the same plugin.
 
@@ -57,9 +59,11 @@ You need zigbee2mqtt already set up and working, with its messages going to an M
 2. Wait a few seconds for the Event Log to say **Bridge device cache updated**, then choose **Plugins → Zigbee2MQTT Bridge → Discover & Create Devices**.
 3. Your Zigbee devices appear in a **Zigbee2MQTT** folder in Indigo. Switch one from Indigo, and it should respond straight away.
 
-The [full guide](https://highsteads.github.io/Zigbee2MQTTBridge/) goes through each step, explains every setting, and covers what to do if something does not work.
+The [full guide](https://highsteads.github.io/Zigbee2MQTTBridge/) goes through each step, explains every setting, and covers what to do if something does not work. Its [Actions and triggers](https://highsteads.github.io/Zigbee2MQTTBridge/actions-and-triggers.html) and [Plugin menu](https://highsteads.github.io/Zigbee2MQTTBridge/plugin-menu.html) pages each end with a list of the parts not yet proven on real hardware.
 
 ## What's new
+
+**v2.23.0** — A feature release. The plugin now notices when zigbee2mqtt says a device did not take a command, shows it on the device and runs a trigger, with an Event Log warning you can turn on. A new Set Device Feature action sets anything a device offers, checked before it is saved. It also brings fixes from the audits of the last two releases. None of the new parts is proven on real hardware yet. The full list is in the changelog.
 
 **v2.22.0** — A feature release with commands you choose. Interview a Device Again rescues a device whose first interview failed, Enable Pairing can open one network through a chosen router, and Identify makes a device blink so you can find it. There are actions for hold-to-dim, light effects and cover tilt, a log level that puts itself back, and triggers that can watch one device. None of these is proven on real hardware yet. The full list is in the changelog.
 
@@ -68,8 +72,6 @@ The [full guide](https://highsteads.github.io/Zigbee2MQTTBridge/) goes through e
 **v2.20.13** — The seventh and last batch of fixes from the full review, mostly about the tests and the help pages. A Save in Configure now reconnects whenever a broker setting changes and keeps the connection when only logging changes, and a battery device that will not keep a setting gets one reminder a day with one warning. The help on the MQTT silence limit and on refused subscriptions is corrected. The full list is in the changelog.
 
 **v2.20.12** — The sixth batch of fixes from the full review, about the broker connection, the bridge tools and logging. A broker that is down or refuses the login is now reported once rather than every few minutes, with a line when it comes back, and a mistake in IndigoSecrets.py no longer stops the plugin loading. Pairing, the network map, the orphan report and backups all report what really happened, and a Save that only changes logging no longer drops the MQTT connection. The full list is in the changelog.
-
-**v2.20.11** — The fifth batch of fixes from the full review, about groups, scenes, firmware updates and managed settings. A group now shows on or off from its members until zigbee2mqtt reports the group itself, a group deleted in zigbee2mqtt stops sending, and Device Settings no longer sends a drifting setting over and over or offers on/off and brightness as settings. Update Device Firmware has moved out of Device Actions and picks now or later by how the device is powered, and lights, switches and blinds are asked for their state at start again. The full list is in the changelog.
 
 Earlier versions, and the full notes for each, are in the [version history](docs/changelog.md).
 

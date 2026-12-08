@@ -239,6 +239,10 @@ class StateProcessingMixin:
             self._reclassify_as_button(dev, payload)
             return
 
+        # A live report ends a command problem the device had (v2.23.0).
+        if payload and not self._current_retained:
+            self._clear_command_problem(dev, prefix, friendly_name)
+
         type_id = dev.deviceTypeId
         if (type_id in ("z2mGroupLight", "z2mGroupRelay") and "state" in payload
                 and not self._current_retained):

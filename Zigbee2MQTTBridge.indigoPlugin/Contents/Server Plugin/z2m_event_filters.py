@@ -31,7 +31,8 @@ from z2m_secondary import is_secondary
 DEVICE_EVENTS = ("deviceJoined", "deviceLeft", "deviceAnnounced",
                  "deviceInterviewFailed", "deviceInterviewSuccessful",
                  "deviceRejoined", "deviceAddressChanged",
-                 "otaUpdateAvailable", "otaUpdateFinished", "otaUpdateFailed")
+                 "otaUpdateAvailable", "otaUpdateFinished", "otaUpdateFailed",
+                 "commandNotAnswered")
 BRIDGE_EVENTS = ("bridgeOffline", "bridgeOnline", "bridgeRestartRequired",
                  "offlineCountChanged", "lowBatteryCountChanged")
 
@@ -95,7 +96,13 @@ class EventFiltersMixin:
                                 "topic prefix in the plugin's Configure window first.")
         if typeId not in DEVICE_EVENTS:
             return
-        choice = str(values.get("device") or ANY_DEVICE).strip()
+        choice = str(values.get("device") or "").strip()
+        if not choice:
+            # A trigger made by a script, or saved with the menu never
+            # touched: text typed for a device is meant, so it wins.
+            choice = (TYPED_DEVICE if str(values.get("deviceText") or "").strip()
+                      else ANY_DEVICE)
+            values["device"] = choice
         ieee = name = ""
         if choice.startswith(IEEE_HEAD):
             ieee = choice[len(IEEE_HEAD):].strip()

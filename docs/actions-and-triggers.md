@@ -28,6 +28,7 @@ These are under **Device Actions** when you add an action.
 | **Set Brightness / Position** | For a light, sets its brightness from 0 to 100%, where 0 switches it off. For a blind, sets how far open it is. |
 | **Set Cover Position** | For a blind, sets how far open it is, from 0 (fully closed) to 100 (fully open). |
 | **Refresh Device State** | The same as **Send Status Request**: asks zigbee2mqtt to read the device's current state. |
+| **Set Device Feature** | Sets one thing a device can be told that no other action covers, such as a plug's power-on behaviour, a sensor's sensitivity or a siren's volume. Choose the feature from the list zigbee2mqtt gives for that device, then the value, and the window checks it before it saves — see below. |
 | **Publish Custom Payload** | Sends a device a setting, or anything else, in the form zigbee2mqtt understands, for anything the other actions do not cover — see below. |
 | **Cancel Device Firmware Update** | Cancels a scheduled update, or stops one that is installing. |
 | **Stop Blind** | Stops a blind where it is, part way up or down. |
@@ -37,9 +38,9 @@ These are under **Device Actions** when you add an action.
 | **Fade Light to Brightness** | Changes a light to the brightness you set, gradually, over the number of seconds you set. 0% fades it off. The bulb does the fading itself. One that cannot fade simply changes at once. |
 | **Identify** | Makes the device show which one it is, usually by blinking or beeping for a few seconds. It is accepted only for a device zigbee2mqtt says can do this. A battery device must be awake. |
 | **Start Light Effect** | For a single light. Starts one of the effects zigbee2mqtt says that light has, such as blink, breathe or candle. The list shows only that light's own effects. Where it lists a stop or finish effect, choose that to end one early. |
-| **Start Brightening or Dimming** | For a light or a group. The light gets brighter or dimmer, at the speed you set, until **Stop Brightening or Dimming** — made for a button held down to dim and let go to stop. Full brightness is 255, so the starting speed of 40 takes about six seconds from dim to full. Tick **Turn on from off** to let a light that is off come on as it brightens. In case the stop never arrives, the plugin stops the light itself after the number of seconds you set, 10 to start with. Any other command from Indigo to the light stops it too. |
+| **Start Brightening or Dimming** | For a light or a group. The light gets brighter or dimmer, at the speed you set, until **Stop Brightening or Dimming** — made for a button held down to dim and let go to stop. Full brightness is 255, so the starting speed of 40 takes about six seconds from dim to full. Tick **Turn on from off** to let a light that is off come on as it brightens. In case the stop never arrives, the plugin sends a stop itself after the number of seconds you set, 10 to start with. Any other command from Indigo to the light cancels that safety stop and does not stop the light, so end a move with the Stop action. The safety stop is kept in the plugin's memory only, so a restart of the plugin in the middle of a move loses it. |
 | **Stop Brightening or Dimming** | Stops the light where it has got to. |
-| **Start Warmer or Cooler** | The same for the shade of white, on a light or group that can change it. The light gets warmer or cooler until **Stop Warmer or Cooler**, or until the plugin's own stop after the seconds you set. |
+| **Start Warmer or Cooler** | The same for the shade of white, on a light or group that can change it. The light gets warmer or cooler until **Stop Warmer or Cooler**, or until the plugin's own stop after the seconds you set, which works as it does for brightening and dimming. |
 | **Stop Warmer or Cooler** | Stops the shade of white where it has got to. |
 | **Set Cover Tilt** | For a blind with slats that tilt, sets the tilt from 0 to 100. It is accepted only for a blind zigbee2mqtt says can tilt. |
 | **Set Up Zigbee Device Again** | Asks zigbee2mqtt to run the device's setup again, as it does when a device first pairs. It is the usual cure for a device that has stopped reporting. A battery device must be awake: press its button or set off its sensor first. |
@@ -66,6 +67,34 @@ A Zigbee scene is kept in the lights themselves, so recalling one is a single me
 The scenes listed are the ones zigbee2mqtt says are stored, so a new one appears a moment after you store it. A group device's **Scenes** state lists them too.
 
 **A new scene** takes the lowest number not in use. If you give it the name of a scene already stored, that scene is replaced instead, so an action group that stores **Evening** keeps one Evening however often it runs. With no name, each run makes another scene, until the lights have no room for more. Until zigbee2mqtt has sent its list of scenes, in the first moments after the plugin starts, say, the plugin cannot tell which number is free, so it stores nothing and says so in the Event Log. Replacing a scene you choose from the list works at any time.
+
+### Set Device Feature
+
+Every Zigbee device has things it can be told beyond on and off, and zigbee2mqtt lists them for each one. This action sets one of them, once, from a trigger, a schedule or a control page, without your having to know how zigbee2mqtt spells it.
+
+1. Add the action and choose the device.
+2. Choose the **Feature**. Under **Settings and controls** the list holds what zigbee2mqtt says that device can be told and reports back. Under **Commands** it holds the things the device can be told that report nothing back, such as a restart or a self-test.
+3. Give the value. A feature with a fixed set of choices shows them in a list, an on or off feature shows a tick box, and a number shows what it takes: its range, its step, its unit and any names it also takes, such as **previous**.
+
+The window checks the value against what zigbee2mqtt says the device takes, and will not save one it would refuse. When the action runs, it checks again and sends the value once. It never sends it a second time.
+
+- A feature the plugin already keeps at a value, in the device's own **Device Settings**, is marked **held** in the list. Change it here and the plugin puts its own value back the next time the device reports, and the plugin's own log says so. To change the value kept, use the device's **Device Settings** section, described on the [Settings](settings.md) page.
+- The list cannot show a value kept by a script of your own, or by a lock on the device itself. Those put the value back in the same way.
+- A feature whose name suggests it restarts or resets the device is marked **take care**. Think twice before putting one in a schedule.
+- A battery device must be awake to take a change: press its button or set off its sensor first.
+- The list also holds what Indigo's own controls cover, such as on and off and brightness, because zigbee2mqtt lists them too. Indigo's own actions are the easier way to those.
+- A group is not offered, and neither is one half of a light's colour or a feature that takes a list of values. Use **Publish Custom Payload** for those.
+- If zigbee2mqtt has not yet sent its description of the device, or no longer lists the feature, the action sends nothing and the Event Log says why.
+
+A script can run it too, giving the feature's zigbee2mqtt name and a plain `value`. A feature that sits inside another joins the two names with two underscores, as in `color_options__execute_if_off`:
+
+```python
+plugin = indigo.server.getPlugin("com.clives.indigoplugin.z2mbridge")
+plugin.executeAction("setDeviceFeature", deviceId=123456789,
+                     props={"feature": "power_on_behavior", "value": "previous"})
+```
+
+Built from zigbee2mqtt's documents, not yet proven on hardware: a feature that sits inside another, such as **Color options: Execute if off**, and the write-only commands. The window itself has not yet been seen in the Indigo client.
 
 ### Publish Custom Payload
 
@@ -103,6 +132,7 @@ These are under **Zigbee2MQTT Bridge** when you create a new trigger. To start w
 | **Zigbee Device Interview Succeeded** | zigbee2mqtt finished setting up a newly paired device. |
 | **Zigbee Device Rejoined (leave count rose)** | zigbee2mqtt's health report shows a device dropped off the network and joined again. |
 | **Zigbee Device Changed Network Address** | zigbee2mqtt's health report shows a device took a new place in the network. |
+| **Zigbee Command Not Answered** | zigbee2mqtt says a device did not take a command the plugin sent. It runs once for each problem, which lasts until the device next reports — see below. |
 | **Zigbee Device Firmware Update Available** | A device has a firmware update waiting. It runs once when the update appears, not again while it waits. |
 | **Zigbee Device Firmware Update Finished** | A firmware update has finished and the device is running the new version. |
 | **Zigbee Device Firmware Update Failed** | A firmware update ended with the device still on the old version. |
@@ -115,6 +145,30 @@ These are under **Zigbee2MQTT Bridge** when you create a new trigger. To start w
 
 The two health-report triggers can run up to ten minutes after the event, because zigbee2mqtt sends its health report every ten minutes.
 
+### When a device does not take a command
+
+A command can leave Indigo, reach zigbee2mqtt and still not reach the device, because the device is switched off at the wall, out of range or asleep. zigbee2mqtt says so in its own log, and the plugin listens for it.
+
+When zigbee2mqtt says a device did not take a command the plugin sent in the last minute and a half:
+
+- the device's **Last Command Problem** says what was sent and why it was not taken, in plain words with zigbee2mqtt's own words after them, and **Last Command Problem Time** says when (`lastCommandProblem` and `lastCommandProblemTime` in a script)
+- the **Zigbee Command Not Answered** trigger runs, once, and the coordinator device's **Last Event Device** names the device
+- one line goes to the plugin's own log file.
+
+To have it in the Event Log, tick **Show Command Problems in the Event Log** in the plugin's **Configure** window, which is off to start with. With it ticked, the same line is a warning in the Event Log as well. Without it, the line is routine activity like any command the plugin sends, so it reaches the Event Log only if you have asked for routine activity or debug detail there.
+
+The problem stands until the device next reports anything. While it stands, further commands it does not take are counted in the plugin's own log and neither run the trigger nor warn again. When the device reports, both states are emptied.
+
+- If three or more devices fail within a few seconds of each other, as they do when a router they share loses power, they make one line with a count and some of the names, not one line each. The trigger still runs for each device.
+- A device zigbee2mqtt already reports offline has its states filled in, and neither runs the trigger nor warns: you have been told about it once already.
+- Only commands count that you or your automations sent through the plugin. The plugin asking a device for its state, and the plugin putting back a setting it keeps, never count.
+- A command on one channel of a multi-way switch is marked on that channel's own Indigo device.
+- For a group, the trigger's **Device** list does not hold it, so choose **A name or address typed below** and type the group's zigbee2mqtt name.
+
+zigbee2mqtt has to be publishing its log for this to work, which it does unless you have turned that off. It also leaves out a line that is the same as the one before it, so two identical failures in a row may arrive as one. The plugin reads the wording of zigbee2mqtt 2.x, taken from its source, and this has not yet been proven against a live failure.
+
+The setting **Log Other zigbee2mqtt Warnings and Errors** copies zigbee2mqtt's other warnings and errors into the plugin's own log file, each at most once in ten minutes with a count of repeats. It is off to start with, and those lines stay out of the Event Log unless **Show Debug Info in Event Log** is ticked as well.
+
 ### Knowing which device it was
 
 A trigger does not carry the device's name itself, so the plugin writes it onto the **Z2M Coordinator** device first: **Last Event** says what happened, **Last Event Device** names the device, and **Last Event Time** says when. If you have made the coordinator device with **Plugins → Zigbee2MQTT Bridge → Create Coordinator Devices**, your trigger's actions can read the device name from there — to put it in a notification, for example.
@@ -124,3 +178,20 @@ Every event writes those three, so on a busy network another event can change th
 **Recent Announcements** (`recentAnnounces`) lists the announcements of the last 15 minutes, newest first and at most ten, as JSON text. Each entry gives `device` (the name zigbee2mqtt uses), `time` (as **Last Announcement Time** shows it), `epoch` (the same moment in seconds, which a script should use, because the clock change in October makes the local time run backwards) and `onBefore`. A device that announces itself again is listed again.
 
 `onBefore` says whether a light or switch was on (`true`) or off (`false`) as the plugin knew it when the announcement arrived, before anything the device reported afterwards. A bulb that comes back after a power cut often switches itself on and reports that a second or two later, so `onBefore` tells a light somebody had on from one that lit itself. It is `null` when the plugin cannot say: the device is not in Indigo, is not a light or switch, was offline or in error, or had come back from being offline only moments before. A device can announce more than once as it powers up, and a later announcement may arrive after it has reported itself on. So an announcement within 60 seconds of the first one of its burst repeats that first entry's `onBefore`, `null` included, and the first announcement of the burst decides. The 60 seconds are counted from that first announcement, not from the latest one, so a device that keeps announcing is read afresh once a minute has passed.
+
+## Not yet proven on real hardware
+
+The plugin covers more than its author's own devices, so the parts below are built from zigbee2mqtt's documents and source alone, and nobody has yet seen them work on a real device. Each stays listed here until someone has. If you use one, a report on the [Indigo forum](https://forums.indigodomo.com) or as a GitHub issue, naming the device and saying what happened, is welcome whichever way it went.
+
+| Part | Standing |
+|---|---|
+| **Start Brightening or Dimming** and **Start Warmer or Cooler**, with their stops, including **Turn on from off** | Built from the documents, not yet proven |
+| **Start Light Effect** | Built from the documents, not yet proven |
+| **Identify**, and the values a device takes for it | Built from the documents, not yet proven |
+| **Set Cover Tilt** | Built from the documents, not yet proven |
+| **Enable Zigbee Pairing** through a chosen router | Built from the documents, not yet proven |
+| **Interview a Device Again...** | Built from the documents, not yet proven |
+| **Set zigbee2mqtt Log Level**, and that zigbee2mqtt reports the new level straight away | Built from the documents, not yet proven |
+| A trigger that watches one device or one zigbee2mqtt | Built from the documents, not yet proven |
+| **Set Device Feature** | Built from the documents, not yet proven |
+| **Zigbee Command Not Answered**, **Last Command Problem** and the Event Log warning | Built from zigbee2mqtt's source, not yet proven |

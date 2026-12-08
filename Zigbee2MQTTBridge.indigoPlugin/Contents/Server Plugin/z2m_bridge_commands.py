@@ -10,7 +10,10 @@
 #              action, and never again by itself. The one thing put back by
 #              itself is a log level the user set for a fixed time, and only
 #              the level that was there before, only once, and only when
-#              zigbee2mqtt still shows the level the plugin set.
+#              zigbee2mqtt still shows the level the plugin set. A second
+#              level set on top of a timed one takes the plan's place only
+#              once zigbee2mqtt answers ok, so a refused one loses nothing
+#              (v2.23.0), and the stored plans are changed under one lock.
 #
 #              The requests and replies, from zigbee2mqtt's own page
 #              (guide/usage/mqtt_topics_and_messages, read 08-12-2026):
@@ -30,6 +33,7 @@
 # Version:     1.0
 
 import json
+import threading
 import time
 from datetime import datetime
 
@@ -78,14 +82,15 @@ def read_pairing_seconds(raw):
     text = str(raw if raw is not None else "").strip()
     if not text:
         return PAIRING_SECONDS_MAX
+    # "inf" and "1e999" are numbers to float() and an OverflowError to int().
     try:
         number = float(text)
-    except ValueError:
+        whole  = int(number)
+    except (ValueError, OverflowError):
         return None
-    if number != number or number != int(number):
+    if number != whole:
         return None
-    number = int(number)
-    return number if 1 <= number <= PAIRING_SECONDS_MAX else None
+    return whole if 1 <= whole <= PAIRING_SECONDS_MAX else None
 
 
 def _level(raw):
@@ -230,9 +235,21 @@ class BridgeCommandsMixin:
 
     # ── zigbee2mqtt's log level, for a while ─────────────────────────────────
 
+    # One thread at a time reads, changes and stores the plans: a menu or an
+    # action sets a level on one thread while the run loop puts one back on
+    # another. Held for the dictionary work only, never across a publish.
+    _put_back_lock = threading.Lock()
+
     def _put_back_plans(self):
-        """{prefix: {"found", "set", "until", "transaction"}} from the
-        plugin's settings. Anything unreadable is left out."""
+        """{prefix: {"found", "set", "until", "transaction", "pending"}} from
+        the plugin's settings. Anything unreadable is left out.
+
+        "set" and "until" are the level in force and when it goes back.
+        "pending" lists, oldest first, each later level asked for on top of
+        that one which zigbee2mqtt has not yet answered: {"transaction",
+        "set", "until"}, where an "until" of None means leave it there. A
+        later level takes the plan's place only once it is answered ok, so a
+        refused one costs nothing."""
         raw = self.pluginPrefs.get(PUT_BACK_PREF, "")
         try:
             stored = json.loads(raw) if raw else {}
@@ -251,14 +268,42 @@ class BridgeCommandsMixin:
                 continue
             if found and wanted:
                 plans[str(prefix)] = {"found": found, "set": wanted, "until": until,
-                                      "transaction": str(plan.get("transaction") or "")}
+                                      "transaction": str(plan.get("transaction") or ""),
+                                      "pending": self._pending_levels(plan.get("pending"))}
         return plans
 
-    def _save_put_back_plans(self, plans):
-        self.pluginPrefs[PUT_BACK_PREF] = json.dumps(plans, sort_keys=True) if plans else ""
-        # A pref written outside the Configure window reaches disk only on a
-        # clean shutdown otherwise, and the point is to survive a restart.
-        self.savePluginPrefs()
+    @staticmethod
+    def _pending_levels(stored):
+        pending = []
+        for asked in stored if isinstance(stored, list) else []:
+            if not isinstance(asked, dict) or not _level(asked.get("set")):
+                continue
+            until = asked.get("until")
+            if until is not None:
+                try:
+                    until = float(until)
+                except (TypeError, ValueError):
+                    continue
+            pending.append({"transaction": str(asked.get("transaction") or ""),
+                            "set": _level(asked.get("set")), "until": until})
+        return pending
+
+    def _change_put_back_plans(self, change):
+        """Read the plans, let change(plans) alter them and store them again,
+        as one step no other thread can come between. Gives back what
+        change() returned."""
+        with self._put_back_lock:
+            plans  = self._put_back_plans()
+            before = json.dumps(plans, sort_keys=True)
+            result = change(plans)
+            after  = json.dumps(plans, sort_keys=True)
+            if after != before:
+                self.pluginPrefs[PUT_BACK_PREF] = after if plans else ""
+        if after != before:
+            # A pref written outside the Configure window reaches disk only on
+            # a clean shutdown otherwise, and the point is to survive a restart.
+            self.savePluginPrefs()
+        return result
 
     def _current_log_level(self, prefix):
         return _level((self._bridge_info_cache.get(prefix) or {}).get("log_level"))
@@ -286,8 +331,7 @@ class BridgeCommandsMixin:
             self._set_one_log_level(prefix, level, minutes, where)
 
     def _set_one_log_level(self, prefix, level, minutes, where):
-        plans = self._put_back_plans()
-        earlier = plans.get(prefix)
+        earlier = self._put_back_plans().get(prefix)
         found = earlier["found"] if earlier else self._current_log_level(prefix)
         if minutes is not None and found is None:
             log(f"{where}: the plugin has not yet heard which log level "
@@ -300,21 +344,68 @@ class BridgeCommandsMixin:
             level=level, purpose="set", minutes=minutes)
         if not transaction:
             return
-        if minutes is None or level == found:
-            if earlier:
-                plans.pop(prefix, None)
-                self._save_put_back_plans(plans)
+        leave = minutes is None or level == found
+        until = None if leave else time.time() + minutes * 60
+
+        def note(plans):
+            plan = plans.get(prefix)
+            if plan is not None:
+                # An earlier plan stands until zigbee2mqtt takes this level:
+                # a refusal must not lose the put-back already promised.
+                plan["pending"].append({"transaction": transaction, "set": level,
+                                        "until": until})
+            elif not leave:
+                plans[prefix] = {"found": found, "set": level, "until": until,
+                                 "transaction": transaction, "pending": []}
+
+        self._change_put_back_plans(note)
+        if leave:
             ending = (" and leave it there" if minutes is None else
                       ", which is the level it had before, so there is nothing "
                       "to put back")
             log(f"Asked zigbee2mqtt on '{prefix}' to log at {level}{ending}.")
             return
-        until = time.time() + minutes * 60
-        plans[prefix] = {"found": found, "set": level, "until": until,
-                         "transaction": transaction}
-        self._save_put_back_plans(plans)
         log(f"Asked zigbee2mqtt on '{prefix}' to log at {level}. The plugin "
             f"puts it back to {found} at about {_clock(until)}.")
+
+    @staticmethod
+    def _take_level(plans, prefix, asked):
+        """A later level zigbee2mqtt took becomes the plan. One to be left
+        there, or the level first found, ends the plan."""
+        plan = plans[prefix]
+        if asked["until"] is None:
+            plans.pop(prefix, None)
+            return
+        plan["set"], plan["until"] = asked["set"], asked["until"]
+        plan["transaction"] = asked["transaction"]
+        plan["pending"] = [later for later in plan["pending"] if later is not asked]
+
+    def _log_level_answered(self, prefix, transaction, ok):
+        """Bring the plan for this bridge up to date with a reply to a set."""
+        def answered(plans):
+            plan = plans.get(prefix)
+            if plan is None:
+                return
+            for index, asked in enumerate(plan["pending"]):
+                if asked["transaction"] != transaction:
+                    continue
+                if ok:
+                    # Anything asked before it has been overtaken.
+                    plan["pending"] = plan["pending"][index:]
+                    self._take_level(plans, prefix, asked)
+                else:
+                    plan["pending"].pop(index)
+                return
+            if ok or plan["transaction"] != transaction:
+                return
+            if plan["pending"]:
+                # The first level was refused and a later one is still to be
+                # answered: nothing is in force yet but the level found.
+                plan["set"] = plan["found"]
+            else:
+                plans.pop(prefix, None)
+
+        self._change_put_back_plans(answered)
 
     def menu_set_log_level(self, valuesDict=None, typeId=None):
         self._set_log_level(valuesDict, "Set zigbee2mqtt Log Level")
@@ -344,14 +435,18 @@ class BridgeCommandsMixin:
                     f"menu or zigbee2mqtt's own page.", level="WARNING")
             return
         if not ok:
-            log(f"zigbee2mqtt on '{prefix}' refused to log at {level}: {error}",
+            self._log_level_answered(prefix, request.get("transaction"), False)
+            # An earlier timed level is still in force and still goes back.
+            kept = self._put_back_plans().get(prefix)
+            tail = ""
+            if kept and kept["set"] != kept["found"]:
+                tail = (f". It still logs at {kept['set']}, as set before, and "
+                        f"the plugin still puts it back to {kept['found']} at "
+                        f"about {_clock(kept['until'])}")
+            log(f"zigbee2mqtt on '{prefix}' refused to log at {level}: {error}{tail}",
                 level="WARNING")
-            plans = self._put_back_plans()
-            plan = plans.get(prefix)
-            if plan and plan.get("transaction") == request.get("transaction"):
-                plans.pop(prefix, None)
-                self._save_put_back_plans(plans)
             return
+        self._log_level_answered(prefix, request.get("transaction"), True)
         restart = isinstance(data, dict) and data.get("restart_required") is True
         tail = " It says it needs a restart for that." if restart else ""
         log_activity(self, f"zigbee2mqtt on '{prefix}' now logs at {level}.{tail}")
@@ -361,45 +456,70 @@ class BridgeCommandsMixin:
 
     def _check_log_level_put_back(self, now=None):
         """Put back, once, each level the user set for a fixed time."""
-        plans = self._put_back_plans()
-        if not plans:
+        if not self.pluginPrefs.get(PUT_BACK_PREF):
             return
-        now = time.time() if now is None else now
-        changed = False
-        for prefix, plan in list(plans.items()):
-            if now < plan["until"]:
-                continue
-            if prefix not in self._bridge_prefixes():
+        now      = time.time() if now is None else now
+        prefixes = set(self._bridge_prefixes())
+        heard    = {prefix: self._current_log_level(prefix) for prefix in prefixes
+                    if self.mqtt_connected
+                    and self._bridge_state_cache.get(prefix) == "online"}
+
+        def decide(plans):
+            """Take each plan whose time is up out of the store, and say what
+            is to be done about it once the lock is let go."""
+            todo = []
+            for prefix, plan in list(plans.items()):
+                if now < plan["until"]:
+                    continue
+                if prefix not in prefixes:
+                    plans.pop(prefix, None)
+                    todo.append(("gone", prefix, plan, None))
+                    continue
+                # Only when it can be heard: a level read from a bridge that
+                # is down is stale, and a request to it would go unanswered.
+                current = heard.get(prefix)
+                if current is None:
+                    continue
+                # A later level that was never answered but is the one in
+                # force was taken all the same.
+                taken = [asked for asked in plan["pending"] if asked["set"] == current]
+                if taken:
+                    self._take_level(plans, prefix, taken[-1])
+                    if prefix not in plans:
+                        todo.append(("left", prefix, plan, current))
+                        continue
+                    plan["pending"] = []
+                    if now < plan["until"]:
+                        continue
                 plans.pop(prefix, None)
-                changed = True
+                if current == plan["found"]:
+                    todo.append(("back", prefix, plan, current))
+                elif current != plan["set"]:
+                    todo.append(("other", prefix, plan, current))
+                else:
+                    todo.append(("restore", prefix, plan, current))
+            return todo
+
+        for what, prefix, plan, current in self._change_put_back_plans(decide):
+            if what == "gone":
                 log(f"zigbee2mqtt '{prefix}' is no longer configured, so the "
                     f"plugin could not put its log level back to "
                     f"{plan['found']}.", level="WARNING")
-                continue
-            # Only when it can be heard: a level read from a bridge that is
-            # down is stale, and a request to it would go unanswered.
-            if not self.mqtt_connected or self._bridge_state_cache.get(prefix) != "online":
-                continue
-            current = self._current_log_level(prefix)
-            if current is None:
-                continue
-            plans.pop(prefix, None)
-            changed = True
-            if current == plan["found"]:
+            elif what == "left":
+                log_activity(self, f"zigbee2mqtt on '{prefix}' logs at {current}, "
+                                   f"which it was last asked to keep, so nothing "
+                                   f"was put back")
+            elif what == "back":
                 log_activity(self, f"zigbee2mqtt on '{prefix}' already logs at "
                                    f"{current} again, so nothing was put back")
-                continue
-            if current != plan["set"]:
+            elif what == "other":
                 log(f"zigbee2mqtt on '{prefix}' now logs at {current}, which is "
                     f"neither the {plan['set']} the plugin set nor the "
                     f"{plan['found']} it found, so someone changed it since. "
                     f"The plugin has left it as it is.")
-                continue
-            self._save_put_back_plans(plans)
-            changed = False
-            if self._bridge_request(prefix, OPTIONS_KIND,
-                                    {"options": {"advanced": {"log_level": plan["found"]}}},
-                                    level=plan["found"], purpose="restore"):
+            elif self._bridge_request(prefix, OPTIONS_KIND,
+                                      {"options": {"advanced": {"log_level": plan["found"]}}},
+                                      level=plan["found"], purpose="restore"):
                 log_activity(self, f"Putting zigbee2mqtt on '{prefix}' back to "
                                    f"logging at {plan['found']}")
             else:
@@ -407,5 +527,3 @@ class BridgeCommandsMixin:
                     f"back to logging at {plan['found']}. Set it yourself, from "
                     f"the plugin's menu or zigbee2mqtt's own page.",
                     level="WARNING")
-        if changed:
-            self._save_put_back_plans(plans)

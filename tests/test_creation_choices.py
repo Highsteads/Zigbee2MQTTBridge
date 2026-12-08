@@ -240,3 +240,71 @@ def test_the_low_battery_setting_is_checked_in_the_dialog(plugin, raw, ok):
     valid, _values, errors = plugin.validatePrefsConfigUi(dict(SAVED, lowBatteryPercent=raw))
     assert valid is ok
     assert ("lowBatteryPercent" in errors) is (not ok)
+
+
+# ── F1 audit: the wildcard match, a group that joins, Save, the folder ───────
+
+@pytest.mark.parametrize("pattern, name, expected", [
+    ("Porch Plug", "porch plug", True), ("Porch Plug", "Porch Plug 2", False),
+    ("porch*", "Porch Plug", True), ("*plug", "Porch Plug", True),
+    ("*or*lu*", "Porch Plug", True), ("p*p*g", "Porch Plug", True),
+    ("p**g", "Porch Plug", True), ("***", "anything", True), ("*", "", True),
+    ("porch*plug*", "Porch Plug", True), ("*porch", "Porch Plug", False),
+    ("plug*", "Porch Plug", False), ("po*po", "po", False), ("ab*ba", "aba", False),
+    ("ab*ba", "abba", True), ("a*b*a", "aba", True), ("a*a*a", "aa", False),
+    ("x?z", "x?z", True), ("x?z", "xyz", False), ("[ab]", "[ab]", True),
+    ("[ab]", "a", False), ("a.c", "abc", False), ("", "", True), ("", "x", False),
+    ("Lamp/*", "Lamp/Left", True), ("0x00124b00*", "0x00124B00DEADBE58", True),
+    # Each piece must come after the one before it, and none may be used twice.
+    ("*b*a*", "ab", False), ("*ab*ab*", "xabx", False), ("*ab*ab*", "abab", True),
+    ("a*a", "a", False), ("a*b*c", "abbc", True), ("a*bc*c", "abc", False),
+])
+def test_the_wildcard_matches_whole_names_in_order(pattern, name, expected):
+    import z2m_creation
+    assert z2m_creation.wildcard_match(pattern, name) is expected
+
+
+def test_a_pattern_of_many_stars_is_answered_at_once():
+    """It took 5.6 s as a regular expression, on the message thread."""
+    import time
+    import z2m_creation
+    started = time.perf_counter()
+    for _ in range(200):
+        assert z2m_creation.wildcard_match("*a" * 20 + "*b", "a" * 400) is False
+        assert z2m_creation.wildcard_match("*a" * 20 + "*", "a" * 400) is True
+    assert time.perf_counter() - started < 1.0
+
+
+@pytest.mark.parametrize("never, made", [("", 1), ("Lounge", 0), ("lou*", 0),
+                                         ("Lounge Lamp", 1)])
+def test_a_group_that_appears_by_itself_honours_the_list(house, never, made):
+    house.pluginPrefs["neverCreateDevices"] = never
+    house.bridge_devices = {"0x00124b00deadbe65": _entry("0x00124b00deadbe65", "Plug C")}
+    group = {"id": 9, "friendly_name": "Lounge",
+             "members": [{"ieee_address": "0x00124b00deadbe65", "endpoint": 1}]}
+    house._process_bridge_groups([], PREFIX)
+    house._process_bridge_groups([group], PREFIX)
+    assert len(_named("Lounge")) == made
+
+
+def test_saving_the_settings_makes_the_low_battery_pass_due(plugin, monkeypatch):
+    monkeypatch.setattr(plugin, "_rebuild_mqtt", lambda *a, **k: None)
+    plugin.pluginPrefs = indigo.Dict(SAVED)
+    plugin._low_battery_next = 10 ** 12
+    plugin.closedPrefsConfigUi(dict(SAVED, lowBatteryPercent="30"), True)
+    assert plugin._low_battery_next == 10 ** 12          # cancelled: nothing changes
+    plugin.closedPrefsConfigUi(dict(SAVED, lowBatteryPercent="30"), False)
+    assert plugin._low_battery_next == 0
+
+
+def test_a_folder_found_by_its_name_is_remembered_with_that_name(house):
+    """So a rename afterwards does not make a second folder."""
+    from z2m_constants import PREF_DEVICE_FOLDER, PREF_DEVICE_FOLDER_FOR
+    there = indigo.devices.folders.create("Garden")
+    house.pluginPrefs["newDeviceFolderName"] = "Garden"
+    assert house._ensure_device_folder(house._new_device_folder_name()) == there.id
+    assert int(house.pluginPrefs[PREF_DEVICE_FOLDER]) == there.id
+    assert house.pluginPrefs[PREF_DEVICE_FOLDER_FOR] == "Garden"
+    there.name = "Outside"
+    assert house._ensure_device_folder(house._new_device_folder_name()) == there.id
+    assert [f.name for f in indigo.devices.folders] == ["Outside"]

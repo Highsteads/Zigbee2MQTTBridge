@@ -7,6 +7,17 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.23.0 — 8 December 2026
+
+A feature release: the plugin now says when a device did not take a command, and you can set any feature a device offers. Also fixes from the audits of 2.21.0 and 2.22.0.
+
+- When zigbee2mqtt says a device did not take a command the plugin sent, the device's Last Command Problem now says what was sent and why, and a new trigger, Zigbee Command Not Answered, runs once. A new setting, off to start with, also puts one warning in the Event Log, with several devices failing together as a single line.
+- A new Set Device Feature action sets anything zigbee2mqtt says a device can be told. You choose it from a list, the value is checked before it is saved, and a feature the plugin's own Device Settings would put back is marked.
+- A new setting, off to start with, copies zigbee2mqtt's other warnings and errors to the plugin's own log.
+- Debug Devices stops on time and costs nothing for devices you did not choose. Report Device Details hides more kinds of code and password, and its lines are plain text. A Never Create pattern can no longer hold the plugin up.
+- A number field given "inf" is refused cleanly. A second timed log level that zigbee2mqtt refuses no longer loses the first one's put-back. The Stop actions open a window, so real Indigo accepts them in an action group.
+- The help now says which messages are built from zigbee2mqtt's documents and not yet seen on real hardware.
+
 ## 2.22.0 — 8 December 2026
 
 A feature release: commands you choose, for pairing, identifying, dimming and troubleshooting. Each runs only when you pick it, and none repeats by itself.

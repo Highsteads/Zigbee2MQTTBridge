@@ -108,6 +108,11 @@ class DebugDevicesMixin:
     def _init_debug_devices(self):
         # Indigo device id -> when its debugging ends (seconds since 1970).
         self._debug_devices = {}   # type: dict[int, float]
+        # (prefix, friendly name, IEEE, device id, until) for each of them,
+        # longest name first. Built at the menu and when one of the devices
+        # restarts, never per message, and swapped whole, so any thread may
+        # read it.
+        self._debug_route_list = ()
 
     # ── The menu ─────────────────────────────────────────────────────────────
 
@@ -146,6 +151,7 @@ class DebugDevicesMixin:
                 continue
             devices[dev.id] = dev.name
         self._debug_devices = {dev_id: until for dev_id in devices}
+        self._build_debug_routes()
         if not devices:
             log("Debugging stopped: no device is being debugged now.")
             return True
@@ -158,11 +164,13 @@ class DebugDevicesMixin:
 
     # ── Which device a topic belongs to ──────────────────────────────────────
 
-    def _debug_routes(self):
-        """[(prefix, friendly name, IEEE, device)] for the devices being
-        debugged now, longest name first so 'Lamp/Left' beats 'Lamp'."""
+    def _build_debug_routes(self):
+        """Work out, once, the topics of the devices being debugged: at the
+        menu, when one of them restarts (its name or bridge may have changed)
+        and when one's time runs out. Longest name first, so 'Lamp/Left'
+        beats 'Lamp'."""
         routes = []
-        for dev_id in list(self._debug_devices):
+        for dev_id, until in list(self._debug_devices.items()):
             try:
                 dev = indigo.devices[dev_id]
             except KeyError:
@@ -173,20 +181,40 @@ class DebugDevicesMixin:
             if not fname:
                 continue
             routes.append((self._device_prefix(dev), fname,
-                           str(props.get("ieee_address") or "").strip(), dev))
+                           str(props.get("ieee_address") or "").strip(),
+                           dev_id, until))
         routes.sort(key=lambda r: len(r[0]) + len(r[1]), reverse=True)
-        return routes
+        self._debug_route_list = tuple(routes)
 
-    def _debug_device_for(self, topic, payload=None):
-        for prefix, fname, ieee, dev in self._debug_routes():
+    def _debug_device_restarted(self, dev):
+        """From deviceStartComm and deviceStopComm: a debugged device's
+        topics are worked out again."""
+        if dev.id in self._debug_devices:
+            self._build_debug_routes()
+
+    def _debug_device_for(self, topic, payload=None, now=None):
+        """The debugged device this topic belongs to, or None. A device whose
+        time limit has passed matches nothing, whether or not the run loop
+        has got round to saying so."""
+        now = time.time() if now is None else now
+        for prefix, fname, ieee, dev_id, until in self._debug_route_list:
+            if now >= until:
+                continue
             base = f"{prefix}/{fname}"
-            if topic == base or topic.startswith(base + "/"):
-                return dev
+            mine = topic == base or topic.startswith(base + "/")
             # A bridge request about this device names it in "id".
-            if topic.startswith(f"{prefix}/bridge/request/") and isinstance(payload, dict):
+            if not mine and topic.startswith(f"{prefix}/bridge/request/") \
+                    and isinstance(payload, dict):
                 about = str(payload.get("id") or "").strip()
-                if about and about in (fname, ieee):
-                    return dev
+                mine = bool(about) and about in (fname, ieee)
+            if not mine:
+                continue
+            try:
+                return indigo.devices[dev_id]
+            except KeyError:
+                self._debug_devices.pop(dev_id, None)
+                self._build_debug_routes()
+                return None
         return None
 
     # ── The lines ────────────────────────────────────────────────────────────
@@ -194,6 +222,7 @@ class DebugDevicesMixin:
     def _debug_note_received(self, topic, payload, retained=False):
         if not self._debug_devices:
             return
+        self._check_debug_expiry()
         dev = self._debug_device_for(topic)
         if dev is None:
             return
@@ -212,16 +241,21 @@ class DebugDevicesMixin:
                           f"{payload_text(payload)}{outcome}")
 
     def _check_debug_expiry(self, now=None):
-        """End the debugging of each device whose time limit has passed."""
+        """End the debugging of each device whose time limit has passed.
+        Called before each received message is noted as well as once a pass
+        of the run loop, so 'ended' is said before anything later."""
         if not self._debug_devices:
             return
         now = time.time() if now is None else now
-        for dev_id, until in list(self._debug_devices.items()):
-            if now < until:
-                continue
+        ended = [dev_id for dev_id, until in list(self._debug_devices.items())
+                 if now >= until]
+        if not ended:
+            return
+        for dev_id in ended:
             self._debug_devices.pop(dev_id, None)
             try:
                 name = indigo.devices[dev_id].name
             except KeyError:
                 continue
             self.logger.debug(f"Debug '{name}': ended, its time limit passed.")
+        self._build_debug_routes()

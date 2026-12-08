@@ -108,6 +108,18 @@
     <Field id="label_markDevicesWhenBridgeDown_info" type="label">
         <Label>On by default. If the MQTT broker connection is lost, or zigbee2mqtt reports itself offline, for more than 3 minutes, every device on that bridge shows the error "bridge down" until it returns, because its states are then only the last ones heard. Untick to leave devices as they are.</Label>
     </Field>
+    <Field id="showCommandProblemsInEventLog" type="checkbox" defaultValue="false">
+        <Label>Show Command Problems in the Event Log</Label>
+    </Field>
+    <Field id="label_showCommandProblemsInEventLog_info" type="label">
+        <Label>Off by default. When zigbee2mqtt says a device did not take a command this plugin sent, the device's lastCommandProblem state says so, the "Zigbee Command Not Answered" event runs, and one line goes to this plugin's own log file. Tick this to have that line in the Event Log as a warning as well. Several devices failing together, as when a router loses power, are one line with a count. A device zigbee2mqtt already reports offline never warns. Takes effect as soon as it is saved.</Label>
+    </Field>
+    <Field id="logZigbee2mqttProblems" type="checkbox" defaultValue="false">
+        <Label>Log Other zigbee2mqtt Warnings and Errors</Label>
+    </Field>
+    <Field id="label_logZigbee2mqttProblems_info" type="label">
+        <Label>Off by default. Tick to copy zigbee2mqtt's other warnings and errors into this plugin's own log file, each once in ten minutes with a count of repeats. They stay out of the Event Log unless "Show Debug Info in Event Log" is ticked too. Takes effect as soon as it is saved.</Label>
+    </Field>
     <Field id="logActivityToEventLog" type="checkbox" defaultValue="false">
         <Label>Log Routine Activity to the Event Log</Label>
     </Field>

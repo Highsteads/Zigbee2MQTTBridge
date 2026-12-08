@@ -190,3 +190,90 @@ def test_no_device_chosen_says_so(plugin, lamp, logs, chosen):
     assert plugin.menu_report_device(indigo.Dict({"targetDevice": chosen}),
                                      "reportDeviceDetailsMenu") is True
     assert logs.event_has("No device chosen", level="WARNING")
+
+
+# ── F1 audit: secrets, refusals, the value limit and plain ASCII ─────────────
+
+def _options(plugin, **options):
+    info = {"config": {"devices": {IEEE: dict({"friendly_name": "Hall Lamp"}, **options)}}}
+    plugin._bridge_info_cache[HOUSE] = info
+
+
+@pytest.mark.parametrize("name", ["pin", "PIN", "doorPin", "pin_code", "user_code",
+                                  "wifi_pass", "passphrase", "pwd", "psk", "PSK",
+                                  "admin-pwd", "userCode"])
+def test_an_option_named_for_a_code_or_passphrase_is_left_out(plugin, lamp, logs, name):
+    _options(plugin, **{name: "made-up-4321"})
+    block = _report(plugin, str(lamp.id), logs)
+    assert "made-up-4321" not in block and "1 more left out" in block
+
+
+@pytest.mark.parametrize("name", ["mapping", "bypass_time", "spin_speed", "pinging",
+                                  "transition", "compass"])
+def test_an_ordinary_option_is_still_shown(plugin, lamp, logs, name):
+    _options(plugin, **{name: "made-up-value"})
+    assert f"{name} made-up-value" in _report(plugin, str(lamp.id), logs)
+
+
+def test_a_secret_nested_inside_an_option_is_stripped(plugin, lamp, logs):
+    _options(plugin, homeassistant={"name": "Lamp", "PIN": "made-up-9911",
+                                    "extra": [{"api_token": "made-up-tok",
+                                               "wifi": {"psk": "made-up-psk", "ssid": "x"}}]})
+    block = _report(plugin, str(lamp.id), logs)
+    for secret in ("made-up-9911", "made-up-tok", "made-up-psk"):
+        assert secret not in block
+    assert '"name": "Lamp"' in block and '"ssid": "x"' in block
+
+
+def test_a_managed_setting_named_for_a_code_keeps_its_value_out(plugin, lamp, logs):
+    lamp.pluginProps["z2mset_pin_code__pin_code"] = "4321"
+    lamp.pluginProps["z2mset_auto_relock_time"] = "30"
+    block = _report(plugin, str(lamp.id), logs)
+    assert "4321" not in block
+    assert "Managed setting pin_code__pin_code: kept (its value is not shown)" in block
+    assert "Managed setting auto_relock_time: kept at 30" in block
+
+
+def test_a_long_option_value_is_cut_at_the_limit(plugin, lamp, logs):
+    import z2m_device_report
+    _options(plugin, note="n" * 500, table={"rows": ["r" * 50] * 20})
+    block = _report(plugin, str(lamp.id), logs)
+    assert "n" * z2m_device_report.VALUE_LIMIT + " ... (cut)" in block
+    assert "n" * (z2m_device_report.VALUE_LIMIT + 1) not in block
+    assert block.count("... (cut)") == 2
+
+
+def test_the_report_is_refused_for_what_is_not_a_radio_of_ours(plugin, lamp, logs,
+                                                               make_device):
+    stranger = make_device(8602, "Somebody's Lamp", "z2mLight",
+                           pluginProps={"friendly_name": "Hall Lamp", "ieee_address": IEEE})
+    stranger.pluginId = "com.example.another-plugin"
+    coordinator = make_device(8603, "Bridge", "z2mCoordinator",
+                              pluginProps={"mqtt_prefix": HOUSE})
+    group = make_device(8604, "All Lamps", "z2mGroupLight",
+                        pluginProps={"friendly_name": "All Lamps", "mqtt_prefix": HOUSE})
+    split = make_device(8605, "Hall Lamp Temperature", "z2mTemperatureSecondary",
+                        pluginProps={"parent_device_id": str(lamp.id)})
+    for dev in (stranger, coordinator, group, split):
+        before = len(logs.event)
+        plugin.menu_report_device(indigo.Dict({"targetDevice": str(dev.id)}),
+                                  "reportDeviceDetailsMenu")
+        said = logs.event[before:]
+        assert len(said) == 1 and said[0][0] == "WARNING", dev.name
+        assert "No device chosen" in said[0][1]
+
+
+def test_the_report_reaches_the_event_log_as_plain_ascii(plugin, lamp, logs):
+    exposes = EXPOSES + [
+        {"name": "temperature", "property": "temperature", "type": "numeric",
+         "access": 1, "unit": "°C", "label": "Température"},
+        {"name": "pm25", "property": "pm25", "type": "numeric", "access": 1,
+         "unit": "µg/m³"}]
+    plugin.bridge_devices[IEEE] = _entry(
+        description="by the stairs – café side ☃",
+        definition={"model": "9290012573A", "vendor": "Made Up Lighting",
+                    "description": "Bulb", "exposes": exposes})
+    block = _report(plugin, str(lamp.id), logs)
+    assert block.isascii()
+    assert "degC" in block and "ug/m3" in block
+    assert "by the stairs - cafe side ?" in block

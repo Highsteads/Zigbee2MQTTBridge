@@ -212,3 +212,39 @@ def test_every_device_event_has_the_device_choice_and_bridge_events_the_bridge()
     for event_id in ("bridgeOffline", "bridgeOnline", "bridgeRestartRequired",
                      "offlineCountChanged"):
         assert fields[event_id] == ["bridge"], event_id
+
+
+def test_an_event_naming_no_device_does_not_satisfy_a_device_choice(plugin):
+    """A trigger for one device must stay quiet for an event the plugin
+    cannot tie to any device, and for a name it has never heard of."""
+    _cache(plugin)
+    chosen = _trigger(plugin, "deviceAnnounced", {"bridge": "all", "deviceIeee": LAMP,
+                                                  "deviceName": "Hall Lamp"})
+    assert plugin._trigger_matches(chosen, "deviceAnnounced", HOUSE) is False
+    assert plugin._trigger_matches(chosen, "deviceAnnounced", HOUSE, fname="Unknown") is False
+    assert plugin._trigger_matches(chosen, "deviceAnnounced", HOUSE, ieee=NEWBIE,
+                                   fname="Unknown") is False
+    plugin._process_message(f"{HOUSE}/bridge/event", {"type": "device_announce", "data": {}})
+    _event(plugin, "device_announce", NEWBIE, "Unknown")
+    assert indigo.trigger.executed == []
+    _event(plugin, "device_announce", LAMP, "Hall Lamp")
+    assert indigo.trigger.executed == [chosen]
+
+
+def test_typed_text_wins_when_the_device_menu_was_never_chosen(plugin):
+    """A blank Device menu with text typed below used to save as Any device."""
+    _cache(plugin)
+    ok, saved, _ = _saved(plugin, "deviceAnnounced", {"bridge": "all", "device": "",
+                                                      "deviceText": "0x" + NEWBIE[2:].upper()})
+    assert ok and saved["device"] == "typed" and saved["deviceIeee"] == NEWBIE
+    ok, saved, _ = _saved(plugin, "deviceAnnounced", {"bridge": "all",
+                                                      "deviceText": " Porch Light "})
+    assert ok and saved["device"] == "typed" and saved["deviceName"] == "Porch Light"
+    # Any device, chosen on purpose, still wins over text left in the box,
+    # and a blank menu with a blank box is still Any device.
+    ok, saved, _ = _saved(plugin, "deviceAnnounced", {"bridge": "all", "device": "any",
+                                                      "deviceText": "Porch Light"})
+    assert ok and saved["deviceIeee"] == "" and saved["deviceName"] == ""
+    ok, saved, _ = _saved(plugin, "deviceAnnounced", {"bridge": "all", "device": "",
+                                                      "deviceText": "  "})
+    assert ok and saved["device"] == "any" and saved["deviceName"] == ""
