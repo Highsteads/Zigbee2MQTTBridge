@@ -1450,6 +1450,19 @@
                 <TriggerLabel>Valve Position Changed</TriggerLabel>
                 <ControlPageLabel>Valve Position %</ControlPageLabel>
             </State>
+            <!-- v2.25.0: the device's own words for its preset and fan mode,
+                 written from its reports. Empty on a thermostat that has
+                 neither. Built from the documents, not yet proven. -->
+            <State id="preset">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Preset Changed</TriggerLabel>
+                <ControlPageLabel>Preset</ControlPageLabel>
+            </State>
+            <State id="fanMode">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Fan Mode Changed</TriggerLabel>
+                <ControlPageLabel>Fan Mode</ControlPageLabel>
+            </State>
             <State id="battery">
                 <ValueType>Integer</ValueType>
                 <TriggerLabel>Battery Changed</TriggerLabel>

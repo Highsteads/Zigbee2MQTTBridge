@@ -139,11 +139,13 @@ from z2m_bridge_list import BRIDGE_PREFS, BridgeListMixin, check_settings, prefi
 from z2m_bridge_settings import BridgeSettingsMixin
 from z2m_bridge_tools import BridgeToolsMixin
 from z2m_change_type import ChangeTypeMixin, NewestPayload
+from z2m_climate import CLIMATE_STATES, ClimateMixin, detect_thermostat_extras
 from z2m_command_problems import CommandProblemsMixin, PROBLEM_STATES
 from z2m_creation import CreationChoicesMixin
 from z2m_debug_devices import DebugDevicesMixin
 from z2m_definition_watch import DefinitionWatchMixin
 from z2m_device_commands import DeviceCommandsMixin
+from z2m_device_options import DeviceOptionsMixin
 from z2m_device_report import DeviceReportMixin
 from z2m_groups import GroupsMixin, is_group
 from z2m_link_health import LinkHealthMixin
@@ -285,11 +287,13 @@ class Plugin(
     BridgeSettingsMixin,
     BridgeToolsMixin,
     ChangeTypeMixin,
+    ClimateMixin,
     CommandProblemsMixin,
     CreationChoicesMixin,
     DebugDevicesMixin,
     DefinitionWatchMixin,
     DeviceCommandsMixin,
+    DeviceOptionsMixin,
     DeviceReportMixin,
     DeviceStatesMixin,
     EventFiltersMixin,
@@ -586,6 +590,7 @@ class Plugin(
         self._init_creation_choices()
         # v2.22.0: the safety stops of moves a user started (hold to dim).
         self._init_device_commands()
+        self._init_climate()
         # v2.23.0: commands sent, and the ones zigbee2mqtt says were not taken.
         self._init_command_problems()
         # v2.24.0: held reporting settings, and Change Device Type.
@@ -966,6 +971,13 @@ class Plugin(
             # ShowCoolHeatEquipmentStateUI False, so it has no hvacHeaterIsOn
             # to write to (69).
             self._enable_native_prop(dev, "ShowCoolHeatEquipmentStateUI")
+            # v2.25.0: the device's own preset and fan mode words. Said in
+            # the plugin's own log, as every thermostat gets them at once.
+            dev = self._refresh_state_list_if_missing(dev, CLIMATE_STATES,
+                                                      quiet=True)
+            # Cooling, presets and fan modes are built from zigbee2mqtt's
+            # documents and not yet proven: said once per thermostat.
+            self._note_unproven_thermostat(dev)
 
         # Backfill the native attributes from what the device already holds, so
         # an existing install populates at restart rather than waiting hours for
@@ -1214,18 +1226,26 @@ class Plugin(
                                      if ("occupied_heating_setpoint" in names
                                          and "current_heating_setpoint" not in names)
                                      else "current_heating_setpoint")
-            # Native thermostat behaviour flags (heat-only TRV).
+            # Native thermostat behaviour flags. A heat-only TRV lists no
+            # cool setpoint and no fan modes, so both stay False for it; a
+            # thermostat that lists them is given them (v2.25.0).
+            extras = detect_thermostat_extras(exposes)
             props.update({
                 "NumTemperatureInputs":       1,
                 "NumHumidityInputs":          0,
                 "SupportsHeatSetpoint":       True,
-                "SupportsCoolSetpoint":       False,
+                "SupportsCoolSetpoint":       extras["SupportsCoolSetpoint"],
                 "SupportsHvacOperationMode":  "system_mode" in names,
-                "SupportsHvacFanMode":        False,
+                "SupportsHvacFanMode":        extras["SupportsHvacFanMode"],
                 # Gives the device Indigo's own hvacHeaterIsOn (heatIsOn),
                 # written from running_state (deep review 07-12-2026, 69).
                 "ShowCoolHeatEquipmentStateUI": True,
             })
+            # Only the flags that are true: a heat-only valve is made with
+            # exactly the props it always had.
+            props.update({flag: True for flag in
+                          ("has_cooling", "has_presets", "has_fan_modes")
+                          if extras[flag]})
 
         else:
             caps = {}

@@ -98,7 +98,10 @@ COPY_SUFFIX = " (replaced, safe to delete)"
 CONTROL_FLAGS = (("has_color_temp", "colour temperature"),
                  ("has_color", "colour"),
                  ("has_tilt", "tilt"),
-                 ("SupportsHvacOperationMode", "a heating mode"))
+                 ("SupportsHvacOperationMode", "a heating mode"),
+                 ("has_cooling", "cooling"),
+                 ("has_fan_modes", "fan modes"),
+                 ("has_presets", "presets"))
 
 
 def _text(value):

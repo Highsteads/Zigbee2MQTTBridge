@@ -363,6 +363,24 @@ class MenusMixin:
                 continue
 
             detector = self._CAP_DETECTORS.get(type_id)
+            if type_id == "z2mThermostat":
+                # v2.25.0: cooling, presets and fan modes, where the
+                # definition lists them. A thermostat with nothing to gain or
+                # lose is passed over exactly as it always was.
+                data = by_ieee.get((dev.pluginProps.get("ieee_address") or "").strip())
+                if data is None:
+                    data = by_fname.get((
+                        self._device_prefix(dev),
+                        (dev.pluginProps.get("friendly_name") or "").strip()))
+                try:
+                    updated = self._refresh_thermostat_extras(dev, data)
+                except Exception as e:
+                    self.exception_handler(e, log_failing_statement=True,
+                                           context=f"refresh caps for {dev.name}")
+                    updated = False
+                if updated:
+                    changed += 1
+                    continue
             if detector is None:
                 # No capability detector for this type (z2mRepeater, z2mCover,
                 # z2mButton handled inline at create time). Still re-apply

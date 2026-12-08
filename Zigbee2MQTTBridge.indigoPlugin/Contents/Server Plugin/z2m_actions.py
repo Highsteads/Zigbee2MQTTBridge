@@ -413,6 +413,10 @@ class ActionsMixin:
         class has its OWN action attribute — .deviceAction raises here).
         Setpoints publish the z2m key stored in the device's setpoint_key prop
         (current_heating_setpoint by default; some TRVs use occupied_).
+
+        Cool, the cool setpoint and Indigo's two fan modes are sent only where
+        the device's own definition lists them (z2m_climate.py, v2.25.0);
+        heat, auto and off go as they always did.
         """
         cmd    = action.thermostatAction
         fname  = dev.pluginProps.get("friendly_name", "")
@@ -462,21 +466,36 @@ class ActionsMixin:
             except Exception:
                 pass
             z2m_mode = mode_map.get(action.actionMode)
+            try:
+                wants_cool = action.actionMode == indigo.kHvacMode.Cool
+            except Exception:
+                wants_cool = False
             if z2m_mode:
                 self._publish_cmd(f"{prefix}/{fname}/set",
                                   {"system_mode": z2m_mode}, dev,
                                   f"set mode {z2m_mode}")
+            elif wants_cool and self._thermostat_cool_mode(
+                    dev, f"{prefix}/{fname}/set"):
+                pass    # sent, or refused with its own reason
             else:
+                modes = ("heat/cool/auto/off" if self._thermostat_can_cool(dev)
+                         else "heat/auto/off")
                 log(f"{dev.name}: HVAC mode {action.actionMode} not supported "
-                    f"(heat/auto/off only)", level="WARNING")
+                    f"({modes} only)", level="WARNING")
+        elif cmd in (indigo.kThermostatAction.SetCoolSetpoint,
+                     indigo.kThermostatAction.IncreaseCoolSetpoint,
+                     indigo.kThermostatAction.DecreaseCoolSetpoint):
+            self._thermostat_cool_setpoint(action, dev, f"{prefix}/{fname}/set")
+        elif cmd == indigo.kThermostatAction.SetFanMode:
+            self._thermostat_fan_mode(action, dev, f"{prefix}/{fname}/set")
         elif cmd in (indigo.kThermostatAction.RequestStatusAll,
                      indigo.kThermostatAction.RequestTemperatures,
                      indigo.kThermostatAction.RequestSetpoints,
                      indigo.kThermostatAction.RequestMode):
             self._status_request(dev)
         else:
-            log(f"Unhandled thermostat action {cmd} for {dev.name} "
-                f"(cooling is not supported on z2m TRVs)", level="WARNING")
+            log(f"Unhandled thermostat action {cmd} for {dev.name}",
+                level="WARNING")
 
     def _no_setpoint_to_step(self, dev):
         """Increase or Decrease Heat Setpoint on a valve that has reported no
@@ -688,6 +707,12 @@ class ActionsMixin:
         # v2.25.0: the zigbee2mqtt device that takes a failed one's place.
         if typeId == "replaceDevice":
             self._validate_replace_action(valuesDict, deviceId, errors)
+        # v2.25.0: a preset the thermostat itself lists.
+        if typeId == "setThermostatPreset":
+            self._validate_thermostat_preset_action(valuesDict, deviceId, errors)
+        # v2.25.0: one of zigbee2mqtt's own options for the device.
+        if typeId == "setDeviceOption":
+            self._validate_device_option_action(valuesDict, deviceId, errors)
         if typeId == "publishCustom":
             raw = (valuesDict.get("json_payload") or "").strip()
             try:

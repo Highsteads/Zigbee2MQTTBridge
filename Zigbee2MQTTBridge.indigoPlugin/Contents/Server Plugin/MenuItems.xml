@@ -229,6 +229,57 @@
             </Field>
         </ConfigUI>
     </MenuItem>
+    <MenuItem id="deviceOptionsMenu">
+        <Name>zigbee2mqtt Device Options...</Name>
+        <CallbackMethod>menu_device_options</CallbackMethod>
+        <ConfigUI>
+            <Field id="targetDevice" type="menu">
+                <Label>Device:</Label>
+                <List class="self" method="list_radio_devices" dynamicReload="true"/>
+                <CallbackMethod>device_option_device_chosen</CallbackMethod>
+            </Field>
+            <Field id="option" type="menu" defaultValue="none">
+                <Label>Option:</Label>
+                <List class="self" method="list_device_options" dynamicReload="true"/>
+                <CallbackMethod>device_option_chosen</CallbackMethod>
+            </Field>
+            <Field id="optionKind" type="textfield" defaultValue="none" hidden="true">
+                <Label>Kind:</Label>
+            </Field>
+            <Field id="optionNow" type="textfield" defaultValue="" readonly="YES" visibleBindingId="optionKind" visibleBindingValue="enum, binary, number, text, list">
+                <Label>Set to now:</Label>
+            </Field>
+            <Field id="optionTakes" type="textfield" defaultValue="" readonly="YES" visibleBindingId="optionKind" visibleBindingValue="enum, binary, number, text, list">
+                <Label>It takes:</Label>
+            </Field>
+            <Field id="optionAbout" type="textfield" defaultValue="" readonly="YES" visibleBindingId="optionKind" visibleBindingValue="enum, binary, number, text, list">
+                <Label>About it:</Label>
+            </Field>
+            <Field id="enumValue" type="menu" defaultValue="none" visibleBindingId="optionKind" visibleBindingValue="enum" alwaysUseInDialogHeightCalc="true">
+                <Label>New value:</Label>
+                <List class="self" method="list_device_option_values" dynamicReload="true"/>
+            </Field>
+            <Field id="binaryValue" type="checkbox" defaultValue="false" visibleBindingId="optionKind" visibleBindingValue="binary">
+                <Label>On:</Label>
+                <Description>Tick for on, untick for off</Description>
+            </Field>
+            <Field id="numberValue" type="textfield" defaultValue="" visibleBindingId="optionKind" visibleBindingValue="number">
+                <Label>New number:</Label>
+            </Field>
+            <Field id="textValue" type="textfield" defaultValue="" visibleBindingId="optionKind" visibleBindingValue="text, list">
+                <Label>New value:</Label>
+            </Field>
+            <Field id="label_option_info" type="label" fontSize="small">
+                <Label>These are settings zigbee2mqtt keeps about the device, such as a calibration offset or how long it holds occupancy. They are not settings of the device itself. The list shows the device's own options first, then the ones every device has, each with what it is set to now. Choose one, give its new value and run this. One request is sent, once, and the Event Log says what zigbee2mqtt changed and whether it must be restarted. A list is typed with commas between its items.</Label>
+            </Field>
+            <Field id="label_option_never" type="label" fontSize="small">
+                <Label>Options that take the device out of zigbee2mqtt, rename it, change what the MQTT broker does with its messages or have to do with a secret are never offered. A group of values cannot be set from here, and an option cannot be cleared.</Label>
+            </Field>
+            <Field id="label_option_proof" type="label" fontSize="small">
+                <Label>Built from zigbee2mqtt's documents and not yet proven on a running zigbee2mqtt. Please say how it behaves, good or bad, on the plugin's issues page.</Label>
+            </Field>
+        </ConfigUI>
+    </MenuItem>
     <MenuItem id="setLogLevelMenu">
         <Name>Set zigbee2mqtt Log Level...</Name>
         <CallbackMethod>menu_set_log_level</CallbackMethod>

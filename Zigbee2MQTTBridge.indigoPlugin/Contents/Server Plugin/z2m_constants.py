@@ -108,9 +108,14 @@ _HANDLED_KEYS_BY_TYPE = {
                              "pir", "contact", "temperature", "humidity", "pressure",
                              "illuminance", "illuminance_lux", "battery"},
     "z2mLock":              {"state", "lock_state", "battery"},
+    # preset and fan_mode are the declared states `preset` and `fanMode`
+    # (v2.25.0). occupied_cooling_setpoint is NOT here: it reaches Indigo's
+    # setpointCool only on a thermostat that has one to set, so it is still
+    # picked up as the plain state it always was.
     "z2mThermostat":        {"local_temperature", "current_heating_setpoint",
                              "occupied_heating_setpoint", "system_mode",
-                             "running_state", "position", "battery"},
+                             "running_state", "position", "battery",
+                             "preset", "fan_mode"},
 }
 
 # Conservative fallback for any type not in the table (e.g. future types):

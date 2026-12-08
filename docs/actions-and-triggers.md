@@ -30,6 +30,8 @@ These are under **Device Actions** when you add an action.
 | **Refresh Device State** | The same as **Send Status Request**: asks zigbee2mqtt to read the device's current state. Its window holds a note and nothing to set. |
 | **Hold Reporting Settings** | Gives the device reporting figures to keep, the same as **Hold Reporting Settings...** in [the plugin menu](plugin-menu.md), which explains the figures. It sends nothing unless **Send now** is ticked. A script can run it with `source`, `figures`, `copyTo` and `applyNow`. |
 | **Set Device Feature** | Sets one thing a device can be told that no other action covers, such as a plug's power-on behaviour, a sensor's sensitivity or a siren's volume. Choose the feature from the list zigbee2mqtt gives for that device, then the value, and the window checks it before it saves — see below. |
+| **Set zigbee2mqtt Device Option** | Changes one of the settings zigbee2mqtt keeps about a device, such as a temperature offset or how long it holds occupancy, the same as **zigbee2mqtt Device Options...** in [the plugin menu](plugin-menu.md) — see below. |
+| **Set Thermostat Preset** | For a thermostat that has presets, such as manual, eco or away. The list shows that device's own presets, as zigbee2mqtt gives them, and the one you choose is sent once. A thermostat with no presets is refused with a warning. A script gives it the preset's name as `preset`. Built from the documents, not yet proven. |
 | **Publish Custom Payload** | Sends a device a setting, or anything else, in the form zigbee2mqtt understands, for anything the other actions do not cover — see below. |
 | **Cancel Device Firmware Update** | Cancels a scheduled update, or stops one that is installing. |
 | **Stop Blind** | Stops a blind where it is, part way up or down. |
@@ -81,6 +83,24 @@ Every Zigbee device has things it can be told beyond on and off, and zigbee2mqtt
 3. Give the value. A feature with a fixed set of choices shows them in a list, an on or off feature shows a tick box, and a number shows what it takes: its range, its step, its unit and any names it also takes, such as **previous**.
 
 The window checks the value against what zigbee2mqtt says the device takes, and will not save one it would refuse. When the action runs, it checks again and sends the value once. It never sends it a second time.
+
+### Set zigbee2mqtt Device Option
+
+*Built from the documents, not yet proven on a running zigbee2mqtt.*
+
+zigbee2mqtt keeps some settings of its own about each device. They are not settings of the device: they change what zigbee2mqtt does with what the device sends. A temperature sensor has an offset to correct its reading and a number of decimal places, a motion sensor has the time occupancy is held, a light has a fade time, and every device has a few more, such as **debounce**, which joins a burst of messages into one. Until now they could only be changed in zigbee2mqtt's own pages.
+
+1. Add the action and choose the device.
+2. Choose the **Option**. The list shows the device's own options first, then the ones every device has. Each row says what the option takes and what it is set to now.
+3. Give the new value. A list is typed with commas between its items.
+
+The window checks the value against the option: its kind, its range and its step. When the action runs it checks again, then sends zigbee2mqtt one request, once. zigbee2mqtt answers with what the option was and what it is now, and whether zigbee2mqtt has to be restarted for the change to take effect. For the action, that answer goes to the plugin's own log file. A restart that is needed, an answer that does not match what was asked, and an error all go to the Event Log. If zigbee2mqtt has not answered within a minute the Event Log says so, and the request is not sent again.
+
+A script gives the option's name as `option` and its value as `value`.
+
+Some options are never offered, whatever zigbee2mqtt lists: **disabled** and **friendly_name**, which change the device in zigbee2mqtt itself, **retain**, **qos** and **retention**, which change what the MQTT broker does with the device's messages, and any option to do with a secret, such as a lock's PIN. An option made of several values together cannot be set from here, and an option cannot be cleared. Use zigbee2mqtt's own pages for those.
+
+Take care with the options that filter values out: a value zigbee2mqtt no longer publishes is a value the Indigo device no longer hears. Turning **availability** off for a device means it never shows as offline.
 
 - A feature the plugin already keeps at a value, in the device's own **Device Settings**, is marked **held** in the list. Change it here and the plugin puts its own value back the next time the device reports, and the plugin's own log says so. To change the value kept, use the device's **Device Settings** section, described on the [Settings](settings.md) page.
 - The list cannot show a value kept by a script of your own, or by a lock on the device itself. Those put the value back in the same way.
@@ -203,4 +223,6 @@ The plugin covers more than its author's own devices, so the parts below are bui
 | **Hold Reporting Settings** and **Re-apply Reporting**, and the request under the newer name zigbee2mqtt 3.0 is to need | Built from zigbee2mqtt's source, not yet proven |
 | **Change Device Type** | Built from Indigo's documents, not yet proven on a real Indigo server |
 | **Replace a Device** | Built from the documents, not yet proven on a real Indigo server |
+| **Set zigbee2mqtt Device Option**: the request, zigbee2mqtt's answer, and that its settings message holds each device's options | Built from the documents, not yet proven |
+| **Set Thermostat Preset**, and a thermostat's **Cool** mode, cool setpoint and fan modes | Built from the documents, not yet proven |
 | The windows of **Refresh Device State** and the three Stop actions, which hold a note only | Not yet seen in the Indigo client |

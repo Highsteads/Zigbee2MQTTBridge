@@ -76,6 +76,8 @@ kRelayDeviceSubType  = _Enum("kRelayDeviceSubType")
 kStateImageSel       = _Enum("kStateImageSel")
 kProtocol            = _Enum("kProtocol")
 kHvacMode            = _Enum("kHvacMode")
+# Live members of indigo.kFanMode (tests/test_indigo_names_exist.py).
+kFanMode             = _StrictEnum("kFanMode", ("AlwaysOn", "Auto"))
 
 
 # ── server-side log / Dict ────────────────────────────────────────────────────
@@ -468,6 +470,12 @@ class FakeDevice:
         # ShowCoolHeatEquipmentStateUI for support. Whether Indigo refuses the
         # write without it is not measured; refusing is the safe model.
         "hvacHeaterIsOn":   "ShowCoolHeatEquipmentStateUI",
+        "hvacCoolerIsOn":   "ShowCoolHeatEquipmentStateUI",
+        # The cool setpoint and the fan mode belong to a thermostat that says
+        # it has them. Whether Indigo refuses the write without the prop is
+        # not measured either; refusing is again the safe model.
+        "setpointCool":     "SupportsCoolSetpoint",
+        "hvacFanMode":      "SupportsHvacFanMode",
     }
 
     # ── server-side methods plugin.py calls on the device object ─────────────
@@ -865,6 +873,7 @@ def install():
     mod.kStateImageSel       = kStateImageSel
     mod.kProtocol            = kProtocol
     mod.kHvacMode            = kHvacMode
+    mod.kFanMode             = kFanMode
 
     sys.modules["indigo"] = mod
     return mod

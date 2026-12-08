@@ -80,6 +80,22 @@ Raising or lowering the setpoint starts from the setpoint the valve last reporte
 |---|---|
 | **Running State** | Whether the valve is heating right now, as the valve reports it. Indigo's own heating indicator follows it, so its thermostat controls show when the valve is heating. |
 | **Valve Position %** | How far open the valve is, on valves that report it. |
+| **Preset** | The preset the device says it is in, such as manual, eco or away, in the device's own word. Empty on a device that has none. |
+| **Fan Mode** | The fan mode the device reports, in its own word, such as auto, low or high. Empty on a device with no fan. |
+
+### Cooling, presets and fan modes
+
+*Built from the documents, not yet proven on a real device.*
+
+Some Zigbee heating controls do more than heat: an air-conditioning controller cools and has a fan, and many radiator valves have presets. zigbee2mqtt lists what each device has, and the plugin follows that list. A radiator valve that only heats lists none of this, and it works exactly as it did before.
+
+- **Cooling.** Where the device lists a cool mode, Indigo's **Cool** mode is sent to it, and **Heat Cool** is sent as the device's automatic mode, as it always was. Where it lists a cool setpoint, Indigo shows one and you can set it, raise it and lower it. Raising or lowering starts from the cool setpoint the device last reported, and sends nothing until it has reported one.
+- **Fan.** Indigo has two fan modes, **Auto** and **Always On**. They are sent as the device's **auto** and **on**, where the device lists them. Its other fan modes, such as low or high, show in **Fan Mode** and can be sent with **Set Device Feature**.
+- **Presets.** The **Set Thermostat Preset** action lists the device's own presets and sends the one you choose. See [Actions and triggers](actions-and-triggers.md).
+
+Anything the device does not list is refused with a plain warning in the Event Log, and nothing is sent. Indigo's mode, setpoints and fan mode always show what the device last reported, never what was last sent, so a command the device did not take does not show as taken. A mode Indigo has no word for, such as dry or fan only, leaves Indigo's mode as it was.
+
+A thermostat made before version 2.25.0 gains the two new states when the plugin starts, and **Set Thermostat Preset** lists its presets straight away. Indigo shows a cool setpoint and a fan control for it only after you run **Refresh Device Capabilities** from the plugin's menu, which never happens by itself. The first time a thermostat is found to have cooling, presets or fan modes, when it is made or when that menu item finds them, the Event Log says once that the support is not yet proven and asks for a report.
 
 ## Z2M Contact Sensor
 

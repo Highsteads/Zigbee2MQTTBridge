@@ -139,6 +139,56 @@
         </ConfigUI>
         <CallbackMethod>action_set_device_feature</CallbackMethod>
     </Action>
+    <!-- v2.25.0: one of zigbee2mqtt's own options for the device. Built from
+         the documents, not yet proven. -->
+    <Action id="setDeviceOption"
+            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mRepeater,self.z2mCover,self.z2mButton,self.z2mLock,self.z2mThermostat"
+            uiPath="DeviceActions">
+        <Name>Set zigbee2mqtt Device Option</Name>
+        <ConfigUI>
+            <Field id="option" type="menu" defaultValue="none">
+                <Label>Option:</Label>
+                <List class="self" method="list_device_options" dynamicReload="true"/>
+                <CallbackMethod>device_option_chosen</CallbackMethod>
+            </Field>
+            <Field id="optionKind" type="textfield" defaultValue="none" hidden="true">
+                <Label>Kind:</Label>
+            </Field>
+            <Field id="optionNow" type="textfield" defaultValue="" readonly="YES" visibleBindingId="optionKind" visibleBindingValue="enum, binary, number, text, list">
+                <Label>Set to now:</Label>
+            </Field>
+            <Field id="optionTakes" type="textfield" defaultValue="" readonly="YES" visibleBindingId="optionKind" visibleBindingValue="enum, binary, number, text, list">
+                <Label>It takes:</Label>
+            </Field>
+            <Field id="optionAbout" type="textfield" defaultValue="" readonly="YES" visibleBindingId="optionKind" visibleBindingValue="enum, binary, number, text, list">
+                <Label>About it:</Label>
+            </Field>
+            <Field id="enumValue" type="menu" defaultValue="none" visibleBindingId="optionKind" visibleBindingValue="enum" alwaysUseInDialogHeightCalc="true">
+                <Label>New value:</Label>
+                <List class="self" method="list_device_option_values" dynamicReload="true"/>
+            </Field>
+            <Field id="binaryValue" type="checkbox" defaultValue="false" visibleBindingId="optionKind" visibleBindingValue="binary">
+                <Label>On:</Label>
+                <Description>Tick for on, untick for off</Description>
+            </Field>
+            <Field id="numberValue" type="textfield" defaultValue="" visibleBindingId="optionKind" visibleBindingValue="number">
+                <Label>New number:</Label>
+            </Field>
+            <Field id="textValue" type="textfield" defaultValue="" visibleBindingId="optionKind" visibleBindingValue="text, list">
+                <Label>New value:</Label>
+            </Field>
+            <Field id="label_option_info" type="label" fontSize="small">
+                <Label>Changes one setting zigbee2mqtt keeps about this device, such as a calibration offset or how long it holds occupancy. It is not a setting of the device itself. One request is sent each time the action runs, and never repeated. The plugin's own log says what zigbee2mqtt changed. A restart that is needed, or an error, reaches the Event Log. A list is typed with commas between its items.</Label>
+            </Field>
+            <Field id="label_option_never" type="label" fontSize="small">
+                <Label>Options that take the device out of zigbee2mqtt, rename it, change what the MQTT broker does with its messages or have to do with a secret are never offered. A group of values cannot be set from here, and an option cannot be cleared.</Label>
+            </Field>
+            <Field id="label_option_proof" type="label" fontSize="small">
+                <Label>Built from zigbee2mqtt's documents and not yet proven on a running zigbee2mqtt. Please say how it behaves, good or bad, on the plugin's issues page.</Label>
+            </Field>
+        </ConfigUI>
+        <CallbackMethod>action_set_device_option</CallbackMethod>
+    </Action>
     <Action id="updateFirmware"
             deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mCover,self.z2mRepeater,self.z2mButton,self.z2mLock,self.z2mThermostat">
         <Name>Update Device Firmware</Name>
@@ -363,6 +413,22 @@
             </Field>
         </ConfigUI>
         <CallbackMethod>action_set_cover_tilt</CallbackMethod>
+    </Action>
+
+    <!-- v2.25.0: a thermostat's own presets, listed from zigbee2mqtt's
+         definition of it. Built from the documents, not yet proven. -->
+    <Action id="setThermostatPreset" deviceFilter="self.z2mThermostat" uiPath="DeviceActions">
+        <Name>Set Thermostat Preset</Name>
+        <ConfigUI>
+            <Field id="preset" type="menu">
+                <Label>Preset:</Label>
+                <List class="self" method="list_thermostat_presets" dynamicReload="true"/>
+            </Field>
+            <Field id="label_preset_info" type="label" fontSize="small">
+                <Label>The presets listed are the ones zigbee2mqtt says this thermostat has. The Preset state changes when the thermostat reports the new one, not when this is sent. Built from zigbee2mqtt's documents and not yet proven on a real thermostat.</Label>
+            </Field>
+        </ConfigUI>
+        <CallbackMethod>action_set_thermostat_preset</CallbackMethod>
     </Action>
 
     <!-- v2.24.0: reporting figures held for a device. Saving sends nothing

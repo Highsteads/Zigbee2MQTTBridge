@@ -619,7 +619,12 @@ class MqttMixin:
         """
         if device_type_id == "z2mThermostat":
             sp_key = (dev_props or {}).get("setpoint_key") or "current_heating_setpoint"
-            return {"local_temperature": "", sp_key: "", "system_mode": ""}
+            payload = {"local_temperature": "", sp_key: "", "system_mode": ""}
+            # v2.25.0: a thermostat with cooling, presets or fan modes is
+            # also asked for those its definition says can be read.
+            for key in self._thermostat_get_extras(dev_props):
+                payload.setdefault(key, "")
+            return payload
         if device_type_id == "z2mLight" and dev_props is not None:
             payload = {"state": "", "brightness": ""}
             if dev_props.get("has_color_temp"):

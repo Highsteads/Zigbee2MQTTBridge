@@ -1317,6 +1317,11 @@ class StateProcessingMixin:
         local_temperature -> temperatureInput1, current/occupied_heating_setpoint
         -> setpointHeat, system_mode -> hvacOperationMode. running_state and the
         (read-only) valve `position` land in custom states.
+
+        v2.25.0: a thermostat that cools reports "cool" (hvacOperationMode
+        Cool), and its cool setpoint, fan mode, preset and cooler state come
+        from _climate_updates (z2m_climate.py). Every one of Indigo's states
+        is written from the report, never from a command.
         """
         updates = []
 
@@ -1342,11 +1347,13 @@ class StateProcessingMixin:
         if "system_mode" in payload:
             mode = str(payload["system_mode"]).strip().lower()
             hvac = {"heat": indigo.kHvacMode.Heat,
+                    "cool": indigo.kHvacMode.Cool,
                     "auto": indigo.kHvacMode.HeatCool,
                     "off":  indigo.kHvacMode.Off}.get(mode)
             if hvac is not None:
                 updates.append(("hvacOperationMode", hvac))
 
+        running = None
         if "running_state" in payload:
             running = _text_word(payload["running_state"])
             if running is not None:
@@ -1359,6 +1366,8 @@ class StateProcessingMixin:
                 if (running in ("heat", "idle")
                         and dev.pluginProps.get("ShowCoolHeatEquipmentStateUI", False)):
                     updates.append(("hvacHeaterIsOn", running == "heat"))
+
+        updates.extend(self._climate_updates(dev, payload, running))
 
         if "position" in payload:
             try:

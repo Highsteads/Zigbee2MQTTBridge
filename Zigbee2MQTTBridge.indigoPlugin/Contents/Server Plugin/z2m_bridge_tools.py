@@ -55,6 +55,8 @@ REPLY_WAIT = {"backup": 180, "coordinator_check": 180, "restart": 60,
               # v2.24.0: one reporting entry, under either of the two names
               # zigbee2mqtt has had for the request (see z2m_reporting.py).
               "device/reporting/configure": 60, "device/configure_reporting": 60,
+              # v2.25.0: one option of one device (see z2m_device_options.py).
+              "device/options": 60,
               # The house network map took 130 s on 02-10-2026 (17 routers,
               # a second apart); allow for a much larger network.
               "networkmap": 900}
@@ -189,6 +191,8 @@ class BridgeToolsMixin:
             self._report_options_reply(prefix, request, data, ok, error)
         elif kind in REPORTING_KINDS:                          # v2.24.0
             self._report_reporting_reply(prefix, request, data, ok, error)
+        elif kind == "device/options":                         # v2.25.0
+            self._report_device_option(prefix, request, data, ok, error)
         elif kind == "device/configure":
             name = request.get("name", "The device")
             if ok and request.get("held_reporting"):
@@ -231,6 +235,7 @@ class BridgeToolsMixin:
                                     if request.get("seconds") else
                                     "the request to close pairing"),
                     "device/interview": f"the request to interview {request.get('name', 'the device')} again",
+                    "device/options": f"the request to change an option of {request.get('name', 'the device')}",
                     "options": ("the request to put its log level back"
                                 if request.get("purpose") == "restore" else
                                 "the request to change its log level"),

@@ -102,6 +102,10 @@ The older way still works: delete the Indigo device and run **Discover & Create 
 
 The plugin never changes or replaces a device by itself, with one exception. A device that came in as a **Z2M Sensor**, **Z2M Repeater**, **Z2M Relay** or **Z2M Temperature Sensor**, and then turns out to be a plain button, is replaced by a **Z2M Button / Scene** when it sends a live press. That happens only when zigbee2mqtt's own record of the device, on the same zigbee2mqtt, is complete and shows a button and nothing else. A device that reports presence, motion, a door or window, or any alarm is never replaced, and nor is one whose kind you chose with **Change Device Type...**.
 
+## A thermostat can cool, or has a fan, and Indigo does not show the controls
+
+A thermostat made before version 2.25.0 was made as heating only. Choose **Plugins → Zigbee2MQTT Bridge → Refresh Device Capabilities**, which reads what zigbee2mqtt says the device can do and gives it Indigo's cool setpoint and fan control where the device lists them. A device that lists none of these is left alone. Presets need no refresh: the **Set Thermostat Preset** action reads them from zigbee2mqtt's list each time. This is built from the documents and not yet proven, so if Indigo's controls do not change, say so on the [Indigo forum](https://forums.indigodomo.com) or as a GitHub issue, naming the device.
+
 ## A Zigbee device has failed and a new one has taken its place
 
 Pair the new device in zigbee2mqtt, then choose **Plugins → Zigbee2MQTT Bridge → Replace a Device...**. It keeps the old Indigo device, with its id, name, triggers and settings, and points it at the new Zigbee device. If the plugin has already made an Indigo device for the new one, that device is switched off and renamed so you can tell it is safe to delete. It is never deleted for you. [The plugin menu](plugin-menu.md) page says what is checked first. It is not yet proven, so back up your database before you use it.
