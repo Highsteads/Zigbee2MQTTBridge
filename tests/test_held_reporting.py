@@ -137,6 +137,11 @@ class House:
             payload["error"] = error
         self.plugin._process_message(f"{HOUSE}/bridge/response/{kind}", payload)
 
+    def steady(self, seconds=rep.STEADY_SECONDS):
+        """The run loop's check, `seconds` after the last list: an automatic
+        send waits until a device's list has stood still for a minute."""
+        self.plugin._check_reporting_steady(now=time.time() + seconds)
+
     def sent(self):
         """(attribute, shortest, longest, change, device id) for each request."""
         return [(p["attribute"], p["minimum_report_interval"],
@@ -688,6 +693,7 @@ def test_the_setting_is_off_by_default_and_then_nothing_is_ever_sent(house, logs
     logs.event.clear()
     for _ in range(3):
         house.lists()                      # differs every time
+        house.steady()
     assert house.out == []
     assert logs.event_messages == []
 
@@ -697,6 +703,7 @@ def test_the_setting_saved_as_off_in_any_form_sends_nothing(house, stored):
     house.plugin.pluginPrefs["putHeldReportingBack"] = stored
     house.hold()
     house.lists()
+    house.steady()
     assert house.out == []
 
 
@@ -704,9 +711,13 @@ def test_ticked_a_changed_list_sends_the_held_figures_once(house, logs):
     _auto(house)
     house.hold()
     house.lists(a=WANTED)
+    house.steady()
     assert house.out == []                 # matches: nothing to do
     logs.event.clear()
     house.lists()                          # the device was set up again
+    house.steady(rep.STEADY_SECONDS - 1)
+    assert house.out == [], "not until its list has stood still for a minute"
+    house.steady()
     assert len(house.out) == 1 and house.out[0][0] == OLD
     assert logs.event_messages == [], "said in the plugin's own log until it is done"
     assert logs.activity_has("Kettle Plug: zigbee2mqtt shows different reporting from "
@@ -722,6 +733,7 @@ def test_ticked_a_changed_list_sends_the_held_figures_once(house, logs):
         "they were sent again, and zigbee2mqtt set 3 reporting entries (rmsVoltage, "
         "activePower and currentSummDelivered)."]
     house.lists(a=WANTED)
+    house.steady()
     assert len(house.out) == 3
 
 
@@ -729,6 +741,7 @@ def test_ticked_a_device_with_nothing_held_is_never_sent_anything(house):
     _auto(house)
     for _ in range(3):
         house.lists()
+        house.steady()
     assert house.out == []
 
 
@@ -736,8 +749,10 @@ def test_ticked_a_replayed_list_sends_nothing(house):
     _auto(house)
     house.hold()
     house.lists(retained=True)
+    house.steady()
     assert house.out == []
     house.lists()
+    house.steady()
     assert len(house.out) == 1
 
 
@@ -747,15 +762,18 @@ def test_ticked_it_is_sent_at_most_once_in_six_hours(house, monkeypatch):
     clock = [1_800_000_000.0]
     monkeypatch.setattr(time, "time", lambda: clock[0])
     house.lists()
+    house.steady()
     assert len(house.out) == 1
     house.answer(status="error", error="Timeout")          # asleep: 2 dropped
     assert len(house.out) == 1
     for step in (60, 3600, 4 * 3600):
         clock[0] += step
         house.lists()
+        house.steady()
     assert len(house.out) == 1, "five hours and a bit on: still within six hours"
     clock[0] += 3600
     house.lists()
+    house.steady()
     assert len(house.out) == 2
 
 
@@ -781,6 +799,7 @@ def test_ticked_nothing_is_sent_while_the_device_is_out_of_reach(house, how):
     entries = [_entry(PLUG_A, "Kettle Plug"), _entry(PLUG_B, "Lamp Plug"),
                _entry(OTHER, "Fan Plug", model="PLUG-9")]
     plugin._process_bridge_devices(entries, prefix=HOUSE)
+    house.steady()
     assert house.out == []
     # Back in reach, the next list sends it: being out of reach used up nothing.
     plugin._offline_marked.pop(house.a.id, None)
@@ -789,6 +808,7 @@ def test_ticked_nothing_is_sent_while_the_device_is_out_of_reach(house, how):
     plugin._bridge_state_cache[HOUSE] = "online"
     plugin.mqtt_connected = True
     plugin._process_bridge_devices(entries, prefix=HOUSE)
+    house.steady()
     assert len(house.out) == 1
 
 
@@ -800,6 +820,7 @@ def test_ticked_figures_zigbee2mqtt_takes_but_does_not_show_are_never_sent_in_a_
     monkeypatch.setattr(time, "time", lambda: clock[0])
     stuck = {ENERGY: (120, 1800, 1)}        # takes it, shows another change
     house.lists(a=stuck)
+    house.steady()
     assert len(house.out) == 1
     house.answer(then=(stuck, None, None))
     warned = logs.at("WARNING")
@@ -810,10 +831,12 @@ def test_ticked_figures_zigbee2mqtt_takes_but_does_not_show_are_never_sent_in_a_
     for _ in range(4):
         clock[0] += 7 * 3600
         house.lists(a=stuck)
+        house.steady()
     assert len(house.out) == 1, "the same difference is never sent again by itself"
     assert len(logs.at("WARNING")) == 1
     clock[0] += 7 * 3600
     house.lists(a={ENERGY: (5, 3600, 1)})   # something new changed it
+    house.steady()
     assert len(house.out) == 2
     # A user can still send it whenever they like.
     house.answer(then=(stuck, None, None))
@@ -828,10 +851,12 @@ def test_ticked_a_failure_is_a_warning_once_then_the_plugins_own_log(house, logs
     clock = [1_800_000_000.0]
     monkeypatch.setattr(time, "time", lambda: clock[0])
     house.lists()
+    house.steady()
     house.answer(status="error", error="Timeout")
     assert len(logs.at("WARNING")) == 1 and "could not set its reporting" in logs.at("WARNING")[0]
     clock[0] += 7 * 3600
     house.lists()
+    house.steady()
     house.answer(status="error", error="Timeout")
     assert len(house.out) == 2
     assert len(logs.at("WARNING")) == 1
@@ -844,6 +869,7 @@ def test_ticked_a_list_that_comes_while_a_send_is_in_hand_starts_nothing_more(ho
     house.plugin.menu_reapply_reporting({"targetDevice": "all"})
     for _ in range(4):
         house.lists()                      # each request republishes the list
+        house.steady()
     assert len(house.out) == 1
 
 
@@ -851,12 +877,230 @@ def test_new_figures_forget_what_was_sent_for_the_old_ones(house, monkeypatch):
     _auto(house)
     house.hold(figures="1 seMetering currentSummDelivered 120 1800 25")
     house.lists()
+    house.steady()
     house.answer(status="error", error="Timeout")
     house.lists()
+    house.steady()
     assert len(house.out) == 1             # within six hours
     house.hold(figures="1 seMetering currentSummDelivered 90 1800 25")
     house.lists()
+    house.steady()
     assert len(house.out) == 2 and house.out[1][1]["minimum_report_interval"] == 90
+
+
+# ── Waiting for zigbee2mqtt to finish its own set-up (audit F4, N2) ──────────
+
+def test_ticked_it_waits_for_zigbee2mqtts_own_set_up_after_a_pairing(house, logs,
+                                                                      monkeypatch):
+    """The order the F4 audit worked out from zigbee2mqtt's configure
+    extension, not recorded from a live bridge: the list published when the
+    interview ends shows no reporting yet, zigbee2mqtt then sets its own and
+    publishes the list again. Figures sent at the first list would be put
+    back to zigbee2mqtt's at once, and then wait six hours."""
+    _auto(house)
+    house.hold()
+    clock = [1_800_000_000.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    house.lists(a={})                       # the interview has just ended
+    house.steady(30)
+    assert house.out == []
+    clock[0] += 20
+    house.lists()                           # zigbee2mqtt has set its own
+    house.steady(rep.STEADY_SECONDS - 1)
+    assert house.out == [], "the minute starts again when the list changes"
+    house.steady()
+    assert len(house.out) == 1
+    house.answer(then=({VOLTS: (20, 600, 5), WATTS: (5, 3600, 5), ENERGY: (5, 3600, 1)},
+                       None, None))
+    house.answer(then=({VOLTS: (20, 600, 5), WATTS: (15, 600, 8), ENERGY: (5, 3600, 1)},
+                       None, None))
+    house.answer(then=(WANTED, None, None))
+    assert [row[0] for row in house.sent()] == [
+        "rmsVoltage", "activePower", "currentSummDelivered"]
+    assert logs.at("WARNING") == []
+    for _ in range(3):
+        clock[0] += 600
+        house.lists(a=WANTED)
+        house.steady()
+    assert len(house.out) == 3
+
+
+def test_ticked_a_list_that_never_stands_still_sends_nothing(house, monkeypatch):
+    _auto(house)
+    house.hold()
+    clock = [1_800_000_000.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    for step in range(120):                 # an hour, a changed list every 30 s
+        clock[0] += 30
+        house.lists(a={VOLTS: (5, 3600 + step, 5), WATTS: (5, 3600, 5),
+                       ENERGY: (5, 3600, 1)})
+        house.plugin._check_reporting_steady(now=clock[0] + 29)
+    assert house.out == []
+    house.steady()                          # then it stands still
+    assert len(house.out) == 1
+
+
+def test_ticked_waiting_adds_no_send_however_often_zigbee2mqtt_puts_its_own_back(
+        house, logs, monkeypatch):
+    """A zigbee2mqtt that puts its own reporting back after every send, and
+    publishes its list every ten minutes, for a week."""
+    _auto(house)
+    house.hold()
+    clock = [1_800_000_000.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    for _ in range(7 * 24 * 6):
+        clock[0] += 600
+        house.lists()
+        house.steady()
+        while house.plugin._bridge_requests:
+            house.answer(then=(DEFAULT, None, None))
+    assert len(house.out) == 3, "one send of the three entries, then never again"
+    assert len(logs.at("WARNING")) == 1
+    assert "will not send them again by itself" in logs.at("WARNING")[0]
+
+
+def test_ticked_the_run_loop_sends_once_the_list_has_stood_still(house, monkeypatch):
+    _auto(house)
+    house.hold()
+    clock = [1_800_000_000.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    monkeypatch.setattr(house.plugin, "_mqtt_liveness_check", lambda *a, **k: None)
+    house.lists()
+    house.plugin._drain_queue()
+    assert house.out == []
+    clock[0] += rep.STEADY_SECONDS
+    house.plugin._drain_queue()
+    assert len(house.out) == 1
+
+
+def test_ticked_the_setting_turned_off_while_waiting_sends_nothing(house):
+    _auto(house)
+    house.hold()
+    house.lists()
+    _auto(house, on=False)
+    house.steady()
+    assert house.out == []
+    assert house.plugin._reporting_steady == {}
+
+
+# ── What an automatic send carries, and to whom ──────────────────────────────
+
+def test_ticked_an_automatic_send_carries_only_the_entries_that_differ(house):
+    _auto(house)
+    house.hold()
+    house.lists(a={VOLTS: (20, 600, 5), WATTS: (5, 3600, 5), ENERGY: (5, 3600, 1)})
+    house.steady()
+    house.answer(then=({VOLTS: (20, 600, 5), WATTS: (15, 600, 8), ENERGY: (5, 3600, 1)},
+                       None, None))
+    house.answer(then=(WANTED, None, None))
+    assert [row[0] for row in house.sent()] == ["activePower", "currentSummDelivered"]
+
+
+def test_ticked_one_request_is_in_flight_at_a_time(house):
+    """The automatic send and one a user asks for share one line of
+    requests: neither goes out while another waits for its answer."""
+    _auto(house)
+    house.hold()
+    house.lists()
+    house.steady()
+    assert len(house.out) == 1
+    assert house.hold(dev=house.b, applyNow=True) is True     # Send now, meanwhile
+    for count in range(1, 7):
+        assert len(house.out) == count, "the next waits for the answer to the last"
+        assert len(house.plugin._bridge_requests) == 1
+        house.answer()
+    assert len(house.out) == 6
+    assert [row[4] for row in house.sent()] == [PLUG_A] * 3 + [PLUG_B] * 3
+
+
+def test_ticked_a_list_from_one_bridge_never_sends_to_another_bridges_device(
+        house, make_device):
+    plugin = house.plugin
+    garage, shed_ieee = "garage", "0x00124b00deadbe44"
+    shed = make_device(8404, "Shed Plug", "z2mRelay",
+                       pluginProps={"friendly_name": "Shed Plug", "ieee_address": shed_ieee,
+                                    "mqtt_prefix": garage, "vendor": "Made Up",
+                                    "model": "PLUG-1"})
+    plugin.ieee_map[shed_ieee] = shed.id
+    plugin.friendly_name_map[(garage, "Shed Plug")] = shed.id
+    plugin._bridge_state_cache[garage] = "online"
+    plugin._bridge_info_cache[garage] = {"version": "2.13.0"}
+    garage_list = [_entry(shed_ieee, "Shed Plug")]
+    plugin._process_bridge_devices(garage_list, prefix=garage)   # setting still off
+    house.hold(dev=shed)
+    _auto(house)
+    house.lists()                           # the house bridge's list
+    house.steady()
+    assert house.out == [], "the shed plug is the garage bridge's to judge"
+    plugin._process_bridge_devices(garage_list, prefix=garage)
+    house.steady()
+    assert len(house.out) == 1
+    assert house.out[0][0] == f"{garage}/bridge/request/device/configure_reporting"
+    assert house.out[0][1]["id"] == shed_ieee
+
+
+def test_at_most_forty_entries_are_held_for_one_device(house):
+    typed = ", ".join(f"1 seMetering {attribute} 60 900 1"
+                      for attribute in (f"attr{n}" for n in range(rep.MAX_HELD_ENTRIES + 1)))
+    entries, problems = rep.parse_figures(typed)
+    assert problems == [f"At most {rep.MAX_HELD_ENTRIES} entries can be held for one device."]
+    entries, problems = rep.parse_figures(", ".join(typed.split(", ")[:rep.MAX_HELD_ENTRIES]))
+    assert problems == [] and len(entries) == rep.MAX_HELD_ENTRIES
+    import indigo
+    rows = [{"endpoint": 1, "cluster": "seMetering", "attribute": f"attr{n}",
+             "min": 60, "max": 900, "change": 1} for n in range(rep.MAX_HELD_ENTRIES + 5)]
+    dev = indigo.devices[house.a.id]
+    props = dict(dev.pluginProps)
+    props["z2mrep_held"] = json.dumps(rows)
+    dev.replacePluginPropsOnServer(props)
+    held = house.plugin._held_reporting(indigo.devices[house.a.id])
+    assert [e["attribute"] for e in held] == [f"attr{n}" for n in range(rep.MAX_HELD_ENTRIES)]
+
+
+def test_ticked_a_matching_list_clears_the_difference_a_full_send_left(house, logs,
+                                                                       monkeypatch):
+    _auto(house)
+    house.hold(figures="1 seMetering currentSummDelivered 120 1800 25")
+    clock = [1_800_000_000.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    stuck = {ENERGY: (120, 1800, 1)}
+    house.lists(a=stuck)
+    house.steady()
+    house.answer(then=(stuck, None, None))  # taken, and still shows another change
+    assert len(house.out) == 1
+    clock[0] += 7 * 3600
+    house.lists(a={ENERGY: (120, 1800, 25)})   # then it matched after all
+    house.steady()
+    clock[0] += 600
+    house.lists(a=stuck)                    # and the same difference came back
+    house.steady()
+    assert len(house.out) == 2, "a difference that went away is news when it returns"
+
+
+def test_ticked_no_answer_is_a_warning_once_then_the_plugins_own_log(house, logs,
+                                                                     monkeypatch):
+    _auto(house)
+    house.hold(figures="1 seMetering currentSummDelivered 120 1800 25")
+    clock = [1_800_000_000.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    for _ in range(7 * 4):                  # every six hours and a bit, for a week
+        house.lists()
+        house.steady()
+        for request in house.plugin._bridge_requests.values():
+            request["sent"] -= 61
+        house.plugin._check_bridge_requests()
+        clock[0] += 6 * 3600 + 120
+    assert len(house.out) == 28
+    said = (f"zigbee2mqtt on '{HOUSE}' did not answer the request to set reporting on "
+            f"Kettle Plug. Check it is running, then try again.")
+    assert logs.at("WARNING") == [said]
+    assert logs.activity_has(said)
+    # A send a user asks for still says so every time.
+    house.plugin.menu_reapply_reporting({"targetDevice": str(house.a.id)})
+    for request in house.plugin._bridge_requests.values():
+        request["sent"] -= 61
+    house.plugin._check_bridge_requests()
+    assert logs.at("WARNING") == [said, said]
 
 
 # ── Only reporting requests, ever ────────────────────────────────────────────
@@ -868,6 +1112,7 @@ def test_nothing_but_reporting_requests_is_published(house, make_action):
     house.answer()
     house.answer(status="error", error="Timeout")
     house.lists()
+    house.steady()
     plugin.check_reporting()
     plugin.menu_reapply_reporting({"targetDevice": "all"})
     plugin.action_reapply_reporting(make_action(props={"targetDevice": "all"}))

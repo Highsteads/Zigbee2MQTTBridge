@@ -239,7 +239,7 @@ class MqttMixin:
     def _mqtt_liveness_check(self):
         """Self-heal backstop: paho's loop_start auto-reconnect can wedge on a
         half-open socket after a network blip without firing on_disconnect (this is
-        what left Jane Lamp dead on 29-05-2026 — "sent" logged into a dead socket,
+        what left a lamp dead on 29-05-2026 — "sent" logged into a dead socket,
         zero inbound, mqtt_connected still True). If no MQTT message has arrived for
         MQTT_SILENCE_LIMIT seconds, tear the client down and rebuild it from scratch,
         regardless of what mqtt_connected reports."""

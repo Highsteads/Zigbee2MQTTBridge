@@ -5,9 +5,9 @@
 #              Auto-discovers all device types (lights, relays, sensors, covers) from
 #              the zigbee2mqtt bridge and creates matching Indigo devices in a
 #              "Zigbee2MQTT" device folder via Plugins > Discover & Create Devices.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11, 2.20.12, 2.20.13, 2.21.0, 2.22.0, 2.23.0, 2.24.0); Claude Fable 5.2 (2.20.3)
-# Date:        08-12-2026 02:07
-# Version:     2.24.0
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11, 2.20.12, 2.20.13, 2.21.0, 2.22.0, 2.23.0, 2.24.0, 2.24.1); Claude Fable 5.2 (2.20.3)
+# Date:        08-12-2026 02:48
+# Version:     2.24.1
 #
 # Release history: docs/changelog.md in the repository.
 
@@ -137,7 +137,7 @@ from z2m_bridge import BridgeMixin
 from z2m_bridge_commands import BridgeCommandsMixin
 from z2m_bridge_settings import BridgeSettingsMixin
 from z2m_bridge_tools import BridgeToolsMixin
-from z2m_change_type import ChangeTypeMixin
+from z2m_change_type import ChangeTypeMixin, NewestPayload
 from z2m_command_problems import CommandProblemsMixin, PROBLEM_STATES
 from z2m_creation import CreationChoicesMixin
 from z2m_debug_devices import DebugDevicesMixin
@@ -650,6 +650,13 @@ class Plugin(
             except queue.Empty:
                 break
             topic, payload = item[0], item[1]
+            if isinstance(payload, NewestPayload):
+                # v2.24.1: a type change's replay is what the device last
+                # reported when it is handled, so a report heard since the
+                # change is never put back by an older one (audit F4, N1).
+                payload = self._last_payload(payload.dev_id)
+                if not payload:
+                    continue
             # A retained message is the broker replaying the last one it kept,
             # not something that just happened (v2.13.0).
             self._current_retained = bool(item[2]) if len(item) > 2 else False
@@ -682,6 +689,11 @@ class Plugin(
             self._check_bridge_requests()
         except Exception as e:
             log(f"bridge request check error: {e}", level="ERROR")
+        # v2.24.1: held reporting put back once a device's list stands still.
+        try:
+            self._check_reporting_steady()
+        except Exception as e:
+            log(f"held reporting check error: {e}", level="ERROR")
         try:
             self._check_link_health()
         except Exception as e:

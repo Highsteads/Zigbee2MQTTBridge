@@ -2,7 +2,7 @@
 
 **Bring your Zigbee lights, plugs, sensors, blinds, locks and radiator valves into Indigo, through zigbee2mqtt.**
 
-**Version:** 2.24.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
+**Version:** 2.24.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
 
 **[Read the full guide](https://highsteads.github.io/Zigbee2MQTTBridge/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -65,6 +65,8 @@ The [full guide](https://highsteads.github.io/Zigbee2MQTTBridge/) goes through e
 
 ## What's new
 
+**v2.24.1** — A patch with fixes from the audit of 2.24.0. Held reporting now waits for zigbee2mqtt's own set-up to finish after a pairing, and says once, not every time, when zigbee2mqtt does not answer. Change Device Type always shows the newest report afterwards and copes with oddly described devices. The full list is in the changelog.
+
 **v2.24.0** — A feature release. Change Device Type gives a device that came in as the wrong kind another kind in place, and the plugin can now hold a device's reporting figures and put them back after a re-pair. Both are new and not yet proven, so back up first. It also brings the fixes from the audit of 2.23.0. The full list is in the changelog.
 
 **v2.23.0** — A feature release. The plugin now notices when zigbee2mqtt says a device did not take a command, shows it on the device and runs a trigger, with an Event Log warning you can turn on. A new Set Device Feature action sets anything a device offers, checked before it is saved. It also brings fixes from the audits of the last two releases. None of the new parts is proven on real hardware yet. The full list is in the changelog.
@@ -72,8 +74,6 @@ The [full guide](https://highsteads.github.io/Zigbee2MQTTBridge/) goes through e
 **v2.22.0** — A feature release with commands you choose. Interview a Device Again rescues a device whose first interview failed, Enable Pairing can open one network through a chosen router, and Identify makes a device blink so you can find it. There are actions for hold-to-dim, light effects and cover tilt, a log level that puts itself back, and triggers that can watch one device. None of these is proven on real hardware yet. The full list is in the changelog.
 
 **v2.21.0** — A feature release. Report Device Details and Debug Devices help when a device misbehaves, Test MQTT Connection checks zigbee2mqtt's own settings, and the coordinator shows its firmware and which devices have a low battery, with a trigger when that changes. New settings choose whether new devices are created by themselves, which folder they go in and which never to create. The full list is in the changelog.
-
-**v2.20.13** — The seventh and last batch of fixes from the full review, mostly about the tests and the help pages. A Save in Configure now reconnects whenever a broker setting changes and keeps the connection when only logging changes, and a battery device that will not keep a setting gets one reminder a day with one warning. The help on the MQTT silence limit and on refused subscriptions is corrected. The full list is in the changelog.
 
 Earlier versions, and the full notes for each, are in the [version history](docs/changelog.md).
 

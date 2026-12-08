@@ -7,6 +7,16 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.24.1 — 8 December 2026
+
+A patch with fixes from the audit of 2.24.0, all in the two new features.
+
+- With Put Held Reporting Back by Itself on, the plugin now waits until a device's entry in zigbee2mqtt's list has stood still for a minute before sending the held figures, so zigbee2mqtt's own set-up after pairing no longer undoes them.
+- When zigbee2mqtt does not answer a reporting request the plugin sent by itself, the Event Log says so once, and later ones go to the plugin's own log.
+- After Change Device Type, the device shows the newest report it has sent, never an older one.
+- A device whose set-up fails after its type has changed is still marked as a type you chose.
+- A feature that zigbee2mqtt describes in an odd shape no longer stops the Change Device Type window opening.
+
 ## 2.24.0 — 8 December 2026
 
 A feature release: change a device's kind in place, and hold its reporting settings. Also fixes from the audit of 2.23.0. Both new features are built from the documents and are not yet proven, so back up first.

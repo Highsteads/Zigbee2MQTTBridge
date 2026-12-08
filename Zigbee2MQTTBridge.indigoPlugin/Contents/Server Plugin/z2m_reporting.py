@@ -29,6 +29,14 @@
 #              list replayed when the plugin connects is not news (design
 #              point 22) and sends nothing.
 #
+#              v2.24.1: the automatic send waits until what the device list
+#              shows for the device has stood still for a minute (audit F4,
+#              N2). After a pairing or an interview zigbee2mqtt sets its own
+#              reporting on the device and publishes its list again when it
+#              is done, so figures sent at the first list could be put back
+#              to zigbee2mqtt's at once, and then wait six hours. Waiting adds
+#              no send, so it cannot go round in a circle.
+#
 #              The request, read from zigbee2mqtt's lib/extension/bridge.ts
 #              on GitHub (GPL: read, nothing copied):
 #                <base>/bridge/request/device/reporting/configure
@@ -91,6 +99,7 @@ AUTO_PREF          = "putHeldReportingBack"
 REPORT_MIN_SECONDS = 5        # the shortest gap a held entry may ask for
 REPORT_MAX_SECONDS = 65000    # the longest gap; 65535 would switch reporting off
 AUTO_GAP_SECONDS   = 6 * 3600
+STEADY_SECONDS     = 60       # a device's list must stand still this long first
 MAX_HELD_ENTRIES   = 40
 
 KIND_NEW, KIND_OLD = REPORTING_KINDS   # device/reporting/configure, then the older name
@@ -300,6 +309,12 @@ def _signature(differing):
          for h, c in differing), key=lambda row: row[0]))
 
 
+def _shown(current):
+    """What zigbee2mqtt's list shows for a device, to tell whether it has
+    changed since the last list."""
+    return tuple((entry_key(e), e["min"], e["max"], e["change"]) for e in current)
+
+
 def _difference_text(held, now):
     if now is None:
         return f"{what(held)} is not set in zigbee2mqtt, held is {figures(held)}"
@@ -347,6 +362,9 @@ class ReportingMixin:
         self._reporting_auto_at  = {}    # dev id -> when the plugin last sent by itself
         self._reporting_auto_sig = {}    # dev id -> the difference a full send left
         self._reporting_auto_said = set()  # dev ids whose automatic failure was said
+        # dev id -> [what its list showed, since when]: an automatic send
+        # waits until that has stood still for STEADY_SECONDS (v2.24.1).
+        self._reporting_steady   = {}
 
     # ── Reading ──────────────────────────────────────────────────────────────
 
@@ -570,6 +588,7 @@ class ReportingMixin:
             self._reporting_auto_at.pop(dev.id, None)
             self._reporting_auto_sig.pop(dev.id, None)
             self._reporting_auto_said.discard(dev.id)
+            self._reporting_steady.pop(dev.id, None)
 
     def _hold_reporting(self, dev, values, where):
         """Save what a dialog or action asked for. Returns the errors, empty
@@ -795,7 +814,8 @@ class ReportingMixin:
             for entry in entries:
                 self._reporting_jobs.append(
                     {"dev_id": dev.id, "name": dev.name, "ieee": ieee,
-                     "prefix": self._device_prefix(dev), "entry": entry})
+                     "prefix": self._device_prefix(dev), "entry": entry,
+                     "auto": auto})
         return True
 
     def _bridge_version(self, prefix):
@@ -953,13 +973,13 @@ class ReportingMixin:
         return not marked and not (getattr(dev, "errorState", "") or "")
 
     def _reporting_after_device_list(self, prefix):
-        """From _process_bridge_devices. With the setting on, send the held
-        figures to each device of this bridge whose reporting now differs:
-        once, online only, at most once per device in six hours."""
+        """From _process_bridge_devices. With the setting on, note each held
+        device of this bridge whose reporting now differs, and when its list
+        last changed. _check_reporting_steady sends to it once that has stood
+        still for STEADY_SECONDS. Nothing is sent from here."""
         if not self._pref_on(AUTO_PREF) or self._current_retained:
             return
         now = time.time()
-        queued = False
         for dev in indigo.devices.iter(self.pluginId):
             if not dev.pluginProps.get(HELD_PROP) or not self._reporting_radio(dev):
                 continue
@@ -970,24 +990,74 @@ class ReportingMixin:
             if not held or current is None:
                 continue
             differing = differences(held, current)
+            shown = _shown(current)
             with self._reporting_lock:
                 if dev.id in self._reporting_runs:
                     continue          # being sent now: its own list is on its way
                 if not differing:
                     self._reporting_auto_sig.pop(dev.id, None)
+                    self._reporting_steady.pop(dev.id, None)
                     continue
-                if self._reporting_auto_sig.get(dev.id) == _signature(differing):
-                    continue
-                last = self._reporting_auto_at.get(dev.id)
-                if last is not None and now - last < AUTO_GAP_SECONDS:
-                    continue
-            if not self._reporting_online(dev):
+                waiting = self._reporting_steady.get(dev.id)
+                if waiting is None or waiting[0] != shown:
+                    self._reporting_steady[dev.id] = [shown, now]
+
+    def _check_reporting_steady(self, now=None):
+        """From the run loop. Send the held figures to each device whose
+        differing reporting has stood still for STEADY_SECONDS: once, online
+        only, at most once per device in six hours."""
+        if not self._reporting_steady:
+            return
+        now = time.time() if now is None else now
+        with self._reporting_lock:
+            due = [dev_id for dev_id, (_shown, since) in self._reporting_steady.items()
+                   if now - since >= STEADY_SECONDS]
+            for dev_id in due:
+                self._reporting_steady.pop(dev_id, None)
+        if not due or not self._pref_on(AUTO_PREF):
+            return
+        queued = False
+        for dev_id in due:
+            try:
+                dev = indigo.devices[dev_id]
+            except (KeyError, TypeError):
                 continue
-            if self._queue_reporting(dev, [h for h, _c in differing], auto=True):
-                with self._reporting_lock:
-                    self._reporting_auto_at[dev.id] = now
-                log_activity(self, f"{dev.name}: zigbee2mqtt shows different reporting "
-                                   f"from the figures held, so they are being sent")
-                queued = True
+            try:
+                queued = self._reporting_auto_send(dev, now) or queued
+            except Exception as e:
+                self.exception_handler(e, log_failing_statement=True,
+                                       context=f"held reporting for {dev.name}")
         if queued:
             self._reporting_send_next()
+
+    def _reporting_auto_send(self, dev, now):
+        """Line up the automatic send for one device, read afresh from the
+        newest device list. True when it was lined up."""
+        if not dev.pluginProps.get(HELD_PROP) or not self._reporting_radio(dev) \
+                or not getattr(dev, "enabled", True):
+            return False
+        held = self._held_reporting(dev)
+        current, _why = self._reporting_now(dev)
+        if not held or current is None:
+            return False
+        differing = differences(held, current)
+        with self._reporting_lock:
+            if dev.id in self._reporting_runs:
+                return False
+            if not differing:
+                self._reporting_auto_sig.pop(dev.id, None)
+                return False
+            if self._reporting_auto_sig.get(dev.id) == _signature(differing):
+                return False
+            last = self._reporting_auto_at.get(dev.id)
+            if last is not None and now - last < AUTO_GAP_SECONDS:
+                return False
+        if not self._reporting_online(dev):
+            return False
+        if not self._queue_reporting(dev, [h for h, _c in differing], auto=True):
+            return False
+        with self._reporting_lock:
+            self._reporting_auto_at[dev.id] = now
+        log_activity(self, f"{dev.name}: zigbee2mqtt shows different reporting "
+                           f"from the figures held, so they are being sent")
+        return True

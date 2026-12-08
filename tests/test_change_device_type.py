@@ -18,6 +18,7 @@ documents. The exposes are in zigbee2mqtt's documented shape. Addresses and
 names are made up."""
 
 import ast
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -190,6 +191,48 @@ def test_only_the_types_the_features_fit_are_offered(exposes, router, fits):
     assert ct.types_that_fit(exposes, router=router) == fits
 
 
+CONTACT = {"name": "contact", "property": "contact", "type": "binary", "access": 1}
+
+
+@pytest.mark.parametrize("odd", [
+    {"name": "contact", "property": "contact", "type": "binary", "access": "1"},
+    {"name": "contact", "property": "contact", "type": "binary", "access": True},
+    {"name": ["contact"], "property": "contact", "type": "binary", "access": 1},
+    {"name": {"contact": 1}, "property": "contact", "type": "binary", "access": 1},
+    {"name": "contact", "property": "contact", "type": ["binary"], "access": 1},
+    {"name": "contact", "property": ["contact"], "type": "binary", "access": 1},
+    {"type": ["switch"], "features": [
+        {"name": "state", "property": "state", "type": "binary", "access": 7}]},
+    {"type": "switch", "features": 7},
+    {"type": "switch", "features": {"name": "state"}},
+    ["contact"], "contact", 7, None,
+])
+def test_a_feature_out_of_zigbee2mqtts_shape_counts_as_absent(odd):
+    """zigbee2mqtt does not send these. One that came would stop nothing."""
+    assert ct.types_that_fit([odd, LINK]) == ["z2mSensor"]
+    assert ct.types_that_fit([odd, CONTACT, LINK]) == ["z2mContactSensor", "z2mSensor"]
+    assert ct.types_that_fit([{"type": "light", "features": [odd]}, LINK]) \
+        == ["z2mLight", "z2mSensor"]
+
+
+@pytest.mark.parametrize("exposes", [None, "light", 7, {"type": "light"}])
+def test_exposes_that_are_not_a_list_fit_only_the_generic_sensor(exposes):
+    assert ct.types_that_fit(exposes) == ["z2mSensor"]
+
+
+def test_the_window_reads_a_device_with_a_feature_out_of_shape(house):
+    before = house.plugin.list_types_that_fit(valuesDict={"targetDevice": "8501"})
+    house.plugin.bridge_devices[SENSOR]["definition"]["exposes"] = PRESENCE + [
+        {"name": ["odd"], "property": "odd", "type": "binary", "access": "1"}]
+    assert house.plugin.list_types_that_fit(valuesDict={"targetDevice": "8501"}) == before
+    errors = indigo.Dict()
+    house.plugin._check_type_change(house.sensor, "z2mOccupancySensor", False, errors)
+    assert dict(errors) == {}
+    assert house.change(house.sensor, "z2mOccupancySensor") is True
+    assert indigo.devices[8501].deviceTypeId == "z2mOccupancySensor"
+    assert house.out == []
+
+
 def test_a_lock_is_never_offered_as_a_relay_and_a_remote_never_as_a_light():
     assert "z2mRelay" not in ct.types_that_fit(DOOR_LOCK)
     assert "z2mLight" not in ct.types_that_fit(REMOTE)      # brightness is read-only
@@ -308,10 +351,13 @@ def test_what_the_device_last_said_is_shown_on_the_new_type(either_model, logs):
     indigo.trigger.reset()
     house.sensor.state_writes.clear()
     assert house.change(house.sensor, "z2mOccupancySensor") is True
-    queued = list(house.plugin.msg_queue.queue)
-    assert queued == [(f"{HOUSE}/Den Presence",
-                       {"presence": True, "temperature": 19.5, "linkquality": 91}, True)], \
-        "a replayed message, and a press is never kept"
+    queued = [(t, p.dev_id if isinstance(p, ct.NewestPayload) else p, r)
+              for t, p, r in house.plugin.msg_queue.queue]
+    assert queued == [(f"{HOUSE}/Den Presence", 8501, True)], \
+        "a replayed message, read when it is handled"
+    assert house.plugin._last_payload(8501) == {
+        "presence": True, "temperature": 19.5, "linkquality": 91}, \
+        "a press is never kept"
     house.plugin._drain_queue()
     dev = indigo.devices[8501]
     assert dev.states["presence"] is True and dev.states["presence.ui"] == "Detected"
@@ -348,16 +394,77 @@ def test_indigo_restarting_the_device_shows_the_last_report_once_more(house):
     house.change(house.sensor, "z2mOccupancySensor")
     house.plugin.msg_queue.queue.clear()
     house.plugin.deviceStartComm(indigo.devices[8501])
-    replays = [item for item in house.plugin.msg_queue.queue
-               if item[0] == f"{HOUSE}/Den Presence"]
-    assert replays == [(f"{HOUSE}/Den Presence", {"presence": False, "linkquality": 60},
-                        True)]
+    replays = [(t, p.dev_id if isinstance(p, ct.NewestPayload) else p, r)
+               for t, p, r in house.plugin.msg_queue.queue
+               if t == f"{HOUSE}/Den Presence"]
+    assert replays == [(f"{HOUSE}/Den Presence", 8501, True)]
+    house.plugin._drain_queue()
+    assert indigo.devices[8501].states["presence"] is False
     house.plugin.msg_queue.queue.clear()
     house.plugin.deviceStartComm(indigo.devices[8501])
     assert not [item for item in house.plugin.msg_queue.queue
                 if item[0] == f"{HOUSE}/Den Presence"], "once, not at every start"
     assert house.out == [] or all("/set" not in t and "/bridge/request" not in t
                                   for t, _p in house.out)
+
+
+@pytest.mark.parametrize("when", ["handled during the change", "queued during the change"])
+def test_a_report_heard_since_the_change_is_never_put_back_by_an_older_one(house,
+                                                                          monkeypatch, when):
+    """The change runs on Indigo's thread, the reports on the message thread:
+    a live report can be handled, or wait in the queue, while it runs."""
+    house.hears(house.sensor, {"presence": True, "temperature": 19.5, "linkquality": 80})
+    live = {"presence": False, "temperature": 20.5, "linkquality": 82}
+    real = indigo.device.changeDeviceTypeId
+
+    def change_while_the_device_reports(dev, new_type):
+        real(dev, new_type)
+        if when.startswith("handled"):
+            house.hears(house.sensor, live)
+        else:
+            house.plugin.msg_queue.put((f"{HOUSE}/Den Presence", dict(live), False))
+
+    monkeypatch.setattr(indigo.device, "changeDeviceTypeId", change_while_the_device_reports)
+    assert house.change(house.sensor, "z2mOccupancySensor") is True
+    house.plugin._drain_queue()
+    dev = indigo.devices[8501]
+    assert dev.states["presence"] is False
+    assert dev.states["temperature"] == 20.5
+
+
+def test_the_replay_after_a_restart_shows_the_newest_report(house):
+    house.hears(house.sensor, {"presence": True, "linkquality": 60})
+    house.change(house.sensor, "z2mOccupancySensor")
+    house.plugin._drain_queue()
+    house.hears(house.sensor, {"presence": False, "linkquality": 61})
+    house.plugin.deviceStartComm(indigo.devices[8501])
+    house.plugin._drain_queue()
+    assert indigo.devices[8501].states["presence"] is False
+
+
+@pytest.mark.parametrize("later, replayed", [(ct.REPLAY_SECONDS - 1, True),
+                                             (ct.REPLAY_SECONDS + 1, False)])
+def test_the_replay_after_a_restart_is_kept_for_a_minute(house, monkeypatch, later,
+                                                         replayed):
+    house.hears(house.sensor, {"presence": True, "linkquality": 60})
+    clock = [1_800_000_000.0]
+    monkeypatch.setattr(time, "time", lambda: clock[0])
+    house.change(house.sensor, "z2mOccupancySensor")
+    house.plugin.msg_queue.queue.clear()
+    clock[0] += later
+    house.plugin.deviceStartComm(indigo.devices[8501])
+    replays = [item for item in house.plugin.msg_queue.queue
+               if isinstance(item[1], ct.NewestPayload)]
+    assert bool(replays) is replayed
+    assert 8501 not in house.plugin._type_change_replay, "kept for one start only"
+
+
+def test_a_replay_with_nothing_heard_is_dropped_when_it_is_handled(house):
+    house.plugin.msg_queue.put((f"{HOUSE}/Den Presence", ct.NewestPayload(8501), True))
+    house.sensor.state_writes.clear()
+    house.plugin._drain_queue()
+    assert house.sensor.state_writes == []
+    assert house.plugin._current_retained is False
 
 
 def test_a_retained_message_is_not_what_the_device_last_said(house):
@@ -528,6 +635,22 @@ def test_indigo_answering_but_not_changing_the_type_is_said(house, logs):
         "Den Presence: Indigo did not change its type: it is still a Z2M Sensor. "
         "Nothing else was changed."]
     assert house.out == [] and list(house.plugin.msg_queue.queue) == []
+
+
+def test_a_set_up_that_fails_after_the_change_still_marks_the_type_as_chosen(
+        house, monkeypatch, logs):
+    from z2m_state_processing import _type_was_chosen
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("the new type's props could not be worked out")
+
+    monkeypatch.setattr(house.plugin, "_build_plugin_props", broken)
+    assert house.change(house.sensor, "z2mOccupancySensor") is True
+    dev = indigo.devices[8501]
+    assert dev.deviceTypeId == "z2mOccupancySensor"
+    assert dev.pluginProps["type_chosen"] is True
+    assert _type_was_chosen(dev), "never made a button by itself afterwards"
+    assert any("could not finish setting it up" in m for m in logs.at("ERROR"))
 
 
 # ── The action ───────────────────────────────────────────────────────────────

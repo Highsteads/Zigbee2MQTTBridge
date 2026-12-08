@@ -234,8 +234,16 @@ class BridgeToolsMixin:
                                 if request.get("purpose") == "restore" else
                                 "the request to change its log level"),
                     }.get(kind, kind)
-            log(f"zigbee2mqtt on '{request['prefix']}' did not answer {what}. "
-                f"Check it is running, then try again.", level="WARNING")
+            said = (f"zigbee2mqtt on '{request['prefix']}' did not answer {what}. "
+                    f"Check it is running, then try again.")
+            job = request.get("reporting") if kind in REPORTING_KINDS else None
+            if isinstance(job, dict) and job.get("auto"):
+                # v2.24.1: a send the plugin made by itself says this once,
+                # then in the plugin's own log, as its other failures do
+                # (audit F4, N5).
+                self._say_reporting_failure(job["dev_id"], True, said)
+            else:
+                log(said, level="WARNING")
             if kind in REPORTING_KINDS:
                 # v2.24.0: the next request waits on this one, so let it go.
                 self._reporting_no_reply(request)

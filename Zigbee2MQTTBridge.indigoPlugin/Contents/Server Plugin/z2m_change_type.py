@@ -39,7 +39,15 @@
 #              managed setting back and never starts anything.
 #
 #              A device whose type a user chose carries the prop type_chosen,
-#              and is never converted to a button by itself afterwards.
+#              and is never converted to a button by itself afterwards. It is
+#              written on its own as soon as Indigo has changed the type, so a
+#              set-up that fails after that still leaves the device marked.
+#
+#              v2.24.1 (audit F4): the replay stands in the queue as a
+#              NewestPayload and is read when the message thread handles it,
+#              so a report heard since the change is never put back by an
+#              older one (N1). A feature not in zigbee2mqtt's documented shape
+#              is treated as absent when choosing the types that fit (N3).
 #
 #              NOT YET PROVEN. changeDeviceTypeId from the owning plugin has
 #              not been seen working here: under Woad the call from a script
@@ -58,7 +66,6 @@ import z2m_helpers
 from z2m_bridge_tools import _join, _plural
 from z2m_detection import _detect_device_type, _interview_unfinished
 from z2m_groups import is_group
-from z2m_helpers import _iter_features
 from z2m_reporting import _ticked
 from z2m_secondary import is_secondary
 
@@ -122,12 +129,61 @@ IDENTITY_PROPS = frozenset({"friendly_name", "ieee_address", "vendor", "model",
                             "power_source"})
 
 
+class NewestPayload:
+    """Stands in the message queue for a type change's replay. The message
+    thread swaps it for what the device last reported when it handles it."""
+
+    __slots__ = ("dev_id",)
+
+    def __init__(self, dev_id):
+        self.dev_id = dev_id
+
+    def __repr__(self):
+        return f"NewestPayload({self.dev_id})"
+
+
 # ── Which types fit ──────────────────────────────────────────────────────────
 
+def _in_shape(item):
+    """A feature as zigbee2mqtt documents it: a dict whose name, property
+    and type, where given, are text, whose access, where given, is a whole
+    number, and whose features, where given, are a list."""
+    if not isinstance(item, dict):
+        return False
+    if any(not isinstance(item.get(key), (str, type(None)))
+           for key in ("name", "property", "type")):
+        return False
+    if not isinstance(item.get("features"), (list, type(None))):
+        return False
+    access = item.get("access")
+    return access is None or (isinstance(access, int) and not isinstance(access, bool))
+
+
+def exposes_in_shape(exposes):
+    """A copy of `exposes` holding only the features in shape. One out of
+    shape is left out with everything inside it."""
+    kept = []
+    for entry in exposes if isinstance(exposes, list) else []:
+        if not _in_shape(entry):
+            continue
+        entry = dict(entry)
+        if "features" in entry and entry["features"] is not None:
+            entry["features"] = exposes_in_shape(entry["features"])
+        kept.append(entry)
+    return kept
+
+
+def _all_features(entries):
+    for entry in entries:
+        yield entry
+        yield from _all_features(entry.get("features") or [])
+
+
 def types_that_fit(exposes, router=False):
-    """The type ids, in TYPES order, that the features in `exposes` fit."""
-    exposes = [e for e in exposes or [] if isinstance(e, dict)]
-    features = list(_iter_features(exposes))
+    """The type ids, in TYPES order, that the features in `exposes` fit.
+    A feature not in zigbee2mqtt's documented shape counts as absent."""
+    exposes = exposes_in_shape(exposes)
+    features = list(_all_features(exposes))
     names = {f.get("name") for f in features}
     tops = {e.get("type") for e in exposes}
 
@@ -172,8 +228,8 @@ class ChangeTypeMixin:
         # a type change can show them on the new type. Memory only.
         self._last_payloads = {}
         self._payload_lock  = threading.Lock()
-        # dev id -> (payload, until): handled once more if Indigo restarts
-        # the device after the change.
+        # dev id -> until when: what the device last reported is handled
+        # once more if Indigo restarts the device after the change.
         self._type_change_replay = {}
 
     # ── The last payload heard ───────────────────────────────────────────────
@@ -195,22 +251,22 @@ class ChangeTypeMixin:
 
     def _replay_after_type_change(self, dev):
         """From deviceStartComm: if Indigo restarted the device because its
-        type changed, the last payload is queued once more, now that the
+        type changed, what it last reported is queued once more, now that the
         device is routed again."""
-        waiting = self._type_change_replay.pop(dev.id, None)
-        if waiting is None:
-            return
-        payload, until = waiting
-        if time.time() <= until:
-            self._queue_replay(dev, payload)
+        until = self._type_change_replay.pop(dev.id, None)
+        if until is not None and time.time() <= until:
+            self._queue_replay(dev)
 
-    def _queue_replay(self, dev, payload):
+    def _queue_replay(self, dev):
+        """Queue the device's last report to be handled again. What it holds
+        is read when the message thread reaches it, not now."""
         fname = str(dev.pluginProps.get("friendly_name") or "").strip()
-        if not fname or not payload:
+        if not fname or not self._last_payload(dev.id):
             return False
         # Marked retained, as the broker marks history: handled by the
         # message thread like any replayed report, and nothing is published.
-        self.msg_queue.put((f"{self._device_prefix(dev)}/{fname}", dict(payload), True))
+        self.msg_queue.put((f"{self._device_prefix(dev)}/{fname}",
+                            NewestPayload(dev.id), True))
         return True
 
     # ── What the dialog shows ────────────────────────────────────────────────
@@ -254,6 +310,7 @@ class ChangeTypeMixin:
         entry, exposes, why = self._type_evidence(dev)
         if why:
             return [], None, why
+        exposes = exposes_in_shape(exposes)      # one out of shape counts as absent
         fits = types_that_fit(exposes, router=str(entry.get("type") or "") == "Router")
         suggested = _detect_device_type(
             exposes, str((entry.get("definition") or {}).get("model") or ""))
@@ -424,7 +481,6 @@ class ChangeTypeMixin:
             log(f"{name}: Change Device Type changed nothing: {why}.", level="WARNING")
             return False
         old_states = set(dev.states.keys())
-        payload = self._last_payload(dev.id)
         for _trigger_id, trigger_name, state in lost:
             log(f"{name}: the trigger \"{trigger_name}\" watches {state}, which a "
                 f"{TYPE_NAMES[new_type]} does not have. It will stop running until "
@@ -445,8 +501,17 @@ class ChangeTypeMixin:
                 f"{TYPE_NAMES.get(dev.deviceTypeId, dev.deviceTypeId)}. Nothing "
                 f"else was changed.", level="ERROR")
             return False
+        # On its own, before the set-up below: if that fails, the device is
+        # still marked as a type a user chose (audit F4, N4).
         try:
-            dev = self._settle_new_type(dev, old_type, entry, exposes, old_states)
+            self._rewrite_props(dev, lambda props: props.__setitem__(CHOSEN_PROP, True))
+            dev = indigo.devices[dev.id]
+        except Exception as e:
+            self.exception_handler(e, log_failing_statement=True,
+                                   context=f"{name}: marking its type as chosen")
+        try:
+            dev = self._settle_new_type(dev, old_type, entry,
+                                        exposes_in_shape(exposes), old_states)
         except Exception as e:
             self.exception_handler(e, log_failing_statement=True,
                                    context=f"{name} after its type changed")
@@ -455,8 +520,8 @@ class ChangeTypeMixin:
                 f"run Refresh Device Capabilities.", level="ERROR")
             return False
         shown = "what the device last reported is being shown on it"
-        if payload and self._queue_replay(dev, payload):
-            self._type_change_replay[dev.id] = (payload, time.time() + REPLAY_SECONDS)
+        if self._queue_replay(dev):
+            self._type_change_replay[dev.id] = time.time() + REPLAY_SECONDS
         else:
             shown = "its readings fill in as the device reports"
         stops = (f" {_plural(len(lost), 'trigger')} on it "
