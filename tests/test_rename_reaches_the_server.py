@@ -13,7 +13,7 @@
 #              for every indigo.devices[id], a copy handed to the restart at
 #              the moment the props change, and (by default) no subType kept.
 # Author:      CliveS & Claude Opus 5.5
-# Date:        09-12-2026 14:20 GMT
+# Date:        09-12-2026 14:00 GMT
 # Version:     1.0
 
 import indigo  # stub
