@@ -5,9 +5,9 @@
 #              Auto-discovers all device types (lights, relays, sensors, covers) from
 #              the zigbee2mqtt bridge and creates matching Indigo devices in a
 #              "Zigbee2MQTT" device folder via Plugins > Discover & Create Devices.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11, 2.20.12, 2.20.13, 2.21.0, 2.22.0, 2.23.0, 2.24.0, 2.24.1, 2.25.0); Claude Fable 5.2 (2.20.3)
-# Date:        08-12-2026 14:09
-# Version:     2.25.0
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11, 2.20.12, 2.20.13, 2.21.0, 2.22.0, 2.23.0, 2.24.0, 2.24.1, 2.25.0, 2.25.1); Claude Fable 5.2 (2.20.3)
+# Date:        09-12-2026 14:40
+# Version:     2.25.1
 #
 # Release history: docs/changelog.md in the repository.
 
@@ -1339,9 +1339,20 @@ class Plugin(
             elif has_env and not has_contact and not has_occ and not has_leak:
                 target = indigo.kSensorDeviceSubType.Temperature
 
-        if target is not None and dev.subType != target:
-            dev.subType = target
-            dev.replaceOnServer()
+        if target is None:
+            return
+        # Saved from a fresh copy (v2.25.1). replaceOnServer sends the whole
+        # record, name included, and `dev` may be the copy deviceStartComm was
+        # handed before a rename: saving it put the old name back. Under Woad,
+        # which keeps no subType a plugin sets, this save runs at every start.
+        try:
+            fresh = indigo.devices[dev.id]
+        except Exception:
+            return              # deleted meanwhile: nothing to save to
+        if fresh.subType != target:
+            fresh.subType = target
+            fresh.replaceOnServer()
+        dev.subType = target
 
     @staticmethod
     def _compute_light_native_flags(has_color, has_color_temp):

@@ -488,6 +488,15 @@ class BridgeMixin:
 
         if prefix_changed or name_changed:
             try:
+                # The Indigo name is written BEFORE the props (v2.25.1). A props
+                # change restarts the device, and deviceStartComm is handed a
+                # copy taken then; with the name written after, that copy still
+                # held the old one, and the start's sub-type save put it back
+                # with no error (seen live under Woad on 09-12-2026).
+                renamed_from = None
+                if name_changed:
+                    renamed_from = self._rename_indigo_device(
+                        dev.id, old_fname, new_fname)
                 # Read fresh and write under the props lock, changing only
                 # the identity keys. Copying the props from the snapshot
                 # taken above and writing them back unlocked could undo a
@@ -508,19 +517,8 @@ class BridgeMixin:
                     self.friendly_name_map.pop((stored_prefix, old_fname), None)
                     self.friendly_name_map[
                         (prefix, new_fname if name_changed else old_fname)] = dev.id
-                if name_changed:
-                    try:
-                        dev.name = new_fname
-                        dev.replaceOnServer()
-                    except Exception as e:
-                        # A duplicate Indigo name aborts the rename — keep
-                        # the old Indigo name but leave props/map (already
-                        # updated) on the new friendly_name so MQTT routing
-                        # still follows z2m (v1.9.23).
-                        log(f"Could not rename Indigo device '{old_fname}' "
-                            f"to '{new_fname}' ({e}) — keeping the Indigo "
-                            f"name; MQTT routing follows the new "
-                            f"friendly_name", level="WARNING")
+                if renamed_from is not None:
+                    self._keep_indigo_rename(dev.id, renamed_from, new_fname)
                 if prefix_changed and name_changed:
                     log(f"Device moved+renamed: '{old_fname}' -> '{new_fname}' "
                         f"(prefix: {stored_prefix} -> {prefix})")
@@ -531,6 +529,43 @@ class BridgeMixin:
                     log(f"Device renamed: '{old_fname}' -> '{new_fname}'")
             except Exception as e:
                 log(f"Error updating device '{old_fname}': {e}", level="ERROR")
+
+    def _rename_indigo_device(self, dev_id, old_fname, new_fname,
+                              still_follows="MQTT routing follows the new "
+                                            "friendly_name"):
+        """Give the Indigo device zigbee2mqtt's new name, from a fresh copy so
+        the save carries nothing older than this moment (v2.25.1). Returns the
+        name it replaced, or None when nothing was renamed."""
+        try:
+            fresh = indigo.devices[dev_id]
+            was = fresh.name
+            if was == new_fname:
+                return None
+            fresh.name = new_fname
+            fresh.replaceOnServer()
+            return was
+        except Exception as e:
+            # A duplicate Indigo name aborts the rename — keep the old Indigo
+            # name; the props and map, written next, still move to the new
+            # friendly_name so MQTT routing follows z2m (v1.9.23).
+            log(f"Could not rename Indigo device '{old_fname}' "
+                f"to '{new_fname}' ({e}) — keeping the Indigo "
+                f"name; {still_follows}", level="WARNING")
+            return None
+
+    def _keep_indigo_rename(self, dev_id, was, new_fname):
+        """Look once more after the props write. A device start running at the
+        same moment can save a copy it read just before the rename, putting the
+        old name back, and once the props hold the new friendly_name nothing
+        would rename it again (v2.25.1)."""
+        try:
+            if indigo.devices[dev_id].name != was:
+                return
+        except Exception:
+            return              # deleted meanwhile
+        log_activity(self, f"'{new_fname}': the old name '{was}' came back "
+                           f"straight after the rename, so it is renamed again")
+        self._rename_indigo_device(dev_id, was, new_fname)
 
     def _backfill_power_source(self, prefix):
         """Store zigbee2mqtt's power_source on any device still missing it.

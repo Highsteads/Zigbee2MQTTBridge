@@ -7,6 +7,15 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.25.1 — 9 December 2026
+
+A patch that makes a rename in zigbee2mqtt stick.
+
+- A device renamed in zigbee2mqtt now always takes its new name in Indigo. The plugin used to save the device's new settings first and its name second, and a device restarts when its settings change. On Woad, which saves a device again each time it starts, that restart put the old name back a moment after the log said the rename had happened. The name now goes first.
+- If a device happens to start at the very moment it is renamed and puts the old name back, the plugin notices straight after and renames it again.
+- The same applies to a zigbee2mqtt group's Indigo device.
+- When the plugin sets a device's kind (door or window sensor, motion sensor, outlet and so on) as the device starts, it now saves from a fresh copy of the device, so that save can never carry an old name or other old details back.
+
 ## 2.25.0 — 8 December 2026
 
 A feature release with the last four parts of the comparison with other zigbee2mqtt integrations. Each is built from zigbee2mqtt's documents and not yet proven on real hardware, so a report of how it behaves is welcome.

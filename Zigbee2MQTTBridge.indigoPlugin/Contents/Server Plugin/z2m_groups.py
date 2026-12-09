@@ -323,6 +323,15 @@ class GroupsMixin:
             for key in ("has_color", "has_color_temp"):
                 if bool(dev.ownerProps.get(key)) != caps[key]:
                     changes[key] = caps[key]
+        if ("friendly_name" in changes and dev.name == old_fname
+                and new_fname not in indigo.devices):
+            # The Indigo name goes BEFORE the props (v2.25.1): the props change
+            # restarts the device, and a start handed a copy without the new
+            # name saved the old one back (seen live under Woad, 09-12-2026).
+            renamed_from = self._rename_indigo_device(
+                dev.id, old_fname, new_fname, still_follows="it still follows the group")
+        else:
+            renamed_from = None
         if changes:
             with self.props_lock:
                 props = dict(indigo.devices[dev.id].pluginProps)
@@ -331,6 +340,8 @@ class GroupsMixin:
                     props.update(self._compute_light_native_flags(
                         bool(props.get("has_color")), bool(props.get("has_color_temp"))))
                 dev.replacePluginPropsOnServer(props)
+            if renamed_from is not None:
+                self._keep_indigo_rename(dev.id, renamed_from, new_fname)
             dev = indigo.devices[dev.id]
         if "friendly_name" in changes:
             with self.maps_lock:
@@ -340,13 +351,6 @@ class GroupsMixin:
                     self.friendly_name_map.pop((prefix, old_fname), None)
                 self.friendly_name_map[(prefix, new_fname)] = dev.id
             log(f"Group renamed in zigbee2mqtt: '{old_fname}' -> '{new_fname}'")
-            if dev.name == old_fname and new_fname not in indigo.devices:
-                try:
-                    dev.name = new_fname
-                    dev.replaceOnServer()
-                except Exception as e:
-                    log(f"Could not rename '{old_fname}' to '{new_fname}' in Indigo "
-                        f"({e}); it still follows the group", level="WARNING")
         names = self._group_member_names(entry, prefix)
         self._apply_updates(dev, [("memberCount", len(names), str(len(names))),
                                   ("members", ", ".join(names)),
