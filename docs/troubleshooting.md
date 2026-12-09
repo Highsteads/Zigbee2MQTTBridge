@@ -90,7 +90,7 @@ zigbee2mqtt sets a device's reporting figures again whenever the device is paire
 
 ## The plugin's own log says zigbee2mqtt now describes a device differently
 
-After a zigbee2mqtt update, or after a device is interviewed again, zigbee2mqtt can describe a device differently: a new feature such as power-on behaviour, one that has gone, or a new model. The plugin notices when it next receives the list of devices and writes one line about it to its own log file, naming the device and what changed. It changes nothing on the device itself. To pick the change up, choose **Plugins → Zigbee2MQTT Bridge → Refresh Device Capabilities**. The first list after the plugin starts is only taken as the starting point, so a change made while the plugin was stopped is not noted.
+After a zigbee2mqtt update, or after a device is interviewed again, zigbee2mqtt can describe a device differently: a new feature such as power-on behaviour, one that has gone, or a new model. The plugin notices when it next receives the list of devices and writes one line about it to its own log file, naming the device and what changed. It does not change the device's kind or what it can do, though from version 2.25.2 the make and model the plugin stores for it follow zigbee2mqtt by themselves. To pick up a new or lost feature, choose **Plugins → Zigbee2MQTT Bridge → Refresh Device Capabilities**. The first list after the plugin starts is only taken as the starting point, so a change made while the plugin was stopped is not noted.
 
 ## A device has come in as the wrong kind
 

@@ -4,7 +4,9 @@
 # Description: When zigbee2mqtt starts describing a device differently (a new
 #              or lost feature, a feature that changed, a new model), the
 #              plugin says so once in its own log and points at Refresh Device
-#              Capabilities. It never retypes, recreates or changes the device.
+#              Capabilities. It never retypes or recreates the device, nor
+#              changes its features or states. From v2.25.2 the stored vendor
+#              and model follow zigbee2mqtt (test_make_and_model_follow.py).
 # Author:      CliveS & Claude Opus 5.5
 # Date:        07-12-2026
 # Version:     1.0
@@ -114,16 +116,23 @@ def test_a_device_with_no_indigo_device_gets_no_note(plugin, logs):
 
 
 def test_the_device_itself_is_never_changed(house, logs, monkeypatch):
+    # Its type, features and states stay. Only the stored vendor and model,
+    # a record of what the radio is, follow zigbee2mqtt (v2.25.2).
     import indigo
     made, gone, published = [], [], []
     monkeypatch.setattr(indigo.device, "create", lambda *a, **k: made.append(k))
     monkeypatch.setattr(indigo.device, "delete", lambda *a, **k: gone.append(a))
     monkeypatch.setattr(house, "_publish", lambda *a, **k: published.append(a) or True)
-    before = (house.dev.deviceTypeId, dict(house.dev.pluginProps), dict(house.dev.states))
     house._process_bridge_devices([_entry()], prefix=HOUSE)
+    record = ("vendor", "model")
+
+    def kept(props):
+        return {k: v for k, v in dict(props).items() if k not in record}
+    before = (house.dev.deviceTypeId, kept(house.dev.pluginProps), dict(house.dev.states))
     house._process_bridge_devices([_entry(PLUG + [POWER_ON], model="Other")], prefix=HOUSE)
-    after = (house.dev.deviceTypeId, dict(house.dev.pluginProps), dict(house.dev.states))
+    after = (house.dev.deviceTypeId, kept(house.dev.pluginProps), dict(house.dev.states))
     assert before == after
+    assert house.dev.pluginProps["model"] == "Other"
     assert made == [] and gone == [] and published == []
     assert len(_notes(logs)) == 1
 

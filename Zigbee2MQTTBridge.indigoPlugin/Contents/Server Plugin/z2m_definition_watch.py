@@ -12,7 +12,10 @@
 #
 #              It only tells. A device is typed once, when it is made, and
 #              nothing here retypes, recreates or changes one: that stays the
-#              user's choice, through Refresh Device Capabilities.
+#              user's choice, through Refresh Device Capabilities. (From
+#              v2.25.2 the stored make and model, which are a record and not a
+#              feature, follow zigbee2mqtt by themselves: see
+#              _backfill_device_details in z2m_bridge.py.)
 #
 #              The first list after a start is the baseline, so a start says
 #              nothing. A failed interview's stand-in description (no model,
@@ -113,9 +116,9 @@ class DefinitionWatchMixin:
             if dev is None or not change:
                 continue
             log_activity(self, f"zigbee2mqtt now describes '{dev.name}' "
-                               f"differently ({change}). Its Indigo device is "
-                               f"unchanged: run Refresh Device Capabilities to "
-                               f"pick this up.")
+                               f"differently ({change}). Its Indigo device keeps "
+                               f"its type and features: run Refresh Device "
+                               f"Capabilities to pick this up.")
 
     def _indigo_device_for(self, prefix, ieee, entry):
         """This plugin's Indigo device for a zigbee2mqtt device, or None."""

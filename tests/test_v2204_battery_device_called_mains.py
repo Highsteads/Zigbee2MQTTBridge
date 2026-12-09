@@ -82,6 +82,6 @@ def test_the_power_source_backfill_does_not_label_it(plugin, make_device):
         "ieee_address": "0xabd", "friendly_name": "En Suite Sensor",
         "power_source": MAINS, "_mqtt_prefix": "zigbee2mqtt",
     }
-    plugin._backfill_power_source("zigbee2mqtt")
+    plugin._backfill_device_details("zigbee2mqtt")
     assert dev.pluginProps["power_source"] == MAINS
     assert not [w for w in dev.state_writes if w[0] == "battery" and w[2] == "Mains"]

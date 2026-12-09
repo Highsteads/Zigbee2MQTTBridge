@@ -7,6 +7,14 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.25.2 — 9 December 2026
+
+A patch that keeps each device's make and model right.
+
+- The make and model the plugin keeps for each device now follow what zigbee2mqtt reports for it. They used to be written only when the device was made, so a device given a new Zigbee radio by name, the old one removed in zigbee2mqtt and the new one given its name, went on naming the old radio for good, and a device made by hand had none at all. Each one is put right the next time the plugin receives the list of devices, with one line in the Event Log saying what it now is.
+- A device's kind, what it can do and its readings are still never changed by this. **Refresh Device Capabilities** is still the way to pick up a new or lost feature.
+- A device whose interview in zigbee2mqtt has not finished is left alone, and the power source the plugin keeps is still only filled in where it is missing.
+
 ## 2.25.1 — 9 December 2026
 
 A patch that makes a rename in zigbee2mqtt stick.

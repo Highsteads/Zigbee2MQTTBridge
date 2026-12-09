@@ -98,6 +98,15 @@ def _section(payload, key):
     return section if isinstance(section, dict) else {}
 
 
+def _make_and_model(props, both=False):
+    """A device's stored vendor and model: as one phrase, or as a pair."""
+    vendor = str(props.get("vendor") or "").strip()
+    model  = str(props.get("model") or "").strip()
+    if both:
+        return (vendor, model)
+    return " ".join(part for part in (vendor, model) if part)
+
+
 class BridgeMixin:
     """See the file header above."""
 
@@ -378,11 +387,13 @@ class BridgeMixin:
                     self._try_create_device(new_cache[ieee], folder_id,
                                             existing_names, existing_radios)
 
-        # Backfill power_source onto devices created before v2.2.0 stored it.
-        # Done HERE rather than in deviceStartComm because the cache is empty at
-        # that point — devices start before MQTT connects — so this is the first
-        # moment the answer actually exists.
-        self._backfill_power_source(prefix)
+        # Backfill power_source onto devices created before v2.2.0 stored it,
+        # and keep the stored vendor and model in step with zigbee2mqtt
+        # (v2.25.2). Done HERE rather than in deviceStartComm because the cache
+        # is empty at that point — devices start before MQTT connects — so this
+        # is the first moment the answer actually exists. It runs after the
+        # address heal above, so a radio swapped in by name is read as itself.
+        self._backfill_device_details(prefix)
 
         # Group devices take their names and colour abilities from their
         # members, which this list has just updated (v2.14.0).
@@ -567,44 +578,98 @@ class BridgeMixin:
                            f"straight after the rename, so it is renamed again")
         self._rename_indigo_device(dev_id, was, new_fname)
 
-    def _backfill_power_source(self, prefix):
-        """Store zigbee2mqtt's power_source on any device still missing it.
+    def _backfill_device_details(self, prefix):
+        """Keep each device's stored power_source, vendor and model in step
+        with zigbee2mqtt's entry for its address.
 
-        One-time per device: once the prop is set the loop skips it, so this
-        costs a dictionary lookup per device on subsequent cache updates.
-        Only a value zigbee2mqtt actually reported is written — an empty string
-        would look like a considered 'unknown' rather than an absent field.
+        power_source is filled only while it is missing (v2.2.0): a stored
+        value wins. vendor and model follow zigbee2mqtt whenever it reports
+        one that differs, or the device stores none (v2.25.2). Before that
+        they were written only at creation, in the device dialog and by
+        Replace a Device, so a device given a new radio by name (old radio
+        removed in zigbee2mqtt, new one given its name) kept the old radio's
+        make and model for good. Seen 09-12-2026 on two windows swapped that
+        way, and two devices made by hand stored none.
+
+        One props write per device, and only when something changes: a props
+        change restarts the device, so a device already right costs a
+        dictionary lookup per list. A device whose interview is unfinished is
+        skipped, because its definition may be a stand-in (v2.20.3). A copy
+        Replace a Device retired is a record only and is left as it is.
         """
         for dev in indigo.devices.iter(self.pluginId):
-            if dev.deviceTypeId == "z2mCoordinator" or is_secondary(dev):
-                continue
-            props = dev.ownerProps
-            if props.get("power_source"):
-                continue
-            ieee = (props.get("ieee_address") or "").strip()
-            entry = self.bridge_devices.get(ieee) if ieee else None
-            if not entry or entry.get("_mqtt_prefix") != prefix:
-                continue
-            source = entry.get("power_source")
-            if not source:
+            if dev.deviceTypeId == "z2mCoordinator" or is_secondary(dev) \
+                    or is_replaced(dev):
                 continue
             try:
-                with self.props_lock:
-                    new_props = dict(dev.pluginProps)
-                    new_props["power_source"] = source
-                    dev.replacePluginPropsOnServer(new_props)
-                dev.refreshFromServer()
-                if self._is_mains_powered(new_props) \
-                        and "battery" in dev.states:
-                    # Existing mains device carrying a seeded 0 — label it, as
-                    # the state itself cannot be removed once it exists.
-                    dev.updateStateOnServer("battery", 0, uiValue="Mains",
-                                            clearErrorState=False)
-                    log(f"{dev.name}: mains powered — its battery reading was a "
-                        f"seeded 0 and is now labelled accordingly")
+                self._backfill_one_device(dev, prefix)
             except Exception as e:
                 self.exception_handler(e, log_failing_statement=True,
-                                       context=f"power_source backfill for '{dev.name}'")
+                                       context=f"device details backfill for '{dev.name}'")
+
+    def _backfill_one_device(self, dev, prefix):
+        # Only the device's own network speaks for it. The cache is keyed by
+        # address alone, so a radio still listed on the other network too
+        # would otherwise have its make and model flip with each network's
+        # list, a restart every time.
+        if self._device_prefix(dev) != prefix:
+            return
+        ieee = (dev.ownerProps.get("ieee_address") or "").strip()
+        entry = self.bridge_devices.get(ieee) if ieee else None
+        if not entry or entry.get("_mqtt_prefix") != prefix:
+            return
+        with self.props_lock:
+            try:
+                fresh = indigo.devices[dev.id]
+            except KeyError:
+                return              # deleted meanwhile
+            new_props = dict(fresh.pluginProps)
+            was = _make_and_model(new_props)
+            changes = self._details_from_entry(new_props, entry)
+            if not changes:
+                return
+            new_props.update(changes)
+            fresh.replacePluginPropsOnServer(new_props)
+        self._say_details_changed(dev.id, dev.name, was, new_props, changes)
+
+    def _details_from_entry(self, props, entry):
+        """What zigbee2mqtt's entry asks of a device's stored details, as a
+        dict of changes (empty when none). power_source only while missing;
+        vendor and model as one pair, whenever they differ, so a new model is
+        never left beside the old radio's maker. Nothing from an entry whose
+        interview is unfinished (its definition may be a stand-in, v2.20.3),
+        and never a blank model."""
+        changes = {}
+        source = entry.get("power_source")
+        if source and not props.get("power_source"):
+            changes["power_source"] = source
+        definition = entry.get("definition")
+        if isinstance(definition, dict) and not _interview_unfinished(entry):
+            model = str(definition.get("model") or "").strip()
+            if model:
+                vendor = str(definition.get("vendor") or "").strip()
+                if _make_and_model(props, both=True) != (vendor, model):
+                    changes["vendor"] = vendor
+                    changes["model"]  = model
+        return changes
+
+    def _say_details_changed(self, dev_id, name, was, props, changes):
+        if "model" in changes:
+            before = f"'{was}' was stored" if was else "none stored"
+            log(f"{name}: zigbee2mqtt reports it as {_make_and_model(props)}, so "
+                f"its stored make and model now say so ({before})")
+        if "power_source" in changes:
+            try:
+                dev = indigo.devices[dev_id]
+            except KeyError:
+                return
+            if self._is_mains_powered(props) and "battery" in dev.states:
+                # Existing mains device carrying a seeded 0 — label it, as
+                # the state itself cannot be removed once it exists.
+                dev.updateStateOnServer("battery", 0, uiValue="Mains",
+                                        clearErrorState=False)
+                log(f"{dev.name}: mains powered — its battery reading was a "
+                    f"seeded 0 and is now labelled accordingly")
 
     def _heal_ieee_bindings(self, new_cache, prefix):
         """Make every stored ieee_address agree with zigbee2mqtt's for the
@@ -651,6 +716,12 @@ class BridgeMixin:
                 with self.props_lock:
                     new_props = dict(dev.pluginProps)
                     new_props["ieee_address"] = actual
+                    # The new radio's make, model and power source go in the
+                    # same write (v2.25.2), so the device restarts once.
+                    was = _make_and_model(new_props)
+                    details = self._details_from_entry(new_props,
+                                                       new_cache.get(actual) or {})
+                    new_props.update(details)
                     dev.replacePluginPropsOnServer(new_props)
                 try:
                     dev.refreshFromServer()
@@ -678,6 +749,7 @@ class BridgeMixin:
                     carried = "no address at all"
                 log(f"'{dev.name}': IEEE address set to {actual} — it carried {carried}, "
                     f"and zigbee2mqtt has '{fname}' at {actual}")
+                self._say_details_changed(dev.id, dev.name, was, new_props, details)
                 healed += 1
             except Exception as e:
                 self.exception_handler(e, log_failing_statement=True,

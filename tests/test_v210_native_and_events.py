@@ -627,7 +627,7 @@ def test_power_source_is_backfilled_from_the_device_cache(plugin, make_device):
         "ieee_address": "0xfff", "friendly_name": "Garage Presence",
         "power_source": "Mains (single phase)", "_mqtt_prefix": "zigbee2mqtt",
     }
-    plugin._backfill_power_source("zigbee2mqtt")
+    plugin._backfill_device_details("zigbee2mqtt")
     assert dev.pluginProps["power_source"] == "Mains (single phase)"
     ui = [w for w in dev.state_writes if w[0] == "battery"][-1][2]
     assert ui == "Mains"
@@ -642,7 +642,7 @@ def test_backfill_skips_devices_that_already_have_it(plugin, make_device):
         "ieee_address": "0xeee", "power_source": "Mains (single phase)",
         "_mqtt_prefix": "zigbee2mqtt",
     }
-    plugin._backfill_power_source("zigbee2mqtt")
+    plugin._backfill_device_details("zigbee2mqtt")
     assert dev.pluginProps["power_source"] == "Battery", "existing value wins"
 
 
@@ -653,5 +653,5 @@ def test_backfill_writes_nothing_when_z2m_reports_no_power_source(plugin,
                                    "ieee_address": "0xddd"})
     plugin.bridge_devices["0xddd"] = {"ieee_address": "0xddd",
                                       "_mqtt_prefix": "zigbee2mqtt"}
-    plugin._backfill_power_source("zigbee2mqtt")
+    plugin._backfill_device_details("zigbee2mqtt")
     assert "power_source" not in dev.pluginProps
