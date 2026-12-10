@@ -68,7 +68,7 @@ import z2m_helpers
 from z2m_bridge_tools import _join
 from z2m_change_type import (REPLAY_SECONDS, TYPE_NAMES, exposes_in_shape,
                              types_that_fit)
-from z2m_detection import _interview_unfinished, _switch_layout
+from z2m_detection import _interview_unfinished, _light_layout, _switch_layout
 from z2m_groups import is_group
 from z2m_replace_marks import (MADE_PROP, REPLACE_COPY_DAYS, REPLACED_PROP,
                                REPORTING_WAIT_PROP, SETTINGS_WAIT_PROP,
@@ -322,11 +322,14 @@ class ReplaceDeviceMixin:
         missing = [words for flag, words in CONTROL_FLAGS
                    if z2m_helpers._payload_bool(props.get(flag)) is True
                    and z2m_helpers._payload_bool(target.get(flag)) is not True]
-        channels = _switch_layout(exposes)[1]
+        if old.deviceTypeId == "z2mLight":
+            channels, kind = _light_layout(exposes)[1], "dimmer"      # 2.26.0
+        else:
+            channels, kind = _switch_layout(exposes)[1], "switch"
         for secondary in self._secondaries_of(old):
             endpoint = _text(secondary.pluginProps.get("channel_endpoint"))
             if endpoint and endpoint not in channels:
-                missing.append(f"switch channel {channel_label(endpoint)} "
+                missing.append(f"{kind} channel {channel_label(endpoint)} "
                                f"('{secondary.name}')")
         return missing
 

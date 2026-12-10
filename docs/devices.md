@@ -38,6 +38,8 @@ You control it with Indigo's usual **Turn On**, **Turn Off**, **Toggle**, bright
 | **Color Mode** | Whether the bulb is showing a colour or a shade of white. Only on bulbs that can do either. |
 | **Color Temp K** | The shade of white, in Kelvin — about 2700 is a warm white, about 6500 a cold daylight white. Only on bulbs that can change it. |
 
+A dimmer with two or more channels, such as a two-gang wall dimmer, comes in as one **Z2M Light** that turns on, off and dims its first channel. Each further channel can have a dimmer of its own — see [Separate devices](#separate-devices-for-extra-readings) below. *Built from the documents, not yet proven on a real dimmer.*
+
 ## Z2M Relay
 
 For wall switches, smart plugs and in-wall switch modules. It switches on and off with Indigo's usual controls.
@@ -223,13 +225,15 @@ One for each zigbee2mqtt you run, made with **Plugins → Zigbee2MQTT Bridge →
 
 ## Separate devices for extra readings
 
-The same goes for a switch with more than one channel. Its own device switches the first channel, and the section offers each of the others, such as **Channel L2**. Tick it and click **Save**, and the plugin makes a **Z2M Switch Channel** device, such as **Landing Switch [Channel L2]**, that switches on and off with Indigo's usual controls and follows that channel alone.
-
 A presence sensor that also measures temperature, humidity and light keeps all of it on one device. If you would rather have, say, its temperature as a proper Indigo temperature sensor — to show on a control page, or to offer to HomeKit — you can split it out.
 
 Double-click the device, and if it measures anything that can be split out, a **Separate Devices** section at the bottom lists it: **Temperature**, **Humidity**, **Illuminance** or **Pressure**. Tick one and click **Save**.
 
 The plugin makes a new device with the original's name and the reading added, such as **Hall Sensor [Temperature]**, grouped with the original in the device list. The original device keeps everything it had, so every trigger, script and control page pointing at it carries on as before.
+
+The same goes for a switch with more than one channel. Its own device switches the first channel, and the section offers each of the others, such as **Channel L2**. Tick it and click **Save**, and the plugin makes a **Z2M Switch Channel** device, such as **Landing Switch [Channel L2]**, that switches on and off with Indigo's usual controls and follows that channel alone.
+
+A dimmer with more than one channel works the same way. Its own device dims the first channel, and the section offers each of the others. Tick one and click **Save**, and the plugin makes a **Z2M Dimmer Channel** device, such as **Hall Dimmer [Channel L2]**, that turns on, off and dims with Indigo's usual controls and follows that channel alone. It has no colour or white temperature of its own. The first time one is made, the Event Log says that this support is built from zigbee2mqtt's documents and not yet proven, and asks for a report. *Built from the documents, not yet proven on a real dimmer.*
 
 A split-out device turns red with the original. When zigbee2mqtt says the original is offline, or the plugin marks it **bridge down**, the split-out device shows the same, so its last reading never passes for a live one. It clears when the original does.
 

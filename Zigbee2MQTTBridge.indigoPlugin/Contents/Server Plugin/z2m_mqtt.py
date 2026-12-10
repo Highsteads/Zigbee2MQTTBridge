@@ -633,6 +633,11 @@ class MqttMixin:
                 payload["color"] = ""
             if dev_props.get("has_color_temp") or dev_props.get("has_color"):
                 payload["color_mode"] = ""
+            # A multi-gang dimmer with no plain light is asked for its first
+            # channel's keys (2.26.0), as a two-gang switch is.
+            suffix = self._light_suffix_for(dev_props)
+            if suffix:
+                payload = {f"{key}{suffix}": value for key, value in payload.items()}
             return payload
         if device_type_id == "z2mLight":
             return {"state": "", "brightness": "", "color_temp": "", "color": "",

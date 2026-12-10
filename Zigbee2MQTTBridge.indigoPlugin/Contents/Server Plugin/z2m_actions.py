@@ -23,7 +23,7 @@ import json
 import math
 
 from z2m_helpers import _brightness_100_to_255, _kelvin_to_mireds
-from z2m_secondary import CHANNEL_TYPE_ID
+from z2m_secondary import CHANNEL_TYPE_ID, LIGHT_CHANNEL_TYPE_ID, LIGHT_KEYS
 
 # A fade longer than an hour is a mistake, not a fade (v2.13.0).
 FADE_MAX_SECONDS = 3600
@@ -66,7 +66,8 @@ class ActionsMixin:
         regardless of device class.  Forward dimmer-class devices (z2mLight, z2mCover) to
         actionControlDimmer so their SetBrightness / SetColorLevels / etc. are handled.
         """
-        if dev.deviceTypeId in ("z2mLight", "z2mCover", "z2mGroupLight"):
+        if dev.deviceTypeId in ("z2mLight", "z2mCover", "z2mGroupLight",
+                                LIGHT_CHANNEL_TYPE_ID):
             self.actionControlDimmer(action, dev)
             return
 
@@ -177,18 +178,76 @@ class ActionsMixin:
                              f"state_{endpoint}")
 
     def _channel_parent(self, dev):
-        """(the switch, endpoint) a further channel belongs to, looked up now,
-        or (None, None) after an ERROR saying nothing could be sent."""
+        """(the switch or dimmer, endpoint) a further channel belongs to,
+        looked up now, or (None, None) after an ERROR saying nothing could be
+        sent."""
         endpoint = (dev.ownerProps.get("channel_endpoint") or "").strip()
         try:
             parent = indigo.devices[int(dev.ownerProps.get("primary_device_id") or 0)]
         except (KeyError, TypeError, ValueError):
             parent = None
         if parent is None or not endpoint:
-            log(f"{dev.name}: cannot find the switch this channel belongs to — "
+            what = "dimmer" if dev.deviceTypeId == LIGHT_CHANNEL_TYPE_ID else "switch"
+            log(f"{dev.name}: cannot find the {what} this channel belongs to — "
                 f"nothing sent", level="ERROR")
             return None, None
         return parent, endpoint
+
+    def _light_out(self, dev, payload):
+        """A light command under the keys this light uses: unchanged for an
+        ordinary bulb, suffixed with the first channel on a multi-gang dimmer
+        with no plain light (2.26.0), so {"state": "ON"} goes as
+        {"state_l1": "ON"}. Keys such as transition are left alone."""
+        suffix = self._light_suffix(dev)
+        if not suffix:
+            return payload
+        return {(f"{key}{suffix}" if key in LIGHT_KEYS else key): value
+                for key, value in payload.items()}
+
+    def _light_channel_action(self, action, dev):
+        """A further channel of a multi-gang dimmer (2.26.0).
+
+        Like a switch channel it has no zigbee2mqtt name of its own: commands
+        go to its parent's current name as state_<channel> and
+        brightness_<channel>, the keys zigbee2mqtt documents for these.
+        """
+        cmd = action.deviceAction
+        if cmd == indigo.kDeviceAction.RequestStatus:
+            self._status_request(dev)
+            return
+        parent, endpoint = self._channel_parent(dev)
+        if parent is None:
+            return
+        topic = (f"{self._device_prefix(parent)}/"
+                 f"{parent.pluginProps.get('friendly_name', '')}/set")
+        state_key, level_key = f"state_{endpoint}", f"brightness_{endpoint}"
+
+        if cmd == indigo.kDimmerRelayAction.TurnOn:
+            self._publish_cmd(topic, {state_key: "ON"}, dev, "on")
+        elif cmd == indigo.kDimmerRelayAction.TurnOff:
+            self._publish_cmd(topic, {state_key: "OFF"}, dev, "off")
+        elif cmd == indigo.kDimmerRelayAction.Toggle:
+            new_state = "OFF" if dev.onState else "ON"
+            self._publish_cmd(topic, {state_key: new_state}, dev,
+                              f"toggle -> {new_state.lower()}")
+        elif cmd == indigo.kDimmerRelayAction.SetBrightness:
+            level = max(0, min(100, int(action.actionValue)))
+            self._publish_cmd(topic, {level_key: _brightness_100_to_255(level),
+                                      state_key: "ON" if level > 0 else "OFF"},
+                              dev, f"set brightness to {level}%")
+        elif cmd in (indigo.kDimmerRelayAction.BrightenBy,
+                     indigo.kDimmerRelayAction.DimBy):
+            delta = int(action.actionValue)
+            if cmd == indigo.kDimmerRelayAction.BrightenBy:
+                level, verb = min(100, dev.brightness + delta), "brighten"
+            else:
+                level, verb = max(0, dev.brightness - delta), "dim"
+            self._publish_cmd(topic, {level_key: _brightness_100_to_255(level),
+                                      state_key: "ON" if level > 0 else "OFF"},
+                              dev, f"{verb} by {delta}% -> {level}%")
+        else:
+            log(f"{dev.name}: a dimmer channel has no colour of its own, so "
+                f"action {cmd} was not sent", level="WARNING")
 
     def _status_request(self, dev):
         """Send Status Request and Refresh Device State, whichever route Indigo
@@ -205,13 +264,15 @@ class ActionsMixin:
         if dev.deviceTypeId in ("z2mGroupLight", "z2mGroupRelay"):
             self._seed_group_state(dev, announce=True)
             return
-        if dev.deviceTypeId == CHANNEL_TYPE_ID:
+        if dev.deviceTypeId in (CHANNEL_TYPE_ID, LIGHT_CHANNEL_TYPE_ID):
             parent, endpoint = self._channel_parent(dev)
             if parent is None:
                 return
             fname   = parent.pluginProps.get("friendly_name", "")
             prefix  = self._device_prefix(parent)
             payload = {f"state_{endpoint}": ""}
+            if dev.deviceTypeId == LIGHT_CHANNEL_TYPE_ID:
+                payload[f"brightness_{endpoint}"] = ""
         else:
             fname   = dev.pluginProps.get("friendly_name", "")
             prefix  = self._device_prefix(dev)
@@ -267,28 +328,34 @@ class ActionsMixin:
         if cmd == indigo.kDeviceAction.RequestStatus:
             self._status_request(dev)
             return
+        if dev.deviceTypeId == LIGHT_CHANNEL_TYPE_ID:
+            self._light_channel_action(action, dev)
+            return
         fname  = dev.pluginProps.get("friendly_name", "")
         prefix = self._device_prefix(dev)
         is_cover = (dev.deviceTypeId == "z2mCover")
+        # A multi-gang dimmer's own commands go to its first channel (2.26.0).
+        out = (lambda payload: payload) if is_cover else \
+            (lambda payload: self._light_out(dev, payload))
 
         if cmd == indigo.kDimmerRelayAction.TurnOn:
             if is_cover:
                 self._publish_cmd(f"{prefix}/{fname}/set", {"state": "OPEN"}, dev, "open")
             else:
-                self._publish_cmd(f"{prefix}/{fname}/set", {"state": "ON"}, dev, "on")
+                self._publish_cmd(f"{prefix}/{fname}/set", out({"state": "ON"}), dev, "on")
 
         elif cmd == indigo.kDimmerRelayAction.TurnOff:
             if is_cover:
                 self._publish_cmd(f"{prefix}/{fname}/set", {"state": "CLOSE"}, dev, "close")
             else:
-                self._publish_cmd(f"{prefix}/{fname}/set", {"state": "OFF"}, dev, "off")
+                self._publish_cmd(f"{prefix}/{fname}/set", out({"state": "OFF"}), dev, "off")
 
         elif cmd == indigo.kDimmerRelayAction.Toggle:
             if is_cover:
                 new_state = "CLOSE" if dev.onState else "OPEN"
             else:
                 new_state = "OFF" if dev.onState else "ON"
-            self._publish_cmd(f"{prefix}/{fname}/set", {"state": new_state}, dev,
+            self._publish_cmd(f"{prefix}/{fname}/set", out({"state": new_state}), dev,
                               f"toggle -> {new_state.lower()}")
 
         elif cmd == indigo.kDimmerRelayAction.SetBrightness:
@@ -299,7 +366,7 @@ class ActionsMixin:
             else:
                 brightness = _brightness_100_to_255(level)
                 payload = {"brightness": brightness, "state": "ON" if level > 0 else "OFF"}
-                self._publish_cmd(f"{prefix}/{fname}/set", payload, dev,
+                self._publish_cmd(f"{prefix}/{fname}/set", out(payload), dev,
                                   f"set brightness to {level}%")
 
         elif cmd in (indigo.kDimmerRelayAction.BrightenBy, indigo.kDimmerRelayAction.DimBy):
@@ -317,7 +384,7 @@ class ActionsMixin:
                 brightness = _brightness_100_to_255(new_level)
                 payload = {"brightness": brightness, "state": "ON" if new_level > 0 else "OFF"}
                 verb = "brighten" if cmd == indigo.kDimmerRelayAction.BrightenBy else "dim"
-                self._publish_cmd(f"{prefix}/{fname}/set", payload, dev,
+                self._publish_cmd(f"{prefix}/{fname}/set", out(payload), dev,
                                   f"{verb} by {delta}% -> {new_level}%")
 
         elif cmd == indigo.kDimmerRelayAction.SetColorLevels:
@@ -331,14 +398,14 @@ class ActionsMixin:
                 kelvin = max(1000, min(10000, kelvin))
                 mireds = _kelvin_to_mireds(kelvin)
                 self._publish_cmd(f"{prefix}/{fname}/set",
-                                  {"color_temp": mireds, "state": "ON"}, dev,
+                                  out({"color_temp": mireds, "state": "ON"}), dev,
                                   f"set color temp to {kelvin}K")
             elif all(k in color_vals for k in ("redLevel", "greenLevel", "blueLevel")):
                 r = int(round(float(color_vals["redLevel"])   / 100.0 * 255))
                 g = int(round(float(color_vals["greenLevel"]) / 100.0 * 255))
                 b = int(round(float(color_vals["blueLevel"])  / 100.0 * 255))
                 self._publish_cmd(f"{prefix}/{fname}/set",
-                                  {"color": {"r": r, "g": g, "b": b}, "state": "ON"}, dev,
+                                  out({"color": {"r": r, "g": g, "b": b}, "state": "ON"}), dev,
                                   f"set color RGB ({r}, {g}, {b})")
             else:
                 log(f"{dev.name}: SetColorLevels — no actionable channels in {list(color_vals.keys())}", level="WARNING")
@@ -551,7 +618,8 @@ class ActionsMixin:
         fname  = dev.pluginProps.get("friendly_name", "")
         prefix = self._device_prefix(dev)
         mireds = _kelvin_to_mireds(kelvin)
-        self._publish_cmd(f"{prefix}/{fname}/set", {"color_temp": mireds, "state": "ON"},
+        self._publish_cmd(f"{prefix}/{fname}/set",
+                          self._light_out(dev, {"color_temp": mireds, "state": "ON"}),
                           dev, f"set color temp to {kelvin}K")
 
     def action_set_brightness(self, action, dev=None, callerWaitingForResult=None):
@@ -573,7 +641,8 @@ class ActionsMixin:
         else:
             brightness = _brightness_100_to_255(level)
             self._publish_cmd(f"{prefix}/{fname}/set",
-                              {"brightness": brightness, "state": "ON" if level > 0 else "OFF"},
+                              self._light_out(dev, {"brightness": brightness,
+                                                    "state": "ON" if level > 0 else "OFF"}),
                               dev, f"set brightness to {level}%")
 
     def action_stop_cover(self, action, dev=None, callerWaitingForResult=None):
@@ -618,7 +687,7 @@ class ActionsMixin:
                        "transition": seconds}
         fname  = dev.pluginProps.get("friendly_name", "")
         prefix = self._device_prefix(dev)
-        self._publish_cmd(f"{prefix}/{fname}/set", payload, dev,
+        self._publish_cmd(f"{prefix}/{fname}/set", self._light_out(dev, payload), dev,
                           f"fade to {level}% over {seconds}s")
 
     def action_set_cover_position(self, action, dev=None, callerWaitingForResult=None):

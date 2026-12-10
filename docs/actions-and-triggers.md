@@ -225,4 +225,5 @@ The plugin covers more than its author's own devices, so the parts below are bui
 | **Replace a Device** | Built from the documents, not yet proven on a real Indigo server |
 | **Set zigbee2mqtt Device Option**: the request, zigbee2mqtt's answer, and that its settings message holds each device's options | Built from the documents, not yet proven |
 | **Set Thermostat Preset**, and a thermostat's **Cool** mode, cool setpoint and fan modes | Built from the documents, not yet proven |
+| A multi-gang dimmer: its device following the first channel, and a **Z2M Dimmer Channel** for each further one | Built from the documents, not yet proven |
 | The windows of **Refresh Device State** and the three Stop actions, which hold a note only | Not yet seen in the Indigo client |

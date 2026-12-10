@@ -21,7 +21,7 @@
 from datetime import datetime
 
 import z2m_helpers
-from z2m_detection import _switch_layout
+from z2m_detection import _light_layout, _switch_layout
 from z2m_helpers import _on_off_word
 
 try:
@@ -50,9 +50,22 @@ SECONDARY_TYPES = {
 CHANNEL_TYPE_ID = "z2mRelayChannel"
 CHANNEL_PREFIX  = "channel_"
 
+# A further channel of a multi-gang dimmer (2.26.0), a dimmer of its own.
+# It uses the same "channel_<endpoint>" reading as a switch channel; which of
+# the two it is follows from its parent's type.
+LIGHT_CHANNEL_TYPE_ID = "z2mLightChannel"
+CHANNEL_TYPE_IDS      = {CHANNEL_TYPE_ID, LIGHT_CHANNEL_TYPE_ID}
+
+# The light keys a multi-gang dimmer suffixes with its channel (2.26.0).
+LIGHT_KEYS = ("state", "brightness", "color_temp", "color_mode", "color")
+
 # The secondary device type ids, for "is this itself a secondary?" checks.
 SECONDARY_TYPE_IDS = ({t for t, _l, _d, _s in SECONDARY_TYPES.values()}
-                      | {CHANNEL_TYPE_ID})
+                      | CHANNEL_TYPE_IDS)
+
+# Where a light channel's first creation asks for a report (2.26.0): the
+# type is built from zigbee2mqtt's documents, with no such dimmer here.
+ISSUES_URL = "https://github.com/Highsteads/Zigbee2MQTTBridge/issues"
 
 
 def channel_label(endpoint):
@@ -119,7 +132,27 @@ class SecondaryDevicesMixin:
         offered = [r for r in SECONDARY_TYPES if r in reported]
         if dev.deviceTypeId == "z2mRelay":
             offered += [CHANNEL_PREFIX + ep for ep in _switch_layout(exposes)[1]]
+        elif dev.deviceTypeId == "z2mLight":
+            offered += [CHANNEL_PREFIX + ep for ep in _light_layout(exposes)[1]]
         return offered
+
+    def _light_suffix(self, dev):
+        """The suffix this light's own keys carry: "" for an ordinary bulb,
+        "_l1" (its first channel) for a multi-gang dimmer with no plain light
+        (2.26.0). Anything but a z2mLight gets "". Read from the live bridge
+        cache, so it is "" until zigbee2mqtt's device list has arrived, which
+        is also what was sent before 2.26.0."""
+        if getattr(dev, "deviceTypeId", None) != "z2mLight":
+            return ""
+        return self._light_suffix_for(dev.ownerProps)
+
+    def _light_suffix_for(self, props):
+        """_light_suffix from a z2mLight's props alone (for the timer thread's
+        status request, as _relay_state_key_for)."""
+        ieee = ((props or {}).get("ieee_address") or "").strip()
+        entry = self.bridge_devices.get(ieee) if ieee else None
+        exposes = (((entry or {}).get("definition") or {}).get("exposes")) or []
+        return _light_layout(exposes)[0]
 
     def _relay_state_key(self, dev):
         """The payload key this relay's own on/off lives under.
@@ -228,7 +261,8 @@ class SecondaryDevicesMixin:
             "secondary_reading": reading,
         }
         if reading.startswith(CHANNEL_PREFIX):
-            type_id = CHANNEL_TYPE_ID
+            type_id = (LIGHT_CHANNEL_TYPE_ID if dev.deviceTypeId == "z2mLight"
+                       else CHANNEL_TYPE_ID)
             props["channel_endpoint"] = reading[len(CHANNEL_PREFIX):]
         else:
             type_id = SECONDARY_TYPES[reading][0]
@@ -280,6 +314,13 @@ class SecondaryDevicesMixin:
 
         self._rewrite_props(dev, change)
         log(f"{dev.name}: split {reading} out into '{candidate}'")
+        if type_id == LIGHT_CHANNEL_TYPE_ID:
+            # A new type built from zigbee2mqtt's documents (2.26.0). Said
+            # once, here: a channel is created only from the parent's dialog.
+            log(f"'{candidate}' is a dimmer channel of a multi-gang dimmer. The "
+                f"plugin's support for these is built from zigbee2mqtt's "
+                f"documents and not yet proven on a real device. Please say how "
+                f"it behaves, good or bad, at {ISSUES_URL}")
 
     def _remove_secondary(self, dev, reading, secondary_id):
         """Retire a secondary — ungroup and rename, NEVER delete.
@@ -366,18 +407,40 @@ class SecondaryDevicesMixin:
         if not isinstance(payload, dict):
             return
         # Switch channels: state_<channel> -> that channel's own device (2.12.0).
-        for key, raw in payload.items():
-            if not (isinstance(key, str) and key.startswith("state_")) or raw is None:
+        # Dimmer channels (2.26.0) also take brightness_<channel>, which may
+        # come without a state beside it.
+        endpoints = []
+        for key in payload:
+            if not isinstance(key, str):
                 continue
-            on = _on_off_word(raw)
-            if on is None:
-                continue          # not "ON" or "OFF": no reading (deep review U2)
-            channel = self._live_secondary(dev, CHANNEL_PREFIX + key[len("state_"):])
+            for lead in ("state_", "brightness_"):
+                if key.startswith(lead) and len(key) > len(lead):
+                    endpoint = key[len(lead):]
+                    if endpoint not in endpoints:
+                        endpoints.append(endpoint)
+        for endpoint in endpoints:
+            if not self._secondary_dev_id(dev, CHANNEL_PREFIX + endpoint):
+                continue          # no channel device: nothing to look up
+            channel = self._live_secondary(dev, CHANNEL_PREFIX + endpoint)
             if channel is None:
                 continue
+            stamp = ("lastUpdate", datetime.now().strftime("%Y-%m-%d %H:%M:%S"))
+            if channel.deviceTypeId == LIGHT_CHANNEL_TYPE_ID:
+                part = {}
+                for word in ("state", "brightness"):
+                    if f"{word}_{endpoint}" in payload:
+                        part[word] = payload[f"{word}_{endpoint}"]
+                updates = self._light_updates(channel, part)
+                if updates:
+                    self._apply_updates(channel, updates + [stamp])
+                continue
+            raw = payload.get(f"state_{endpoint}")
+            on = _on_off_word(raw) if raw is not None else None
+            if on is None:
+                continue          # not "ON" or "OFF": no reading (deep review U2)
             self._apply_updates(channel, [
                 ("onOffState", on, "on" if on else "off"),
-                ("lastUpdate", datetime.now().strftime("%Y-%m-%d %H:%M:%S")),
+                stamp,
             ])
         for reading, (_type_id, label, dp, suffix) in SECONDARY_TYPES.items():
             raw = payload.get(reading)
@@ -425,7 +488,7 @@ class SecondaryDevicesMixin:
                 '\n    <Field id="z2mSecSep" type="separator"/>',
                 '    <Field id="z2mSecLabel" type="label" fontColor="darkgray">',
                 '        <Label>Separate Devices — this device also has the '
-                'readings or switch channels below. Tick one to give it its own '
+                'readings or channels below. Tick one to give it its own '
                 'Indigo device, grouped with this one, so it appears as a proper '
                 'sensor or switch. This device keeps everything it already '
                 'has.</Label>',

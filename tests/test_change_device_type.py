@@ -166,7 +166,8 @@ def test_the_table_of_types_is_what_devices_xml_declares():
     left_out = set(declared) - set(ct.TYPE_NAMES)
     assert left_out == {"z2mCoordinator", "z2mTemperatureSecondary",
                         "z2mHumiditySecondary", "z2mIlluminanceSecondary",
-                        "z2mPressureSecondary", "z2mRelayChannel", "z2mGroupLight",
+                        "z2mPressureSecondary", "z2mRelayChannel", "z2mLightChannel",
+                        "z2mGroupLight",
                         "z2mGroupRelay"}, "only radios can change type"
 
 

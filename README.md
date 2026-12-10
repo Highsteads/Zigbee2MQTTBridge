@@ -2,7 +2,7 @@
 
 **Bring your Zigbee lights, plugs, sensors, blinds, locks and radiator valves into Indigo, through zigbee2mqtt.**
 
-**Version:** 2.25.2 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
+**Version:** 2.26.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
 
 **[Read the full guide](https://highsteads.github.io/Zigbee2MQTTBridge/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -25,7 +25,8 @@ This plugin lets [Indigo](https://www.indigodomo.com) see and control the Zigbee
 - **Holds a device's reporting figures.** zigbee2mqtt sets its own again when a device is paired again or set up again. The plugin keeps the figures you give it, for one device or a dozen of the same model, says when they differ and puts them back when you ask, or by itself if you turn that on. *Built from zigbee2mqtt's source, not yet proven on hardware.*
 - **Changes a device's kind in place** when it came in as the wrong one, keeping its id, name and settings, and lists the triggers that would stop before it does. It only ever runs when you choose it. *Built from Indigo's documents, not yet proven: back up first.*
 - **Replaces a failed device and keeps its Indigo device.** When a new Zigbee device takes the place of a dead one, the Indigo device keeps its id, name, triggers and settings and follows the new one at once. Nothing is deleted, and the move itself sends nothing to zigbee2mqtt. *Built from the documents, not yet proven: back up first.*
-- **Gives a sensor's extra readings their own devices,** so a presence sensor's temperature can be a proper Indigo temperature sensor.
+- **Gives a sensor's extra readings their own devices,** so a presence sensor's temperature can be a proper Indigo temperature sensor, and gives each further channel of a two-gang switch its own switch.
+- **Dims each channel of a multi-gang dimmer.** The dimmer's own device dims its first channel, and each further channel can be a dimmer of its own. *Built from the documents, not yet proven on hardware.*
 - **Handles firmware updates,** telling you when one is waiting and installing it only when you ask.
 - **Runs triggers** when a device joins or leaves, a button is pressed a particular way, a firmware update finishes, or zigbee2mqtt goes offline, for any device or for the one device and zigbee2mqtt you choose.
 - **Opens the network for pairing** on the zigbee2mqtt you choose, for as long as you choose, and through a router near the new device if you want, from the menu, a schedule or a control page. *Pairing through a chosen router is built from the documents, not yet proven on hardware.*
@@ -39,7 +40,8 @@ Anything zigbee2mqtt supports. The plugin makes each one into the matching Indig
 
 | In Indigo | Your device |
 |---|---|
-| **Z2M Light** | Bulbs, lamps and LED strips |
+| **Z2M Light** | Bulbs, lamps, LED strips and dimmers |
+| **Z2M Switch Channel**, **Z2M Dimmer Channel** | The second and further channels of a multi-channel switch or dimmer, each made only when you ask for it |
 | **Z2M Relay** | Wall switches, smart plugs and switch modules |
 | **Z2M Group Light**, **Z2M Group Switch** | A zigbee2mqtt group, so its members switch together |
 | **Z2M Cover** | Blinds, curtains and shutters |
@@ -67,6 +69,8 @@ You need zigbee2mqtt already set up and working, with its messages going to an M
 The [full guide](https://highsteads.github.io/Zigbee2MQTTBridge/) goes through each step, explains every setting, and covers what to do if something does not work. Its [Actions and triggers](https://highsteads.github.io/Zigbee2MQTTBridge/actions-and-triggers.html) and [Plugin menu](https://highsteads.github.io/Zigbee2MQTTBridge/plugin-menu.html) pages each end with a list of the parts not yet proven on real hardware.
 
 ## What's new
+
+**v2.26.0** — A feature release. A multi-gang dimmer, such as a two-gang Tuya wall dimmer, now works: its own device follows and dims its first channel, and each further channel can be given a **Z2M Dimmer Channel** device of its own from the dimmer's **Separate Devices** section. Built from zigbee2mqtt's documents and not yet proven on a real dimmer, so do tell me how it behaves. Existing devices keep their kind and states. The full list is in the changelog.
 
 **v2.25.2** — A patch. The make and model the plugin keeps for each device now follow what zigbee2mqtt reports, so a device that has been given a new Zigbee radio no longer goes on naming the old one. The full list is in the changelog.
 

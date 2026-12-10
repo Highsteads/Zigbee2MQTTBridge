@@ -1978,6 +1978,38 @@
     </Device>
 
     <!-- ================================================================
+         Z2M Dimmer Channel [Secondary]  (v2.26.0)
+         One channel of a multi-gang dimmer, such as a Tuya TS110E 2-gang.
+         The parent light follows the first channel; each further channel
+         can be given a dimmer of its own from the parent's Separate Devices
+         section. Commands go to the parent's zigbee2mqtt name as
+         state_<channel> and brightness_<channel>. Built from zigbee2mqtt's
+         documents, not yet proven on a real device.
+         ================================================================ -->
+    <Device type="dimmer" id="z2mLightChannel" subType="indigo.kDimmerDeviceSubType.Dimmer" allowUserCreation="false">
+        <Name>Z2M Dimmer Channel [Secondary]</Name>
+        <ConfigUI>
+            <Field id="primary_device_id" type="textfield" readonly="true" defaultValue="">
+                <Label>Parent Device Id:</Label>
+                <Description>The dimmer this channel belongs to. Untick the box on that device to stop using this one.</Description>
+            </Field>
+            <Field id="friendly_name" type="textfield" readonly="true" defaultValue="">
+                <Label>Friendly Name:</Label>
+            </Field>
+            <Field id="channel_endpoint" type="textfield" readonly="true" defaultValue="">
+                <Label>Channel:</Label>
+            </Field>
+        </ConfigUI>
+        <States>
+            <State id="lastUpdate">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Last Update Changed</TriggerLabel>
+                <ControlPageLabel>Last Update</ControlPageLabel>
+            </State>
+        </States>
+    </Device>
+
+    <!-- ================================================================
          Z2M Group Light / Z2M Group Switch  (v2.14.0)
          A zigbee2mqtt group: every member switches with one Zigbee
          broadcast. Commands go to <prefix>/<group>/set and the state comes

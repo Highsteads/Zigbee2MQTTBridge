@@ -29,6 +29,7 @@ from z2m_helpers import (
     _xy_to_rgb,
 )
 from z2m_link_health import LINK_ERROR, OFFLINE_ERROR
+from z2m_secondary import LIGHT_KEYS
 
 
 # `log` is a LATE-BOUND delegate, deliberately not `from z2m_helpers import log`.
@@ -391,6 +392,21 @@ class StateProcessingMixin:
 
     def _process_light_state(self, dev, payload):
         """Update z2mLight device states from MQTT payload."""
+        # A multi-gang dimmer with no plain light follows its first channel
+        # (2.26.0): its state_l1, brightness_l1 and so on are read as the
+        # plain keys. Its other channels go to their own devices.
+        suffix = self._light_suffix(dev)
+        if suffix:
+            payload = dict(payload)
+            for word in LIGHT_KEYS:
+                if f"{word}{suffix}" in payload:
+                    payload[word] = payload[f"{word}{suffix}"]
+        self._apply_updates(dev, self._light_updates(dev, payload))
+
+    def _light_updates(self, dev, payload):
+        """The state updates a light report gives, for a z2mLight, a group
+        light or (2.26.0) a dimmer channel, whose payload here holds its own
+        channel's state and brightness under the plain keys."""
         has_ct  = getattr(dev, "supportsWhiteTemperature", False)
         has_col = getattr(dev, "supportsColor", False)
         # supportsColor is also on for a white-only bulb (it is Indigo's
@@ -476,7 +492,7 @@ class StateProcessingMixin:
             except (ValueError, TypeError):
                 pass
 
-        self._apply_updates(dev, updates)
+        return updates
 
     def _process_relay_state(self, dev, payload):
         """Update z2mRelay device states from MQTT payload."""

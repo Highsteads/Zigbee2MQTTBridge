@@ -240,6 +240,38 @@ def _switch_layout(exposes):
     return f"state_{channels[0]}", channels[1:]
 
 
+def _light_layout(exposes):
+    """(key suffix the light itself uses, channels that need their own device).
+
+    A multi-gang dimmer publishes one light per channel, each feature's
+    property suffixed by the channel: state_l1, brightness_l1, state_l2,
+    brightness_l2 (zigbee-herdsman-converters, Base.withEndpoint; the
+    zigbee2mqtt device page for the Tuya TS110E_2gang_2, read 10-12-2026,
+    lists exactly those and no light without a channel). Before 2.26.0 the
+    device read and sent plain state and brightness, which such a dimmer
+    neither reports nor routes to a known gang.
+
+    The same rule as a switch (_switch_layout): with no plain light, the
+    device follows its first channel ("_l1") and the rest are offered as
+    their own devices; with a plain light as well, it keeps the plain keys
+    ("") and every channel is offered. An ordinary bulb gives ("", []).
+    """
+    channels, plain = [], False
+    for entry in exposes or []:
+        if not isinstance(entry, dict) or entry.get("type") != "light":
+            continue
+        endpoint = entry.get("endpoint")
+        if not endpoint:
+            plain = True
+        elif str(endpoint) not in channels:
+            channels.append(str(endpoint))
+    if not channels:
+        return "", []
+    if plain:
+        return "", channels
+    return f"_{channels[0]}", channels[1:]
+
+
 def _detect_light_capabilities(exposes):
     """Return dict of capability flags for a z2mLight device."""
     has_color_temp = False

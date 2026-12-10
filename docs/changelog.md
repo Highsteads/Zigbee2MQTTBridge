@@ -7,6 +7,17 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.26.0 — 10 December 2026
+
+A feature release that brings in multi-gang dimmers. It is built from zigbee2mqtt's documents and not yet proven on a real dimmer, so a report of how it behaves is welcome.
+
+- A dimmer with two or more channels, such as a two-gang Tuya wall dimmer, reports and takes each channel under its own name (`state_l1`, `brightness_l1`, `state_l2` and so on). Its device used to read and send the plain names, which such a dimmer never reports, so it showed nothing and its commands went to whichever channel zigbee2mqtt chose. Its device now follows and dims its first channel, as a two-gang switch has done since 2.12.0.
+- Each further channel can have a dimmer of its own. Double-click the dimmer, tick **Channel L2** (or the next one) under **Separate Devices** and click **Save**, and the plugin makes a **Z2M Dimmer Channel** device, such as **Hall Dimmer [Channel L2]**, which turns on and off and dims with Indigo's usual controls and follows that channel alone. The first time one is made, the Event Log says the support is not yet proven and asks for a report.
+- Fade Light, Set Brightness and Set Color Temperature go to the first channel too.
+- A dimmer channel has no colour of its own, so a colour command sent to one is refused with a warning.
+- Replace a Device names a dimmer channel that the new device does not have, as it does a switch channel.
+- An ordinary bulb is not affected, and no existing device changes its kind or its states.
+
 ## 2.25.2 — 9 December 2026
 
 A patch that keeps each device's make and model right.
