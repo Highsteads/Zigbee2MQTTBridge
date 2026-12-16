@@ -1338,8 +1338,8 @@
                              ERS-10TZBVK-AA and the like. -->
                         <Option value="rotateLeft">Rotate Left</Option>
                         <Option value="rotateRight">Rotate Right</Option>
-                        <Option value="colorTemperatureStepUp">Colour Temperature Step Up</Option>
-                        <Option value="colorTemperatureStepDown">Colour Temperature Step Down</Option>
+                        <Option value="colorTemperatureStepUp">Colour Temp Step Up</Option>
+                        <Option value="colorTemperatureStepDown">Colour Temp Step Down</Option>
                         <Option value="saturationMove">Saturation Move</Option>
                         <Option value="hueMove">Hue Move</Option>
                         <Option value="hueStop">Hue Stop</Option>

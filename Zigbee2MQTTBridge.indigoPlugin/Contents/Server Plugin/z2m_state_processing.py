@@ -268,12 +268,18 @@ class StateProcessingMixin:
         # BEFORE the press itself (2.27.0). A trigger on Button Action runs
         # when that state is written, and a Button Pressed trigger just
         # after: written last, as before, both read the step of the turn
-        # before. zigbee2mqtt sends these only with their own press.
-        early_capture = (action_val not in (None, "") and isinstance(action_val, str)
-                         and not self._current_retained)
-        if early_capture:
+        # before. zigbee2mqtt sends these only with their own press. Only the
+        # action_* readings move: every other field is still written after
+        # the device's own handler, as in 2.26.0, so an occupancy sensor or a
+        # relay that also sends an action keeps its old write order.
+        early_keys = set()
+        if (action_val not in (None, "") and isinstance(action_val, str)
+                and not self._current_retained):
+            early_keys = {k for k in payload
+                          if isinstance(k, str) and k.startswith("action_")}
+        if early_keys:
             try:
-                self._capture_raw_fields(dev, payload)
+                self._capture_raw_fields(dev, {k: payload[k] for k in early_keys})
             except Exception as e:
                 self.exception_handler(e, log_failing_statement=True,
                                        context=f"{dev.name} raw-field capture")
@@ -350,12 +356,16 @@ class StateProcessingMixin:
         # After type-specific handling, capture any remaining payload fields as
         # dynamic states so all Z2M data is imported (not just the semantically-
         # mapped subset).  See _capture_raw_fields docstring.
-        if not early_capture:
-            try:
-                self._capture_raw_fields(dev, payload)
-            except Exception as e:
-                self.exception_handler(e, log_failing_statement=True,
-                                       context=f"{dev.name} raw-field capture")
+        # The action_* readings already written above are left out, so no
+        # field is written twice for one message.
+        late_payload = payload
+        if early_keys:
+            late_payload = {k: v for k, v in payload.items() if k not in early_keys}
+        try:
+            self._capture_raw_fields(dev, late_payload)
+        except Exception as e:
+            self.exception_handler(e, log_failing_statement=True,
+                                   context=f"{dev.name} raw-field capture")
 
         # Compare the payload against any pinned device settings and re-apply
         # what has drifted (v2.3.0).  Deliberately here, on the back of an

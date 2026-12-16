@@ -205,7 +205,9 @@ def test_a_turn_runs_only_the_trigger_for_its_own_direction(plugin, make_device,
     assert len(left) == 1 and left[0]["lastAction"] == "rotateLeft"
 
 
-def test_a_replayed_turn_writes_no_step_and_runs_nothing(plugin, make_device, monkeypatch):
+def test_a_replayed_turn_counts_no_press_and_runs_nothing(plugin, make_device, monkeypatch):
+    """A retained turn is not a press. Its step is still kept as a reading,
+    written after everything else, as 2.26.0 wrote every extra field."""
     dev = _dial(plugin, make_device)
     seen = _watch(plugin, monkeypatch, dev)
     plugin.msg_queue.put((f"{PREFIX}/Dial", {"action": "rotate_left",
@@ -213,6 +215,65 @@ def test_a_replayed_turn_writes_no_step_and_runs_nothing(plugin, make_device, mo
     plugin._drain_queue()
     assert seen == []
     assert dev.states["pressCount"] == 0
+    assert dev.states["lastAction"] == "other"
+    assert dev.states["actionStepSize"] == 9
+
+
+def _writes(dev):
+    return [w[0] for w in dev.state_writes]
+
+
+def test_an_occupancy_sensor_sending_an_action_keeps_the_2_26_0_order(plugin, make_device):
+    """An FP1-style message: the extra fields, action_* or not, still come
+    after the sensor's own presence and on/off writes."""
+    dev = make_device(2731, "Hall FP1", "z2mOccupancySensor",
+                      pluginProps={"friendly_name": "Hall FP1", "mqtt_prefix": PREFIX})
+    plugin.friendly_name_map[(PREFIX, "Hall FP1")] = dev.id
+    _turn(plugin, {"presence": True, "presence_event": "enter",
+                   "action": "region_1_enter"}, name="Hall FP1")
+    keys = _writes(dev)
+    own = [k for k in ("presence", "motion", "onOffState") if k in keys]
+    assert own, keys
+    for extra in ("presenceEvent", "action"):
+        assert extra in keys
+        assert keys.index(extra) > max(keys.index(k) for k in own), keys
+
+
+def test_a_relay_sending_an_action_keeps_the_2_26_0_order(plugin, make_device):
+    dev = make_device(2732, "Hall Switch", "z2mRelay",
+                      pluginProps={"friendly_name": "Hall Switch", "mqtt_prefix": PREFIX})
+    plugin.friendly_name_map[(PREFIX, "Hall Switch")] = dev.id
+    _turn(plugin, {"state": "ON", "action": "scene_1", "action_group": 5},
+          name="Hall Switch")
+    keys = _writes(dev)
+    assert keys.index("action") > keys.index("onOffState"), keys
+    # A wall switch's scene press runs Button Pressed too, so its own
+    # action_* readings come first, like a dial's, and only those.
+    assert keys.index("actionGroup") < keys.index("onOffState"), keys
+    assert keys.count("actionGroup") == 1 and keys.count("action") == 1
+
+
+def test_only_the_action_readings_come_early_on_a_button(plugin, make_device):
+    dev = _dial(plugin, make_device)
+    _turn(plugin, {"action": "brightness_step_up", "action_step_size": 13,
+                   "operation_mode": "command"})
+    keys = _writes(dev)
+    assert keys.index("actionStepSize") < keys.index("lastAction")
+    assert keys.index("operationMode") > keys.index("lastAction")
+
+
+@pytest.mark.parametrize("retained", [False, True])
+def test_each_field_is_written_once_per_message(plugin, make_device, retained):
+    dev = _dial(plugin, make_device)
+    plugin.msg_queue.put((f"{PREFIX}/Dial",
+                          {"action": "brightness_step_up", "action_step_size": 13,
+                           "action_transition_time": 0.01, "action_rate": 40,
+                           "operation_mode": "event", "battery": 80}, retained))
+    plugin._drain_queue()
+    keys = _writes(dev)
+    for key in ("actionStepSize", "actionTransitionTime", "actionRate",
+                "operationMode"):
+        assert keys.count(key) == 1, (key, keys)
 
 
 def test_an_existing_button_is_given_the_new_actions_at_its_next_start(plugin, make_device,

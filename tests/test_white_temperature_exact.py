@@ -148,3 +148,13 @@ def test_the_first_channel_of_a_dimmer_reads_back_exactly(plugin, make_device,
     assert sent[-1][1] == {"color_temp_l1": 488, "state_l1": "ON"}
     plugin._process_device_state("Desk Lamp", {"color_temp_l1": 488}, prefix=PREFIX)
     assert dev.states["whiteTemperature"] == 2050
+
+
+def test_a_set_color_temperature_that_did_not_go_is_not_remembered(plugin, make_device,
+                                                                  make_action, monkeypatch):
+    dev = _lamp(plugin, make_device)
+    monkeypatch.setattr(plugin, "_publish", lambda t, p: False)
+    plugin.action_set_color_temperature(make_action(props={"kelvin": "2050"}), dev)
+    assert plugin._kelvin_sent == {}
+    plugin._process_device_state("Desk Lamp", {"color_temp": 488}, prefix=PREFIX)
+    assert dev.states["whiteTemperature"] == 2049

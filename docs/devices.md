@@ -38,7 +38,7 @@ You control it with Indigo's usual **Turn On**, **Turn Off**, **Toggle**, bright
 | **Color Mode** | Whether the bulb is showing a colour or a shade of white. Only on bulbs that can do either. |
 | **Color Temp K** | The shade of white, in Kelvin — about 2700 is a warm white, about 6500 a cold daylight white. Only on bulbs that can change it. |
 
-zigbee2mqtt works in mireds, a whole number, so most settings do not come back exactly: 2050 K goes to the bulb as 488 mireds, and 488 mireds is 2049 K. From version 2.27.0 a bulb set from Indigo shows the Kelvin you set, as long as the bulb reports the mireds it was sent. A change made somewhere else, such as the bulb's own app or a scene, shows the bulb's own figure.
+zigbee2mqtt works in mireds, a whole number, so most settings do not come back exactly: 2050 K goes to the bulb as 488 mireds, and 488 mireds is 2049 K. From version 2.27.0 a bulb set from Indigo shows the Kelvin you set, as long as the bulb reports the mireds it was sent. A change made somewhere else, such as the bulb's own app or a scene, shows the bulb's own figure. The plugin keeps the setting in memory only, so the first report after the plugin restarts can show the bulb's own figure once, until the next time you set it.
 
 A dimmer with two or more channels, such as a two-gang wall dimmer, comes in as one **Z2M Light** that turns on, off and dims its first channel. Each further channel can have a dimmer of its own — see [Separate devices](#separate-devices-for-extra-readings) below. *Built from the documents, not yet proven on a real dimmer.*
 

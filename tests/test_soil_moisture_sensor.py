@@ -117,6 +117,20 @@ def test_a_leak_or_contact_still_wins_over_soil_moisture(plugin_mod):
     assert plugin_mod._detect_device_type(leak, "") == "z2mWaterLeakSensor"
 
 
+def test_soil_moisture_with_contact_and_leak_is_not_a_soil_sensor(plugin_mod):
+    """A contact or a leak takes the device's on/off, so either one keeps the
+    kind it had before 2.27.0, whatever else it reports."""
+    contact = {"type": "binary", "name": "contact", "property": "contact", "access": 1}
+    leak = {"type": "binary", "name": "water_leak", "property": "water_leak", "access": 1}
+    soil = _num("soil_moisture", unit="%")
+    both = plugin_mod._detect_device_type([contact, leak, soil], "")
+    assert both not in ("z2mSoilSensor", None)
+    assert plugin_mod._detect_device_type([contact, leak], "") == both
+    only_contact = plugin_mod._detect_device_type([contact, soil], "")
+    assert only_contact != "z2mSoilSensor"
+    assert only_contact == plugin_mod._detect_device_type([contact], "")
+
+
 def test_the_capabilities_name_soil_moisture_first(plugin, plugin_mod):
     props = plugin._build_plugin_props(
         "z2mSoilSensor", {"friendly_name": "Pot"}, {"exposes": ZG_303Z}, ZG_303Z)
