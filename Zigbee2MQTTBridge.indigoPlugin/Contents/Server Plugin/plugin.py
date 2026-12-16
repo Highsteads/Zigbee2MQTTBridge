@@ -5,9 +5,9 @@
 #              Auto-discovers all device types (lights, relays, sensors, covers) from
 #              the zigbee2mqtt bridge and creates matching Indigo devices in a
 #              "Zigbee2MQTT" device folder via Plugins > Discover & Create Devices.
-# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11, 2.20.12, 2.20.13, 2.21.0, 2.22.0, 2.23.0, 2.24.0, 2.24.1, 2.25.0, 2.25.1, 2.25.2, 2.26.0); Claude Fable 5.2 (2.20.3)
-# Date:        10-12-2026 10:04
-# Version:     2.26.0
+# Author:      CliveS & Claude Fable 5.1; Claude Opus 5.5 (2.8.3, 2.9.0, 2.10.0, 2.11.0, 2.12.0, 2.13.0, 2.14.0, 2.15.0, 2.16.0, 2.17.0, 2.17.1, 2.18.0, 2.19.0, 2.20.0, 2.20.1, 2.20.2, 2.20.7, 2.20.8, 2.20.9, 2.20.10, 2.20.11, 2.20.12, 2.20.13, 2.21.0, 2.22.0, 2.23.0, 2.24.0, 2.24.1, 2.25.0, 2.25.1, 2.25.2, 2.26.0, 2.27.0); Claude Fable 5.2 (2.20.3)
+# Date:        16-12-2026 17:00
+# Version:     2.27.0
 #
 # Release history: docs/changelog.md in the repository.
 
@@ -109,6 +109,7 @@ from z2m_detection import (          # noqa: F401
     _detect_light_capabilities, _detect_contact_sensor_capabilities,
     _detect_occupancy_sensor_capabilities, _detect_water_leak_sensor_capabilities,
     _detect_temperature_sensor_capabilities, _detect_sensor_capabilities,
+    _detect_soil_sensor_capabilities,
     _detect_relay_capabilities, _build_capabilities_display,
 )
 
@@ -556,6 +557,11 @@ class Plugin(
         # keys they contain, so the OR across all stored values is always correct.
         self._motion_states = {}  # type: dict[int, dict[str, bool]]
 
+        # dev id -> (mireds, Kelvin) of the last white temperature the plugin
+        # sent the light (2.27.0). A report of those same mireds shows the
+        # Kelvin that was asked for, not 1-3 K off it from the round trip.
+        self._kelvin_sent = {}  # type: dict[int, tuple[int, int]]
+
         # Devices whose cached displayStateId disagrees with the XML, noted
         # once per session rather than at every deviceStartComm.
         self._display_state_noted = set()  # type: set[int]
@@ -978,6 +984,10 @@ class Plugin(
             # Cooling, presets and fan modes are built from zigbee2mqtt's
             # documents and not yet proven: said once per thermostat.
             self._note_unproven_thermostat(dev)
+        elif dev.deviceTypeId == "z2mSoilSensor":
+            # Built from zigbee2mqtt's documents and not yet proven (2.27.0):
+            # said once per soil sensor, at its first start.
+            self._note_unproven_soil_sensor(dev)
 
         # Backfill the native attributes from what the device already holds, so
         # an existing install populates at restart rather than waiting hours for
@@ -1185,6 +1195,10 @@ class Plugin(
 
         elif device_type_id == "z2mTemperatureSensor":
             caps = _detect_temperature_sensor_capabilities(exposes)
+            props.update(caps)
+
+        elif device_type_id == "z2mSoilSensor":
+            caps = _detect_soil_sensor_capabilities(exposes)
             props.update(caps)
 
         elif device_type_id == "z2mSensor":

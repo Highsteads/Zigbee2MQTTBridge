@@ -141,6 +141,8 @@ A battery device only listens while it is awake, so a setting sent to a sleeping
 
 It runs on every press, even the same press twice in a row. It works for wireless buttons and for wall switches that send presses as well as switching a light.
 
+On a dial, choose **rotate_left** or **rotate_right**, or a step such as **brightness_step_up**. How far it was turned is in the device's **actionStepSize** state, with **actionRate** and **actionTransitionTime** where the dial sends them, and the trigger's actions can read them, as they are written before the trigger runs.
+
 Before version 2.13.0 the way to do this was a **Device State Changed** trigger on the button's **Button Action** or **Press Count**. Those triggers still work, but a trigger on **Button Action** runs only when the kind of press changes, so pressing the same way twice runs it once.
 
 ## The plugin's triggers
@@ -226,4 +228,7 @@ The plugin covers more than its author's own devices, so the parts below are bui
 | **Set zigbee2mqtt Device Option**: the request, zigbee2mqtt's answer, and that its settings message holds each device's options | Built from the documents, not yet proven |
 | **Set Thermostat Preset**, and a thermostat's **Cool** mode, cool setpoint and fan modes | Built from the documents, not yet proven |
 | A multi-gang dimmer: its device following the first channel, and a **Z2M Dimmer Channel** for each further one | Built from the documents, not yet proven |
+| A **Z2M Soil Moisture Sensor** | Built from the documents, not yet proven |
+| A Shelly BLU H&T Display ZB's light level, and its separate `/level` message let go | Built from the documents, not yet proven |
+| A dial's turn reaching **Last Action** and the **Zigbee Button Pressed** trigger, with its step size, rate and transition time | Built from the documents, not yet proven |
 | The windows of **Refresh Device State** and the three Stop actions, which hold a note only | Not yet seen in the Indigo client |

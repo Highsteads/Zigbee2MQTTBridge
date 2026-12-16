@@ -7,6 +7,7 @@
 <!--   z2mOccupancySensor  : sensor  — PIR / mmWave presence (detected/clear)  -->
 <!--   z2mWaterLeakSensor  : sensor  — water/flood alarm (leak/OK)             -->
 <!--   z2mTemperatureSensor: sensor  — environmental (temp/humidity/pressure)  -->
+<!--   z2mSoilSensor       : sensor  — soil moisture (main value), temp/humidity -->
 <!--   z2mSensor           : sensor  — catch-all for mixed/unknown types       -->
 <!--   z2mRepeater         : relay   — signal repeaters/routers (online/offline)-->
 <!--   z2mCover            : dimmer  — blinds, shutters, covers                -->
@@ -909,6 +910,141 @@
     </Device>
 
     <!-- ================================================================
+         z2mSoilSensor — Zigbee soil moisture sensor (sensor class, 2.27.0)
+         Soil moisture is the main value; air temperature, humidity and
+         illuminance, where reported, are states of their own. Built from
+         zigbee2mqtt's documents (HOBEIAN ZG-303Z, Third Reality 3RSM0347Z),
+         not yet proven on a real device. No subType: Indigo has none for
+         soil, and Humidity would show it as room humidity.
+         onOffState is not meaningful (stays False).
+         ================================================================ -->
+    <Device type="sensor" id="z2mSoilSensor">
+        <Name>Z2M Soil Moisture Sensor</Name>
+        <ConfigUI>
+            <Field id="friendly_name" type="textfield" defaultValue="">
+                <Label>Friendly Name:</Label>
+                <Description>zigbee2mqtt friendly_name — must match exactly</Description>
+            </Field>
+            <Field id="ieee_address" type="textfield" readonly="true" defaultValue="">
+                <Label>IEEE Address:</Label>
+            </Field>
+            <Field id="vendor" type="textfield" readonly="true" defaultValue="">
+                <Label>Vendor:</Label>
+            </Field>
+            <Field id="model" type="textfield" readonly="true" defaultValue="">
+                <Label>Model:</Label>
+            </Field>
+            <Field id="capabilities_display" type="textfield" readonly="true" defaultValue="">
+                <Label>Capabilities:</Label>
+            </Field>
+            <Field id="has_battery"     type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="has_temperature" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="has_humidity"    type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="has_soil_moisture" type="checkbox" hidden="true" defaultValue="false"/>
+            <Field id="has_illuminance" type="checkbox" hidden="true" defaultValue="false"/>
+        </ConfigUI>
+        <States>
+            <State id="soilMoisture">
+                <ValueType>Float</ValueType>
+                <TriggerLabel>Soil Moisture Changed</TriggerLabel>
+                <ControlPageLabel>Soil Moisture %</ControlPageLabel>
+            </State>
+            <State id="temperature">
+                <ValueType>Float</ValueType>
+                <TriggerLabel>Temperature Changed</TriggerLabel>
+                <ControlPageLabel>Temperature C</ControlPageLabel>
+            </State>
+            <State id="humidity">
+                <ValueType>Float</ValueType>
+                <TriggerLabel>Humidity Changed</TriggerLabel>
+                <ControlPageLabel>Humidity %</ControlPageLabel>
+            </State>
+            <State id="illuminance">
+                <ValueType>Float</ValueType>
+                <TriggerLabel>Illuminance Changed</TriggerLabel>
+                <ControlPageLabel>Illuminance lux</ControlPageLabel>
+            </State>
+            <State id="battery">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Battery Changed</TriggerLabel>
+                <ControlPageLabel>Battery %</ControlPageLabel>
+            </State>
+            <State id="availability">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Availability Changed</TriggerLabel>
+                <ControlPageLabel>Availability</ControlPageLabel>
+            </State>
+            <State id="linkQuality">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Link Quality Changed</TriggerLabel>
+                <ControlPageLabel>Link Quality</ControlPageLabel>
+            </State>
+            <!-- A command zigbee2mqtt said this device did not take (v2.23.0):
+                 the key and the reason in plain words, and when. Both are
+                 emptied by the device's next report. -->
+            <State id="lastCommandProblem">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Last Command Problem Changed</TriggerLabel>
+                <ControlPageLabel>Last Command Problem</ControlPageLabel>
+            </State>
+            <State id="lastCommandProblemTime">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Last Command Problem Time Changed</TriggerLabel>
+                <ControlPageLabel>Last Command Problem Time</ControlPageLabel>
+            </State>
+            <!-- Network-health counters, fed from the bridge/health topic
+                 (published every 10 min).  Cumulative since zigbee2mqtt last
+                 started, so it is a RISE in leaveCount / networkAddressChanges
+                 that means something, not a non-zero value. -->
+            <State id="messagesPerSec">
+                <ValueType>Float</ValueType>
+                <TriggerLabel>Message Rate Changed</TriggerLabel>
+                <ControlPageLabel>Messages / sec</ControlPageLabel>
+            </State>
+            <State id="leaveCount">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Leave Count Changed</TriggerLabel>
+                <ControlPageLabel>Leave Count</ControlPageLabel>
+            </State>
+            <State id="networkAddressChanges">
+                <ValueType>Integer</ValueType>
+                <TriggerLabel>Network Address Changes Changed</TriggerLabel>
+                <ControlPageLabel>Network Address Changes</ControlPageLabel>
+            </State>
+            <!-- Firmware, from the `update` object zigbee2mqtt puts in the
+                 device's own state payload. `updateState` is authoritative —
+                 the version numbers are opaque manufacturer values and cannot
+                 be compared to decide whether an update is due. -->
+            <State id="updateState">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Firmware Update State Changed</TriggerLabel>
+                <ControlPageLabel>Firmware State</ControlPageLabel>
+            </State>
+            <State id="updateAvailable">
+                <ValueType>Boolean</ValueType>
+                <TriggerLabel>Firmware Update Available Changed</TriggerLabel>
+                <ControlPageLabel>Firmware Update Available</ControlPageLabel>
+            </State>
+            <State id="updateInstalledVersion">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Installed Firmware Changed</TriggerLabel>
+                <ControlPageLabel>Installed Firmware</ControlPageLabel>
+            </State>
+            <State id="updateLatestVersion">
+                <ValueType>String</ValueType>
+                <TriggerLabel>Latest Firmware Changed</TriggerLabel>
+                <ControlPageLabel>Latest Firmware</ControlPageLabel>
+            </State>
+            <State id="updateProgress">
+                <ValueType>Float</ValueType>
+                <TriggerLabel>Firmware Update Progress Changed</TriggerLabel>
+                <ControlPageLabel>Update Progress %</ControlPageLabel>
+            </State>
+        </States>
+        <UiDisplayStateId>soilMoisture</UiDisplayStateId>
+    </Device>
+
+    <!-- ================================================================
          z2mRepeater — Zigbee signal repeater/router (relay class)
          onOffState: True = online, False = offline (driven by availability)
          No sensor states — repeaters only relay signals and report link quality.
@@ -1197,6 +1333,16 @@
                         <Option value="downPress">Down Press</Option>
                         <Option value="upHold">Up Hold</Option>
                         <Option value="downHold">Down Hold</Option>
+                        <!-- Rotary and dial remotes (2.27.0): which way it was
+                             turned, from zigbee2mqtt's lists for the Tuya
+                             ERS-10TZBVK-AA and the like. -->
+                        <Option value="rotateLeft">Rotate Left</Option>
+                        <Option value="rotateRight">Rotate Right</Option>
+                        <Option value="colorTemperatureStepUp">Colour Temperature Step Up</Option>
+                        <Option value="colorTemperatureStepDown">Colour Temperature Step Down</Option>
+                        <Option value="saturationMove">Saturation Move</Option>
+                        <Option value="hueMove">Hue Move</Option>
+                        <Option value="hueStop">Hue Stop</Option>
                         <Option value="other">Other</Option>
                     </List>
                 </ValueType>

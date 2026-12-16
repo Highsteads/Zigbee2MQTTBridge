@@ -397,9 +397,10 @@ class ActionsMixin:
                 kelvin = int(color_vals["whiteTemperature"])
                 kelvin = max(1000, min(10000, kelvin))
                 mireds = _kelvin_to_mireds(kelvin)
-                self._publish_cmd(f"{prefix}/{fname}/set",
-                                  out({"color_temp": mireds, "state": "ON"}), dev,
-                                  f"set color temp to {kelvin}K")
+                if self._publish_cmd(f"{prefix}/{fname}/set",
+                                     out({"color_temp": mireds, "state": "ON"}), dev,
+                                     f"set color temp to {kelvin}K"):
+                    self._note_kelvin_sent(dev, mireds, kelvin)
             elif all(k in color_vals for k in ("redLevel", "greenLevel", "blueLevel")):
                 r = int(round(float(color_vals["redLevel"])   / 100.0 * 255))
                 g = int(round(float(color_vals["greenLevel"]) / 100.0 * 255))
@@ -618,9 +619,20 @@ class ActionsMixin:
         fname  = dev.pluginProps.get("friendly_name", "")
         prefix = self._device_prefix(dev)
         mireds = _kelvin_to_mireds(kelvin)
-        self._publish_cmd(f"{prefix}/{fname}/set",
-                          self._light_out(dev, {"color_temp": mireds, "state": "ON"}),
-                          dev, f"set color temp to {kelvin}K")
+        if self._publish_cmd(f"{prefix}/{fname}/set",
+                             self._light_out(dev, {"color_temp": mireds, "state": "ON"}),
+                             dev, f"set color temp to {kelvin}K"):
+            self._note_kelvin_sent(dev, mireds, kelvin)
+
+    def _note_kelvin_sent(self, dev, mireds, kelvin):
+        """Remember the white temperature just sent to a light (2.27.0).
+
+        zigbee2mqtt works in mireds, a whole number, so 2050 K goes as 488
+        and 488 comes back as 2049 K. Until 2.27.0 the light then read 1 to
+        3 K off what was set (81 of the 91 settings from 2000 to 6500 K in
+        steps of 50), and a script or app that compared the two saw a
+        change that never happened. See _shown_kelvin."""
+        self._kelvin_sent[dev.id] = (int(mireds), int(kelvin))
 
     def action_set_brightness(self, action, dev=None, callerWaitingForResult=None):
         """Action: set brightness (light) or position (cover) 0-100."""

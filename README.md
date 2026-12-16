@@ -2,7 +2,7 @@
 
 **Bring your Zigbee lights, plugs, sensors, blinds, locks and radiator valves into Indigo, through zigbee2mqtt.**
 
-**Version:** 2.26.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
+**Version:** 2.27.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
 
 **[Read the full guide](https://highsteads.github.io/Zigbee2MQTTBridge/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -47,8 +47,8 @@ Anything zigbee2mqtt supports. The plugin makes each one into the matching Indig
 | **Z2M Cover** | Blinds, curtains and shutters |
 | **Z2M Lock** | Door locks |
 | **Z2M Thermostat / TRV** | Radiator valves and other heating controls |
-| **Z2M Contact Sensor**, **Z2M Occupancy Sensor**, **Z2M Water Leak Sensor**, **Z2M Temperature Sensor**, **Z2M Sensor** | Door and window, motion and presence, water leak, temperature and humidity sensors, smoke alarms and the rest |
-| **Z2M Button / Scene** | Wireless buttons and remotes |
+| **Z2M Contact Sensor**, **Z2M Occupancy Sensor**, **Z2M Water Leak Sensor**, **Z2M Temperature Sensor**, **Z2M Soil Moisture Sensor**, **Z2M Sensor** | Door and window, motion and presence, water leak, temperature and humidity sensors, soil moisture sensors (*built from the documents, not yet proven*), smoke alarms and the rest |
+| **Z2M Button / Scene** | Wireless buttons, remotes and dials (*dials built from the documents, not yet proven*) |
 | **Z2M Repeater** | Repeaters and range extenders |
 | **Z2M Coordinator** | zigbee2mqtt itself, one for each you run |
 
@@ -69,6 +69,8 @@ You need zigbee2mqtt already set up and working, with its messages going to an M
 The [full guide](https://highsteads.github.io/Zigbee2MQTTBridge/) goes through each step, explains every setting, and covers what to do if something does not work. Its [Actions and triggers](https://highsteads.github.io/Zigbee2MQTTBridge/actions-and-triggers.html) and [Plugin menu](https://highsteads.github.io/Zigbee2MQTTBridge/plugin-menu.html) pages each end with a list of the parts not yet proven on real hardware.
 
 ## What's new
+
+**v2.27.0** — A feature release. Soil moisture sensors come in as a new **Z2M Soil Moisture Sensor**, a Shelly BLU H&T Display ZB shows how light the room is, a white temperature set from Indigo reads back exactly as you set it, and a dial's turns reach **Last Action** and the button trigger with how far it was turned. All are built from zigbee2mqtt's documents and not yet proven, so do tell me how they behave. Existing devices keep their kind. The full list is in the changelog.
 
 **v2.26.0** — A feature release. A multi-gang dimmer, such as a two-gang Tuya wall dimmer, now works: its own device follows and dims its first channel, and each further channel can be given a **Z2M Dimmer Channel** device of its own from the dimmer's **Separate Devices** section. Built from zigbee2mqtt's documents and not yet proven on a real dimmer, so do tell me how it behaves. Existing devices keep their kind and states. The full list is in the changelog.
 

@@ -62,6 +62,7 @@ class DeviceStatesMixin:
     _EXPECTED_DISPLAY_STATE = {
         "z2mButton":            "lastAction",
         "z2mTemperatureSensor": "temperature",
+        "z2mSoilSensor":        "soilMoisture",
     }
 
     # Default custom states for every device type.
@@ -114,6 +115,10 @@ class DeviceStatesMixin:
             ("linkQuality",  0),
         ],
         "z2mTemperatureSensor": [
+            ("availability", ""),
+            ("linkQuality",  0),
+        ],
+        "z2mSoilSensor": [
             ("availability", ""),
             ("linkQuality",  0),
         ],
@@ -182,6 +187,9 @@ class DeviceStatesMixin:
         "z2mTemperatureSensor": [("temperature", 0.0), ("humidity", 0.0),
                                  ("pressure", 0.0), ("illuminance", 0.0),
                                  ("battery", 0)],
+        "z2mSoilSensor":        [("soilMoisture", 0.0), ("temperature", 0.0),
+                                 ("humidity", 0.0), ("illuminance", 0.0),
+                                 ("battery", 0)],
         "z2mCover":             [("tiltAngle", 0)],
         "z2mButton":            [("battery", 0)],
         "z2mLock":              [("battery", 0)],
@@ -220,6 +228,11 @@ class DeviceStatesMixin:
                                  "pressure": "has_pressure",
                                  "illuminance": "has_illuminance",
                                  "battery": "has_battery"},
+        "z2mSoilSensor":       {"soilMoisture": "has_soil_moisture",
+                                "temperature": "has_temperature",
+                                "humidity": "has_humidity",
+                                "illuminance": "has_illuminance",
+                                "battery": "has_battery"},
         "z2mSensor":           {"temperature": "has_temperature",
                                 "humidity": "has_humidity",
                                 "contact": "has_contact",

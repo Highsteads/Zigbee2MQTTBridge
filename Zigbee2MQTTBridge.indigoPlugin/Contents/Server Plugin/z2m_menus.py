@@ -40,6 +40,7 @@ from z2m_detection import (
     _interview_unfinished,
     _detect_occupancy_sensor_capabilities, _detect_relay_capabilities,
     _detect_sensor_capabilities, _detect_temperature_sensor_capabilities,
+    _detect_soil_sensor_capabilities,
     _detect_water_leak_sensor_capabilities,
 )
 
@@ -329,6 +330,7 @@ class MenusMixin:
         "z2mOccupancySensor":   _detect_occupancy_sensor_capabilities,
         "z2mWaterLeakSensor":   _detect_water_leak_sensor_capabilities,
         "z2mTemperatureSensor": _detect_temperature_sensor_capabilities,
+        "z2mSoilSensor":        _detect_soil_sensor_capabilities,
         "z2mSensor":            _detect_sensor_capabilities,
         "z2mRelay":             _detect_relay_capabilities,
     }

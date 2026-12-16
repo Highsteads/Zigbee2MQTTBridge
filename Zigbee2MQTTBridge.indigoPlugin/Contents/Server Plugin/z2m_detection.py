@@ -51,8 +51,8 @@ def _detect_device_type(exposes, model=""):
     exposes list.  Priority: Repeater > Light > Cover > Relay > Sensor (default).
 
     Returns one of: "z2mLight", "z2mRelay", "z2mContactSensor", "z2mOccupancySensor",
-                    "z2mWaterLeakSensor", "z2mTemperatureSensor", "z2mSensor",
-                    "z2mCover", "z2mRepeater"
+                    "z2mWaterLeakSensor", "z2mSoilSensor", "z2mTemperatureSensor",
+                    "z2mSensor", "z2mCover", "z2mRepeater"
     """
     # Repeater: model name contains "repeater", or is a known coordinator/repeater
     # model that exposes a writable state (e.g. SMLIGHT SLZB series).
@@ -202,6 +202,17 @@ def _detect_device_type(exposes, model=""):
     if has_water_leak and not has_contact and not has_occupancy and not has_presence:
         return "z2mWaterLeakSensor"
 
+    # Soil moisture sensor (2.27.0): soil moisture is the reading it is
+    # bought for, so it is the main value, ahead of the air temperature and
+    # humidity it may also report (HOBEIAN ZG-303Z, Third Reality 3RSM0347Z).
+    # Before 2.27.0 these became the environmental type below, which shows
+    # temperature. Only a new device is made this type: nothing changes the
+    # type of a device that exists (Change Device Type offers it).
+    has_soil = "soil_moisture" in feature_names
+    if (has_soil and not has_contact and not has_occupancy and not has_presence
+            and not has_water_leak):
+        return "z2mSoilSensor"
+
     # Environmental sensor: temperature/humidity/pressure/illuminance, no binary alarms
     has_env = has_temp or has_humidity or has_pressure or has_illuminance
     if has_env and not has_contact and not has_occupancy and not has_presence and not has_water_leak:
@@ -331,6 +342,18 @@ def _detect_temperature_sensor_capabilities(exposes):
     }
 
 
+def _detect_soil_sensor_capabilities(exposes):
+    """Return capability flags for a z2mSoilSensor device (2.27.0)."""
+    names = {feat.get("name") for feat in _iter_features(exposes)}
+    return {
+        "has_soil_moisture": "soil_moisture" in names,
+        "has_battery":       "battery"       in names,
+        "has_temperature":   "temperature"   in names,
+        "has_humidity":      "humidity"      in names,
+        "has_illuminance":   any(n in names for n in ("illuminance", "illuminance_lux")),
+    }
+
+
 def _detect_sensor_capabilities(exposes):
     """Return capability flags for a generic z2mSensor device (catch-all)."""
     names = {feat.get("name") for feat in _iter_features(exposes)}
@@ -406,6 +429,16 @@ def _build_capabilities_display(device_type_id, caps):
             parts.append("battery")
         if not parts:
             parts.append("environmental sensor")
+    elif device_type_id == "z2mSoilSensor":
+        parts.append("soil moisture")
+        if caps.get("has_temperature"):
+            parts.append("temperature")
+        if caps.get("has_humidity"):
+            parts.append("humidity")
+        if caps.get("has_illuminance"):
+            parts.append("illuminance")
+        if caps.get("has_battery"):
+            parts.append("battery")
     elif device_type_id == "z2mSensor":
         if caps.get("has_temperature"):
             parts.append("temperature")

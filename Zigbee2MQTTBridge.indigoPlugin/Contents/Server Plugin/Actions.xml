@@ -44,7 +44,7 @@
          omitted: a coordinator has no friendly_name and a button is a
          stateless event source. -->
     <Action id="refreshState"
-            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mCover,self.z2mRepeater,self.z2mLock,self.z2mThermostat"
+            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mSoilSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mCover,self.z2mRepeater,self.z2mLock,self.z2mThermostat"
             uiPath="DeviceActions">
         <Name>Refresh Device State</Name>
         <!-- v2.24.0: a note only, as on the Stop actions. Indigo may read a
@@ -62,7 +62,7 @@
          hatch for z2m device options the typed actions don't cover
          (sensitivity, LED indicator modes, calibration, child lock...). -->
     <Action id="publishCustom"
-            deviceFilter="self.z2mLight,self.z2mGroupLight,self.z2mGroupRelay,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mCover,self.z2mButton,self.z2mLock,self.z2mThermostat"
+            deviceFilter="self.z2mLight,self.z2mGroupLight,self.z2mGroupRelay,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mSoilSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mCover,self.z2mButton,self.z2mLock,self.z2mThermostat"
             uiPath="DeviceActions">
         <Name>Publish Custom Payload</Name>
         <ConfigUI>
@@ -95,7 +95,7 @@
          hidden featureKind is never empty: a visibility test is a "contains",
          and every string contains the empty one. -->
     <Action id="setDeviceFeature"
-            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mRepeater,self.z2mCover,self.z2mButton,self.z2mLock,self.z2mThermostat"
+            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mSoilSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mRepeater,self.z2mCover,self.z2mButton,self.z2mLock,self.z2mThermostat"
             uiPath="DeviceActions">
         <Name>Set Device Feature</Name>
         <ConfigUI>
@@ -142,7 +142,7 @@
     <!-- v2.25.0: one of zigbee2mqtt's own options for the device. Built from
          the documents, not yet proven. -->
     <Action id="setDeviceOption"
-            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mRepeater,self.z2mCover,self.z2mButton,self.z2mLock,self.z2mThermostat"
+            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mSoilSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mRepeater,self.z2mCover,self.z2mButton,self.z2mLock,self.z2mThermostat"
             uiPath="DeviceActions">
         <Name>Set zigbee2mqtt Device Option</Name>
         <ConfigUI>
@@ -190,7 +190,7 @@
         <CallbackMethod>action_set_device_option</CallbackMethod>
     </Action>
     <Action id="updateFirmware"
-            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mCover,self.z2mRepeater,self.z2mButton,self.z2mLock,self.z2mThermostat">
+            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mSoilSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mCover,self.z2mRepeater,self.z2mButton,self.z2mLock,self.z2mThermostat">
         <Name>Update Device Firmware</Name>
         <CallbackMethod>action_update_firmware</CallbackMethod>
         <ConfigUI>
@@ -239,7 +239,7 @@
 
     <!-- v2.16.0 -->
     <Action id="cancelFirmware"
-            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mCover,self.z2mRepeater,self.z2mButton,self.z2mLock,self.z2mThermostat"
+            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mSoilSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mCover,self.z2mRepeater,self.z2mButton,self.z2mLock,self.z2mThermostat"
             uiPath="DeviceActions">
         <Name>Cancel Device Firmware Update</Name>
         <CallbackMethod>action_cancel_firmware</CallbackMethod>
@@ -294,7 +294,7 @@
     </Action>
 
     <Action id="reconfigureDevice"
-            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mCover,self.z2mRepeater,self.z2mButton,self.z2mLock,self.z2mThermostat"
+            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mSoilSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mCover,self.z2mRepeater,self.z2mButton,self.z2mLock,self.z2mThermostat"
             uiPath="DeviceActions">
         <Name>Set Up Zigbee Device Again</Name>
         <CallbackMethod>action_reconfigure_device</CallbackMethod>
@@ -308,7 +308,7 @@
     <!-- v2.22.0: commands a user chooses. Each is checked against
          zigbee2mqtt's own description of the device before it is sent. -->
     <Action id="identifyDevice"
-            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mCover,self.z2mRepeater,self.z2mButton,self.z2mLock,self.z2mThermostat"
+            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mSoilSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mCover,self.z2mRepeater,self.z2mButton,self.z2mLock,self.z2mThermostat"
             uiPath="DeviceActions">
         <Name>Identify</Name>
         <ConfigUI>
@@ -435,7 +435,7 @@
          unless Send now is ticked, and only reporting requests are ever
          sent. -->
     <Action id="holdReporting"
-            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mRepeater,self.z2mCover,self.z2mButton,self.z2mLock,self.z2mThermostat"
+            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mSoilSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mRepeater,self.z2mCover,self.z2mButton,self.z2mLock,self.z2mThermostat"
             uiPath="DeviceActions">
         <Name>Hold Reporting Settings</Name>
         <ConfigUI>
@@ -476,7 +476,7 @@
          for the reason Update Firmware has none (finding 164): it is not a
          thing to file in Indigo's Device Actions beside Turn On. -->
     <Action id="changeDeviceType"
-            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mRepeater,self.z2mCover,self.z2mButton,self.z2mLock,self.z2mThermostat">
+            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mSoilSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mRepeater,self.z2mCover,self.z2mButton,self.z2mLock,self.z2mThermostat">
         <Name>Change Device Type</Name>
         <ConfigUI>
             <Field id="newType" type="menu" defaultValue="none">
@@ -503,7 +503,7 @@
          device paired in its place. No uiPath, as for Change Device Type.
          newDevice is the new device's IEEE address. Not yet proven. -->
     <Action id="replaceDevice"
-            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mRepeater,self.z2mCover,self.z2mButton,self.z2mLock,self.z2mThermostat">
+            deviceFilter="self.z2mLight,self.z2mRelay,self.z2mContactSensor,self.z2mOccupancySensor,self.z2mWaterLeakSensor,self.z2mSoilSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mRepeater,self.z2mCover,self.z2mButton,self.z2mLock,self.z2mThermostat">
         <Name>Replace a Device</Name>
         <ConfigUI>
             <Field id="newDevice" type="menu" defaultValue="none">

@@ -62,6 +62,9 @@ _BUTTON_ACTION_VALUES = frozenset({
     "arrowLeftRelease", "arrowRightRelease",
     "colorTemperatureMoveUp", "colorTemperatureMoveDown",
     "moveUp", "moveDown", "upPress", "downPress", "upHold", "downHold",
+    # Rotary and dial remotes (2.27.0): which way it was turned.
+    "rotateLeft", "rotateRight", "colorTemperatureStepUp", "colorTemperatureStepDown",
+    "saturationMove", "hueMove", "hueStop",
     "other",
 })
 
@@ -103,6 +106,8 @@ _HANDLED_KEYS_BY_TYPE = {
                              "illuminance_lux", "temperature", "humidity", "battery"},
     "z2mWaterLeakSensor":   {"water_leak", "temperature", "battery"},
     "z2mTemperatureSensor": {"temperature", "humidity", "pressure", "illuminance",
+                             "illuminance_lux", "battery"},
+    "z2mSoilSensor":        {"soil_moisture", "temperature", "humidity", "illuminance",
                              "illuminance_lux", "battery"},
     "z2mSensor":            {"smoke", "water_leak", "motion", "occupancy", "presence",
                              "pir", "contact", "temperature", "humidity", "pressure",

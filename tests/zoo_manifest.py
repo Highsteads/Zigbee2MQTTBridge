@@ -126,6 +126,16 @@ _TEMP_HUMIDITY = [
     {"name": "linkquality", "type": "numeric", "access": 1},
 ]
 
+# Soil moisture sensor (2.27.0): HOBEIAN ZG-303Z's readings as zigbee2mqtt's
+# device page lists them (read 16-12-2026), settings left out.
+_SOIL_MOISTURE = [
+    {"name": "water_warning", "type": "enum",    "access": 1, "values": ["none", "alarm"]},
+    {"name": "temperature",   "type": "numeric", "access": 1, "unit": "°C"},
+    {"name": "humidity",      "type": "numeric", "access": 1, "unit": "%"},
+    {"name": "soil_moisture", "type": "numeric", "access": 1, "unit": "%"},
+    {"name": "battery",       "type": "numeric", "access": 1, "unit": "%"},
+]
+
 # Mixed contact+occupancy: fits no specific sub-type, must fall back to generic.
 _MIXED_SENSOR = [
     {"name": "contact",     "type": "binary",  "access": 1},
@@ -259,6 +269,11 @@ CASES: list[ZooCase] = [
     ZooCase("temp_humidity", _TEMP_HUMIDITY, "z2mTemperatureSensor",
             {"has_temperature": True, "has_humidity": True, "has_pressure": True},
             note="environmental sensor"),
+    ZooCase("soil_moisture", _SOIL_MOISTURE, "z2mSoilSensor",
+            {"has_soil_moisture": True, "has_temperature": True, "has_humidity": True,
+             "has_battery": True},
+            model="ZG-303Z",
+            note="soil moisture is the main value, ahead of air temperature"),
     ZooCase("mixed_sensor", _MIXED_SENSOR, "z2mSensor",
             {"has_contact": True, "has_occupancy": True},
             note="contact+occupancy together -> generic catch-all"),

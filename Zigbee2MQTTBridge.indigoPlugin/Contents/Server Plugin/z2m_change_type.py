@@ -96,6 +96,7 @@ TYPES = (
     ("z2mOccupancySensor",   "Z2M Occupancy Sensor",   "sensor",     None),
     ("z2mWaterLeakSensor",   "Z2M Water Leak Sensor",  "sensor",     None),
     ("z2mTemperatureSensor", "Z2M Temperature Sensor", "sensor",     None),
+    ("z2mSoilSensor",        "Z2M Soil Moisture Sensor", "sensor",   None),
     ("z2mSensor",            "Z2M Sensor",             "sensor",     None),
     ("z2mRepeater",          "Z2M Repeater",           "relay",      None),
 )
@@ -208,6 +209,7 @@ def types_that_fit(exposes, router=False):
         "z2mWaterLeakSensor":   "water_leak" in names,
         "z2mTemperatureSensor": bool(names & {"temperature", "humidity", "pressure",
                                               "illuminance", "illuminance_lux"}),
+        "z2mSoilSensor":        "soil_moisture" in names,
         "z2mSensor":            True,
         "z2mRepeater":          bool(router),
     }

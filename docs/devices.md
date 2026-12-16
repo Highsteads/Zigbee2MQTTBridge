@@ -38,6 +38,8 @@ You control it with Indigo's usual **Turn On**, **Turn Off**, **Toggle**, bright
 | **Color Mode** | Whether the bulb is showing a colour or a shade of white. Only on bulbs that can do either. |
 | **Color Temp K** | The shade of white, in Kelvin — about 2700 is a warm white, about 6500 a cold daylight white. Only on bulbs that can change it. |
 
+zigbee2mqtt works in mireds, a whole number, so most settings do not come back exactly: 2050 K goes to the bulb as 488 mireds, and 488 mireds is 2049 K. From version 2.27.0 a bulb set from Indigo shows the Kelvin you set, as long as the bulb reports the mireds it was sent. A change made somewhere else, such as the bulb's own app or a scene, shows the bulb's own figure.
+
 A dimmer with two or more channels, such as a two-gang wall dimmer, comes in as one **Z2M Light** that turns on, off and dims its first channel. Each further channel can have a dimmer of its own — see [Separate devices](#separate-devices-for-extra-readings) below. *Built from the documents, not yet proven on a real dimmer.*
 
 ## Z2M Relay
@@ -122,6 +124,8 @@ A sensor that sends a separate `pir` reading shows it as a state of its own, **p
 
 The device reads **Detected** while any of its kinds of sensing says so. If a device stops having one of them, for example when a motion sensor is replaced by a radar sensor under the same name, the plugin leaves the lost one out once zigbee2mqtt's own list of the device's readings no longer has it. A reading missing from one message is never taken as lost.
 
+A Shelly BLU H&T Display ZB says how light the room is as **lightLevel**: dark, twilight or bright. zigbee2mqtt also sends that reading by itself to a topic of its own ending in `/level`, and the plugin lets that one go without a word, as the same reading arrives with the rest. *Built from the documents, not yet proven on a real sensor.*
+
 ## Z2M Water Leak Sensor
 
 For water and flood sensors. The device list shows **OK**, or **Leak!** when it finds water.
@@ -138,6 +142,20 @@ For temperature and humidity sensors and small weather sensors. The device list 
 | Shown as | What it means |
 |---|---|
 | **Temperature C**, **Humidity %**, **Pressure hPa**, **Illuminance lux** | Whichever of these the sensor measures. |
+
+## Z2M Soil Moisture Sensor
+
+*Built from the documents, not yet proven on a real sensor.*
+
+For plant and soil sensors, such as the HOBEIAN ZG-303Z and the Third Reality 3RSM0347Z. The device list shows the soil moisture as a percentage.
+
+| Shown as | What it means |
+|---|---|
+| **Soil Moisture %** | How wet the soil is. |
+| **Temperature C**, **Humidity %**, **Illuminance lux** | Whichever of these the sensor also measures. Some sensors report the soil moisture as humidity as well, so the two can read the same. |
+| **Battery** | The battery level. |
+
+A sensor is made this kind only when it is first created, from version 2.27.0. One made before then as a **Z2M Temperature Sensor** stays as it is, and **Change Device Type...** in the plugin menu can move it across when you want. The first time a soil moisture sensor is made, the Event Log says that this support is not yet proven and asks for a report.
 
 ## Z2M Sensor
 
@@ -160,13 +178,15 @@ For wireless buttons, remotes and scene switches. They send a press rather than 
 
 | Shown as | What it means |
 |---|---|
-| **Last Action** | The last press, such as **Single**, **Double**, **Hold** or **Release**, or a remote's own actions such as **Brightness Move Up** or **Arrow Left Click**. Anything the plugin does not have a name for shows as **Other**. This is what the device list shows. |
+| **Last Action** | The last press, such as **Single**, **Double**, **Hold** or **Release**, or a remote's own actions such as **Brightness Move Up**, **Arrow Left Click** or, on a dial, **Rotate Left** and **Rotate Right**. Anything the plugin does not have a name for shows as **Other**. This is what the device list shows. |
 | **Last Button** | Which button was pressed, on a remote with several. |
 | **Press Count** | Goes up by one with every press, so you can trigger on a second press that is the same as the first. |
 
 A press is something that happens, not something that stays, so a button's own on and off state is not used and stays off. Before 2.20.9 it turned on at the first press and never turned off again. A button left showing on goes off at its next press. Trigger on **Press Count**, or better, use the **Zigbee Button Pressed** trigger.
 
 Only a press that arrives live counts. The broker can keep a device's last message and hand it back each time the plugin connects, and a press in one of those is old news: it does not move **Press Count**, **Last Action** or **Last Button**, and it runs no trigger.
+
+A dial or rotary remote, such as the Tuya ERS-10TZBVK-AA or an IKEA SYMFONISK, says how far it was turned as well as which way. Those figures arrive as states of their own, such as **actionStepSize**, **actionRate** and **actionTransitionTime**, and from version 2.27.0 they are written before **Last Action**, so a trigger on the press reads the step of that turn. zigbee2mqtt sends them only with a turn, so a plain press leaves the last turn's figures in place. *Built from the documents, not yet proven on a real dial.*
 
 The [Actions and triggers](actions-and-triggers.md) page shows how to run something on a particular press.
 

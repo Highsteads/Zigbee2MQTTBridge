@@ -76,7 +76,7 @@ VOLTS = {"endpoint": 1, "cluster": "haElectricalMeasurement", "attribute": "rmsV
          "min": 20, "max": 600, "change": 5}
 ACTION_TYPES = ("self.z2mLight,self.z2mRelay,self.z2mContactSensor,"
                 "self.z2mOccupancySensor,self.z2mWaterLeakSensor,"
-                "self.z2mTemperatureSensor,self.z2mSensor,self.z2mRepeater,"
+                "self.z2mSoilSensor,self.z2mTemperatureSensor,self.z2mSensor,self.z2mRepeater,"
                 "self.z2mCover,self.z2mButton,self.z2mLock,self.z2mThermostat")
 
 

@@ -29,7 +29,10 @@ from z2m_helpers import (
     _xy_to_rgb,
 )
 from z2m_link_health import LINK_ERROR, OFFLINE_ERROR
-from z2m_secondary import LIGHT_KEYS
+from z2m_secondary import ISSUES_URL, LIGHT_KEYS
+
+# Set on a soil sensor once the not-yet-proven line has been said (2.27.0).
+SOIL_NOTED_PROP = "soilSensorNoted"
 
 
 # `log` is a LATE-BOUND delegate, deliberately not `from z2m_helpers import log`.
@@ -260,6 +263,25 @@ class StateProcessingMixin:
             self._clear_command_problem(dev, prefix, friendly_name)
             self._forget_commands_taken(prefix, friendly_name, payload)
 
+        # A live press's own readings (a rotary's action_step_size,
+        # action_rate, action_transition_time and the like) are written
+        # BEFORE the press itself (2.27.0). A trigger on Button Action runs
+        # when that state is written, and a Button Pressed trigger just
+        # after: written last, as before, both read the step of the turn
+        # before. zigbee2mqtt sends these only with their own press.
+        early_capture = (action_val not in (None, "") and isinstance(action_val, str)
+                         and not self._current_retained)
+        if early_capture:
+            try:
+                self._capture_raw_fields(dev, payload)
+            except Exception as e:
+                self.exception_handler(e, log_failing_statement=True,
+                                       context=f"{dev.name} raw-field capture")
+            try:
+                dev = indigo.devices[dev_id]   # the capture may have refreshed it
+            except Exception:
+                pass
+
         type_id = dev.deviceTypeId
         if (type_id in ("z2mGroupLight", "z2mGroupRelay") and "state" in payload
                 and not self._current_retained):
@@ -279,6 +301,8 @@ class StateProcessingMixin:
             self._process_water_leak_sensor_state(dev, payload)
         elif type_id == "z2mTemperatureSensor":
             self._process_temperature_sensor_state(dev, payload)
+        elif type_id == "z2mSoilSensor":
+            self._process_soil_sensor_state(dev, payload)
         elif type_id == "z2mSensor":
             self._process_sensor_state(dev, payload)
         elif type_id == "z2mRepeater":
@@ -326,11 +350,12 @@ class StateProcessingMixin:
         # After type-specific handling, capture any remaining payload fields as
         # dynamic states so all Z2M data is imported (not just the semantically-
         # mapped subset).  See _capture_raw_fields docstring.
-        try:
-            self._capture_raw_fields(dev, payload)
-        except Exception as e:
-            self.exception_handler(e, log_failing_statement=True,
-                                   context=f"{dev.name} raw-field capture")
+        if not early_capture:
+            try:
+                self._capture_raw_fields(dev, payload)
+            except Exception as e:
+                self.exception_handler(e, log_failing_statement=True,
+                                       context=f"{dev.name} raw-field capture")
 
         # Compare the payload against any pinned device settings and re-apply
         # what has drifted (v2.3.0).  Deliberately here, on the back of an
@@ -403,6 +428,23 @@ class StateProcessingMixin:
                     payload[word] = payload[f"{word}{suffix}"]
         self._apply_updates(dev, self._light_updates(dev, payload))
 
+    def _shown_kelvin(self, dev, mireds):
+        """The Kelvin to show for a light's reported mireds (2.27.0).
+
+        When the mireds are those the plugin last sent this light, the light
+        shows the Kelvin that was asked for. Any other figure means the light
+        was changed elsewhere (its app, a scene, a remote), and it shows its
+        own conversion. The command is kept, not dropped at the first other
+        figure: a light part way through a fade can report on the way, and
+        dropping it then would put the 1-3 K back on the figure it settles
+        at. A change elsewhere to the very same mireds is the same setting,
+        and reads as the Kelvin that was asked for."""
+        kelvin = _mireds_to_kelvin(mireds)
+        sent = getattr(self, "_kelvin_sent", {}).get(getattr(dev, "id", None))
+        if sent is not None and kelvin is not None and sent[0] == mireds:
+            return sent[1]
+        return kelvin
+
     def _light_updates(self, dev, payload):
         """The state updates a light report gives, for a z2mLight, a group
         light or (2.26.0) a dimmer channel, whose payload here holds its own
@@ -452,7 +494,7 @@ class StateProcessingMixin:
 
         if has_ct and "color_temp" in payload and payload["color_temp"] is not None:
             try:
-                kelvin = _mireds_to_kelvin(int(payload["color_temp"]))
+                kelvin = self._shown_kelvin(dev, int(payload["color_temp"]))
                 if kelvin is not None:    # 0 mireds is no reading (150)
                     updates.append(("whiteTemperature", kelvin))
                     updates.append(("colorTemp", kelvin, f"{kelvin} K"))
@@ -814,6 +856,68 @@ class StateProcessingMixin:
                 pass
 
         self._apply_updates(dev, updates)
+
+    def _process_soil_sensor_state(self, dev, payload):
+        """Update z2mSoilSensor device states from MQTT payload (2.27.0).
+
+        Soil moisture is the device's main value. Air temperature, humidity
+        and light are kept as states of their own. The Third Reality
+        3RSM0347Z, run with the converter some users add, sends the same
+        figure as both soil_moisture and humidity: each goes to its own
+        state, and the main value is always soil_moisture.
+        """
+        updates = []
+
+        for key, state, unit in (("soil_moisture", "soilMoisture", "%"),
+                                 ("temperature",   "temperature",  "C"),
+                                 ("humidity",      "humidity",     "%")):
+            if key in payload:
+                try:
+                    value = round(float(payload[key]), 1)
+                    updates.append((state, value, f"{value} {unit}"))
+                except (ValueError, TypeError):
+                    pass
+
+        if "illuminance_lux" in payload or "illuminance" in payload:
+            try:
+                raw   = payload.get("illuminance_lux", payload.get("illuminance"))
+                illum = round(float(raw), 1)
+                updates.append(("illuminance", illum, f"{illum} lux"))
+            except (ValueError, TypeError):
+                pass
+
+        if "battery" in payload:
+            try:
+                bat = self._payload_battery(payload["battery"])
+                updates.append(("battery", bat, f"{bat} %"))
+            except (ValueError, TypeError):
+                pass
+
+        if "linkquality" in payload:
+            try:
+                lq = int(payload["linkquality"])
+                updates.append(("linkQuality", lq, f"{lq} / 255"))
+            except (ValueError, TypeError):
+                pass
+
+        self._apply_updates(dev, updates)
+
+    def _note_unproven_soil_sensor(self, dev):
+        """Say once per soil sensor that the plugin's support for it is built
+        from zigbee2mqtt's documents and not yet proven (2.27.0). Remembered
+        in the device's props BEFORE it is said, so a write that fails cannot
+        make it a line at every start."""
+        try:
+            if dev.deviceTypeId != "z2mSoilSensor" or dev.pluginProps.get(SOIL_NOTED_PROP):
+                return
+            self._rewrite_props(dev, lambda p: p.__setitem__(SOIL_NOTED_PROP, True))
+        except Exception as e:
+            z2m_helpers.log_activity(self, f"{dev.name}: could not record the "
+                                           f"not-yet-proven note ({e}), so it was not given")
+            return
+        log(f"'{dev.name}' is a soil moisture sensor. The plugin's support for "
+            f"these is built from zigbee2mqtt's documents and not yet proven on a "
+            f"real device. Please say how it behaves, good or bad, at {ISSUES_URL}")
 
     def _process_sensor_state(self, dev, payload):
         """Update z2mSensor device states from MQTT payload."""

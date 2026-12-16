@@ -28,6 +28,7 @@ KNOWN_TYPES = {
     "z2mWaterLeakSensor", "z2mTemperatureSensor", "z2mSensor", "z2mCover",
     "z2mButton", "z2mRepeater",
     "z2mLock", "z2mThermostat",   # v1.10.0
+    "z2mSoilSensor",              # v2.27.0
 }
 
 _IDS = [c.name for c in CASES]

@@ -742,7 +742,7 @@ def test_every_radio_and_group_type_declares_the_two_states():
             <= {s.get("id") for s in d.iter("State")}}
     assert have == {"z2mLight", "z2mRelay", "z2mSensor", "z2mContactSensor",
                     "z2mOccupancySensor", "z2mWaterLeakSensor", "z2mTemperatureSensor",
-                    "z2mRepeater", "z2mCover", "z2mButton", "z2mLock", "z2mThermostat",
+                    "z2mSoilSensor", "z2mRepeater", "z2mCover", "z2mButton", "z2mLock", "z2mThermostat",
                     "z2mGroupLight", "z2mGroupRelay"}
 
 
