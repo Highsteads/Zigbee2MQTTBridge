@@ -31,6 +31,7 @@ import unicodedata
 import z2m_helpers
 from z2m_detection import _interview_unfinished
 from z2m_groups import is_group
+from z2m_replace_marks import is_replaced
 from z2m_secondary import is_secondary
 
 try:
@@ -205,8 +206,8 @@ class DeviceReportMixin:
         rows, radios, names = [], set(), set()
         for dev in indigo.devices.iter(self.pluginId):
             if (dev.deviceTypeId == "z2mCoordinator" or is_group(dev)
-                    or is_secondary(dev)):
-                continue
+                    or is_secondary(dev) or is_replaced(dev)):
+                continue    # a retired copy shares its radio with the kept device (2.27.2)
             props = dev.pluginProps
             ieee = str(props.get("ieee_address") or "").strip()
             fname = str(props.get("friendly_name") or "").strip()

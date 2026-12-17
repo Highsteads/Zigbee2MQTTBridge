@@ -68,3 +68,10 @@ def test_a_device_that_is_not_retired_is_still_checked_and_listed(
     plugin.check_firmware_updates()
     assert len(sent) == 2
     assert len(plugin.list_devices_with_updates()) == 2
+
+
+def test_a_retired_copy_is_not_a_reporting_radio_or_a_report_choice(plugin, make_device):
+    kept, copy = _pair(plugin, make_device)
+    assert plugin._reporting_radio(kept)
+    assert not plugin._reporting_radio(copy)
+    assert [r[0] for r in plugin.list_report_devices() if r[0].isdigit()] == [str(kept.id)]

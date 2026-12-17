@@ -78,7 +78,7 @@ import z2m_helpers
 from z2m_bridge_tools import REPORTING_KINDS, _join, _plural
 from z2m_detection import _interview_unfinished
 from z2m_groups import is_group
-from z2m_replace_marks import REPORTING_WAIT_PROP, waits_for_user
+from z2m_replace_marks import REPORTING_WAIT_PROP, is_replaced, waits_for_user
 from z2m_secondary import is_secondary
 
 try:
@@ -393,7 +393,9 @@ class ReportingMixin:
         return held[:MAX_HELD_ENTRIES]
 
     def _reporting_radio(self, dev):
-        return (dev is not None and getattr(dev, "pluginId", self.pluginId) == self.pluginId
+        # A copy retired by Replace a Device holds a radio's address that the
+        # kept device holds too: nothing is read from or sent to it (2.27.2).
+        return (dev is not None and not is_replaced(dev) and getattr(dev, "pluginId", self.pluginId) == self.pluginId
                 and dev.deviceTypeId != "z2mCoordinator"
                 and not is_secondary(dev) and not is_group(dev))
 

@@ -7,6 +7,13 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.27.2 — 17 December 2026
+
+A patch that finishes what 2.27.1 began for replaced devices.
+
+- The lists in **Report Device Details** and in the reporting menus (held settings, copy settings from another device) no longer show a device that **Replace a Device** switched off and kept. It holds the same radio as the device that took over, so a reporting setting could be read from or sent to that radio by way of the old copy.
+- A reporting action pointed at a switched-off copy is refused as it is for any device that is not a radio.
+
 ## 2.27.1 — 17 December 2026
 
 A patch that stops the firmware check counting a replaced device twice.
