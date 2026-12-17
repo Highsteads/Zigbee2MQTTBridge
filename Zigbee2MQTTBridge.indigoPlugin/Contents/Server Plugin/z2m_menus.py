@@ -641,6 +641,9 @@ class MenusMixin:
         disabled = []
         waiting  = {}       # prefix -> devices not judged, its list not here yet
         for dev in indigo.devices.iter(self.pluginId):
+            # Nothing is skipped here but the coordinator, on purpose: a
+            # secondary or a copy Replace a Device retired that is no longer
+            # in zigbee2mqtt is as much an orphan as any other device.
             if dev.deviceTypeId == "z2mCoordinator":
                 continue
             ieee  = (dev.pluginProps.get("ieee_address") or "").strip()

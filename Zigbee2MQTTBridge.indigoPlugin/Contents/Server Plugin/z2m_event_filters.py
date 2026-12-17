@@ -62,6 +62,8 @@ class EventFiltersMixin:
             found[ieee.lower()] = (f"{IEEE_HEAD}{ieee}",
                                    f"{name} ({self._bridge_label(prefix)})" if two else name)
         for dev in indigo.devices.iter(self.pluginId):
+            # A copy Replace a Device retired is not skipped: it holds a radio
+            # the kept device holds too, and `found` keeps one row a radio.
             if dev.deviceTypeId == "z2mCoordinator" or is_secondary(dev):
                 continue
             ieee = str(dev.ownerProps.get("ieee_address") or "").strip()

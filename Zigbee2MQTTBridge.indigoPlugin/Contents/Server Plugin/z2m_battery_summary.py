@@ -118,6 +118,8 @@ class LowBatteryMixin:
         threshold = self._low_battery_percent()
         low = {}
         for dev in indigo.devices.iter(self.pluginId):
+            # `not dev.enabled` also leaves out a copy Replace a Device
+            # retired, which is switched off and holds a live radio's battery.
             if (dev.deviceTypeId == "z2mCoordinator" or is_group(dev)
                     or is_secondary(dev) or not dev.enabled):
                 continue

@@ -7,6 +7,10 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.27.3 — 17 December 2026
+
+A patch with comments only. Three places that deliberately do not leave out a device that Replace a Device switched off and kept now say why in the code. Nothing the plugin does changes.
+
 ## 2.27.2 — 17 December 2026
 
 A patch that finishes what 2.27.1 began for replaced devices.
