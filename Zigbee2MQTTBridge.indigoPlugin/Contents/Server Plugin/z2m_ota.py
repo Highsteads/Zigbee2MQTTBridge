@@ -10,14 +10,15 @@
 #              radio link, and a failed one can leave a device unusable. It is
 #              a decision for a person who knows the device is reachable and
 #              can afford it to be busy — never a side effect of a poll.
-# Author:      CliveS & Claude Opus 5
-# Date:        14-08-2026
-# Version:     1.0
+# Author:      CliveS & Claude Opus 5; Claude Fable 5.2 (1.1)
+# Date:        17-12-2026
+# Version:     1.1
 
 import re
 import time
 
 import z2m_helpers
+from z2m_replace_marks import is_replaced
 from z2m_secondary import is_secondary
 
 try:
@@ -229,8 +230,11 @@ class OtaMixin:
         checked = skipped = 0
         for dev in indigo.devices.iter(self.pluginId):
             # A secondary carries its parent's address: counting it would ask
-            # the same radio twice and list it twice (2.11.0).
-            if dev.deviceTypeId == "z2mCoordinator" or is_secondary(dev):
+            # the same radio twice and list it twice (2.11.0). So does a copy
+            # that Replace a Device retired: it keeps the radio's address
+            # while the kept device holds it too (2.27.1).
+            if (dev.deviceTypeId == "z2mCoordinator" or is_secondary(dev)
+                    or is_replaced(dev)):
                 continue
             ieee = (dev.ownerProps.get("ieee_address") or "").strip()
             if not ieee:
@@ -256,9 +260,10 @@ class OtaMixin:
         """Menu: what the plugin currently knows about each device's firmware."""
         rows = []
         for dev in indigo.devices.iter(self.pluginId):
-            # A secondary carries its parent's address: counting it would ask
-            # the same radio twice and list it twice (2.11.0).
-            if dev.deviceTypeId == "z2mCoordinator" or is_secondary(dev):
+            # A secondary or a copy retired by Replace a Device carries a
+            # radio's address that another device holds too (2.11.0, 2.27.1).
+            if (dev.deviceTypeId == "z2mCoordinator" or is_secondary(dev)
+                    or is_replaced(dev)):
                 continue
             if not self._ota_supported(dev):
                 continue
@@ -317,6 +322,8 @@ class OtaMixin:
         """
         rows = []
         for dev in indigo.devices.iter(self.pluginId):
+            if is_replaced(dev):
+                continue        # a retired copy: its radio is the kept device's
             if dev.states.get("updateState") != STATE_AVAILABLE:
                 continue
             if not self._update_waiting(dev):

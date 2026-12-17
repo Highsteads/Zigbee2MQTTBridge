@@ -7,6 +7,14 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.27.1 — 17 December 2026
+
+A patch that stops the firmware check counting a replaced device twice.
+
+- When **Replace a Device** gives a radio to another Indigo device, the old Indigo device is switched off and kept, and it still holds that radio's address. **Check for Firmware Updates** therefore asked the radio twice, and **Show Firmware Status** listed it twice. Both now leave the switched-off copy out, as they already leave out a split-out device.
+- The **Update Device Firmware** list also leaves the copy out, so it can no longer be picked to start an update on a radio that the kept device holds.
+- Nothing else changes. A device that has not been replaced is checked and listed as before.
+
 ## 2.27.0 — 16 December 2026
 
 A feature release with four parts. None of the hardware is in this house, so each is built from zigbee2mqtt's documents and not yet proven, and a report of how it behaves is welcome.

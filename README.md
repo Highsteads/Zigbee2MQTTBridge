@@ -2,7 +2,7 @@
 
 **Bring your Zigbee lights, plugs, sensors, blinds, locks and radiator valves into Indigo, through zigbee2mqtt.**
 
-**Version:** 2.27.0 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
+**Version:** 2.27.1 | **Author:** CliveS & Claude | **Needs:** Indigo 2023.2 or later, zigbee2mqtt and an MQTT broker
 
 **[Read the full guide](https://highsteads.github.io/Zigbee2MQTTBridge/)** — setting up, what everything means, and what to do when something goes wrong.
 
@@ -69,6 +69,8 @@ You need zigbee2mqtt already set up and working, with its messages going to an M
 The [full guide](https://highsteads.github.io/Zigbee2MQTTBridge/) goes through each step, explains every setting, and covers what to do if something does not work. Its [Actions and triggers](https://highsteads.github.io/Zigbee2MQTTBridge/actions-and-triggers.html) and [Plugin menu](https://highsteads.github.io/Zigbee2MQTTBridge/plugin-menu.html) pages each end with a list of the parts not yet proven on real hardware.
 
 ## What's new
+
+**v2.27.1** — A patch. After **Replace a Device**, the firmware check asked the radio twice and the firmware report listed it twice, because the switched-off old device still held its address. Both now leave that device out. The full list is in the changelog.
 
 **v2.27.0** — A feature release. Soil moisture sensors come in as a new **Z2M Soil Moisture Sensor**, a Shelly BLU H&T Display ZB shows how light the room is, a white temperature set from Indigo reads back exactly as you set it, and a dial's turns reach **Last Action** and the button trigger with how far it was turned. All are built from zigbee2mqtt's documents and not yet proven, so do tell me how they behave. Existing devices keep their kind. The full list is in the changelog.
 
