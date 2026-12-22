@@ -534,7 +534,7 @@ class FakeDevice:
 
     # Real Indigo takes a batch whole or not at all: one value whose type
     # disagrees with the state's declared type and the server refuses the
-    # lot. Applied key by key (Woad's way, and this stub's until the P3
+    # lot. Applied key by key (as this stub did until the P3
     # audit, N4) a handler value of the wrong type could sink a real batch
     # and no test would see it. With typed_batches on, such a batch is
     # dropped and recorded in dropped_batches. conftest turns it on for
@@ -594,7 +594,7 @@ class FakeDevice:
         self.pluginProps = Dict(new_props)
         self.ownerProps  = self.pluginProps
         # Indigo gives the device a native state once its Supports* property
-        # is set (conditional inheritance); Woad does not. A test sets
+        # is set (conditional inheritance); not every server does. A test sets
         # dev.server_adds_native_states = False to model a server that never
         # adds them (v2.25.0).
         self._add_native_states()

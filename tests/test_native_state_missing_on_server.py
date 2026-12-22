@@ -3,8 +3,8 @@
 # Filename:    test_native_state_missing_on_server.py
 # Description: A native state the device does not have is never written.
 #              A server that never gives a device Indigo's native batteryLevel
-#              (Woad does not add it when the plugin turns SupportsBatteryLevel
-#              on after the device was made) answered every battery write with
+#              (seen when the plugin turned SupportsBatteryLevel on after the
+#              device was made) answered every battery write with
 #              a server-side Error, about one a minute for a new motion sensor
 #              (08-12-2026). The plugin now reads the device afresh once and,
 #              when the state is still missing, leaves the write out and says
@@ -17,7 +17,7 @@
 import indigo
 
 
-def _woad_like(make_device, id, name, type_id, **props):
+def _bare_server_device(make_device, id, name, type_id, **props):
     """A device on a server that never adds native states."""
     dev = make_device(id, name, type_id, pluginProps=dict({"friendly_name": name}, **props))
     dev.server_adds_native_states = False
@@ -31,7 +31,7 @@ def _native_writes(dev, key):
 
 
 def test_battery_is_not_written_when_the_server_never_adds_it(plugin, make_device, logs):
-    dev = _woad_like(make_device, 9301, "Motion Sensor", "z2mOccupancySensor",
+    dev = _bare_server_device(make_device, 9301, "Motion Sensor", "z2mOccupancySensor",
                      SupportsBatteryLevel=True)
     for pct in (100, 99, 98):
         plugin._apply_updates(dev, [("battery", pct)])
@@ -42,7 +42,7 @@ def test_battery_is_not_written_when_the_server_never_adds_it(plugin, make_devic
 
 
 def test_first_report_after_enabling_is_left_out_too(plugin, make_device, logs):
-    dev = _woad_like(make_device, 9302, "Door Sensor", "z2mContactSensor")
+    dev = _bare_server_device(make_device, 9302, "Door Sensor", "z2mContactSensor")
     plugin._apply_updates(dev, [("battery", 64)])
     assert dev.pluginProps.get("SupportsBatteryLevel") is True
     assert _native_writes(dev, "batteryLevel") == []
@@ -51,7 +51,7 @@ def test_first_report_after_enabling_is_left_out_too(plugin, make_device, logs):
 
 def test_the_debug_line_is_said_once_per_device(plugin, make_device, logs):
     plugin.debug = True
-    dev = _woad_like(make_device, 9303, "Leak Sensor", "z2mWaterLeakSensor",
+    dev = _bare_server_device(make_device, 9303, "Leak Sensor", "z2mWaterLeakSensor",
                      SupportsBatteryLevel=True)
     for pct in (90, 89, 88, 87):
         plugin._apply_updates(dev, [("battery", pct)])
@@ -61,7 +61,7 @@ def test_the_debug_line_is_said_once_per_device(plugin, make_device, logs):
 
 
 def test_energy_is_not_written_when_the_server_never_adds_it(plugin, make_device, logs):
-    dev = _woad_like(make_device, 9304, "Plug", "z2mRelay",
+    dev = _bare_server_device(make_device, 9304, "Plug", "z2mRelay",
                      SupportsEnergyMeterCurPower=True, SupportsEnergyMeter=True)
     plugin._apply_updates(dev, [("power", 41.5), ("energy", 7.125)])
     assert _native_writes(dev, "curEnergyLevel") == []

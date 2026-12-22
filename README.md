@@ -82,7 +82,7 @@ The [full guide](https://highsteads.github.io/Zigbee2MQTTBridge/) goes through e
 
 **v2.25.2** — A patch. The make and model the plugin keeps for each device now follow what zigbee2mqtt reports, so a device that has been given a new Zigbee radio no longer goes on naming the old one. The full list is in the changelog.
 
-**v2.25.1** — A patch. A device renamed in zigbee2mqtt now always takes its new name in Indigo. On Woad the rename was logged but the device's old name was saved back over it a moment later. The full list is in the changelog.
+**v2.25.1** — A patch. A device renamed in zigbee2mqtt now always takes its new name in Indigo. The rename was logged, but the device's old name could be saved back over it a moment later. The full list is in the changelog.
 
 **v2.25.0** — A feature release with four new parts. More than two zigbee2mqtt networks, each with a name. Replace a Device keeps a failed device's Indigo device and points it at its replacement. zigbee2mqtt's own per-device options can be changed from Indigo. Thermostats that can cool, or have presets or fan modes, get them in Indigo. All four are built from the documents and not yet proven, so back up first and do tell me how they behave. The full list is in the changelog.
 

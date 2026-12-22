@@ -10,7 +10,7 @@
 # Date:        08-12-2026
 # Version:     1.0
 """What is and is not modelled. indigo.device.changeDeviceTypeId is the stub's
-(tests/indigo_stub.py): what real Indigo, or Woad, does to a device's states
+(tests/indigo_stub.py): what a real server does to a device's states
 when its type changes has not been measured, so the tests that turn on it run
 under both of the stub's models. indigo.triggers.iter("indigo.devStateChange")
 and a trigger's deviceId and stateSelector follow Indigo's object model

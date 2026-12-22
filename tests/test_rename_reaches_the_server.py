@@ -3,12 +3,12 @@
 # Filename:    test_rename_reaches_the_server.py
 # Description: v2.25.1: a rename made in zigbee2mqtt must reach the Indigo
 #              name, and no save may carry an old name back.
-#              Seen live on 09-12-2026 under Woad: an Aqara E1 renamed in
+#              Seen live on 09-12-2026: an Aqara E1 renamed in
 #              zigbee2mqtt at 13:42 and 13:43 kept its 0x54ef... name with no
 #              error logged. The props change restarted the device, the
 #              restart handed deviceStartComm a copy taken before the name was
 #              written, and _apply_indigo_subtype saved that copy. It saves at
-#              every start there, because Woad keeps no subType a plugin sets.
+#              every start there, because that server kept no subType a plugin sets.
 #              These tests serve each device as a server does: a fresh copy
 #              for every indigo.devices[id], a copy handed to the restart at
 #              the moment the props change, and (by default) no subType kept.
