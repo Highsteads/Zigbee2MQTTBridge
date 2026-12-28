@@ -7,6 +7,10 @@ nav_order: 10
 
 The newest version is at the top.
 
+## 2.27.4 — 28 December 2026
+
+- **A lock on a named endpoint shows whether it is locked.** Some locks report their state under a second name, such as `state_l1`. The plugin sent commands to that name but read the state from the plain one, so the device never followed the lock. It now reads the name it commands, and falls back to the plain one if the other is absent or blank. On a device with several locks only the first is followed, as before. Tested on made-up messages only, not on a real lock.
+
 ## 2.27.3 — 17 December 2026
 
 A patch with comments only. Three places that deliberately do not leave out a device that Replace a Device switched off and kept now say why in the code. Nothing the plugin does changes.

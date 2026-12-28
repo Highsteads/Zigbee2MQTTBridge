@@ -9,8 +9,8 @@
 #              past 5,000 lines. `self` is the Plugin instance throughout, so
 #              class attributes and the other mixins' methods resolve through
 #              the MRO exactly as they did before the split.
-# Author:      CliveS & Claude Opus 5
-# Date:        14-08-2026
+# Author:      CliveS & Claude Opus 5; Claude Opus 5.6 (2.27.4)
+# Date:        28-12-2026
 # Version:     1.0
 
 import z2m_helpers

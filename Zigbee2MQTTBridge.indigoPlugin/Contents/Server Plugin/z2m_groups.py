@@ -31,8 +31,8 @@
 #              * A group is available while any member is (availability.ts).
 #              * "default_bind_group" (id 901) is zigbee2mqtt's own, used for
 #                binding remotes — never a device.
-# Author:      CliveS & Claude Opus 5.5
-# Date:        02-10-2026
+# Author:      CliveS & Claude Opus 5.5; Claude Opus 5.6 (2.27.4)
+# Date:        28-12-2026
 # Version:     1.0
 
 import z2m_helpers

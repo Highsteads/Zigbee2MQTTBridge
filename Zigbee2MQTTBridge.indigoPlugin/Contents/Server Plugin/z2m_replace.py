@@ -58,8 +58,8 @@
 #              (indigo.device.enable, replacePluginPropsOnServer) and this
 #              plugin's own routing, with tests on a stand-in for Indigo. It
 #              has not been run against a live server.
-# Author:      CliveS & Claude Fable 5.2
-# Date:        08-12-2026
+# Author:      CliveS & Claude Fable 5.2; Claude Opus 5.6 (2.27.4)
+# Date:        28-12-2026
 # Version:     1.0
 
 import time

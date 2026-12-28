@@ -55,8 +55,8 @@
 #              plugin's call is untested. What Indigo does to state values,
 #              the display state and the device's comm on a type change was
 #              not measured, so this code does not lean on any of it.
-# Author:      CliveS & Claude Fable 5.2
-# Date:        08-12-2026
+# Author:      CliveS & Claude Fable 5.2; Claude Opus 5.6 (2.27.4)
+# Date:        28-12-2026
 # Version:     1.0
 
 import threading
