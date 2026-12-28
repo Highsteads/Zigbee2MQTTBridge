@@ -57,7 +57,7 @@
 #              NOT YET PROVEN. Built from Indigo's documents
 #              (indigo.device.enable, replacePluginPropsOnServer) and this
 #              plugin's own routing, with tests on a stand-in for Indigo. It
-#              has not been run against a live Indigo or Woad.
+#              has not been run against a live server.
 # Author:      CliveS & Claude Fable 5.2
 # Date:        08-12-2026
 # Version:     1.0

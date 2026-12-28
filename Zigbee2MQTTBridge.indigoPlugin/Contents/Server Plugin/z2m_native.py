@@ -147,7 +147,7 @@ class NativeAttributesMixin:
         v2.25.0: a native state the device does not have is never written.
         Indigo would refuse the write on the server side and log an Error for
         every report, which no try/except here can see. A server that never
-        creates the state (Woad does not add batteryLevel when a plugin turns
+        creates the state (one did not add batteryLevel when a plugin turned
         SupportsBatteryLevel on after the device was made) logged one such
         Error a minute for a new motion sensor. The device is read afresh
         once; if the state is still missing, the write is left out and the

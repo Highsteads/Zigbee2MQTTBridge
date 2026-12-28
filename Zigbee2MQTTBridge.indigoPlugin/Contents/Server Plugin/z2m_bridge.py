@@ -503,7 +503,7 @@ class BridgeMixin:
                 # change restarts the device, and deviceStartComm is handed a
                 # copy taken then; with the name written after, that copy still
                 # held the old one, and the start's sub-type save put it back
-                # with no error (seen live under Woad on 09-12-2026).
+                # with no error (seen live on 09-12-2026).
                 renamed_from = None
                 if name_changed:
                     renamed_from = self._rename_indigo_device(

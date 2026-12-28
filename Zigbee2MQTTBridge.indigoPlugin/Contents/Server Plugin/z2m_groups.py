@@ -327,7 +327,7 @@ class GroupsMixin:
                 and new_fname not in indigo.devices):
             # The Indigo name goes BEFORE the props (v2.25.1): the props change
             # restarts the device, and a start handed a copy without the new
-            # name saved the old one back (seen live under Woad, 09-12-2026).
+            # name saved the old one back (seen live, 09-12-2026).
             renamed_from = self._rename_indigo_device(
                 dev.id, old_fname, new_fname, still_follows="it still follows the group")
         else:

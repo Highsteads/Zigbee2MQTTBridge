@@ -50,7 +50,7 @@
 #              is treated as absent when choosing the types that fit (N3).
 #
 #              NOT YET PROVEN. changeDeviceTypeId from the owning plugin has
-#              not been seen working here: under Woad the call from a script
+#              not been seen working here: on this server the call from a script
 #              or another plugin is known to be mishandled, and the owning
 #              plugin's call is untested. What Indigo does to state values,
 #              the display state and the device's comm on a type change was

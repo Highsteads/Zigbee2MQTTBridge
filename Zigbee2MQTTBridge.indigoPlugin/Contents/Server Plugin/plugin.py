@@ -1357,8 +1357,8 @@ class Plugin(
             return
         # Saved from a fresh copy (v2.25.1). replaceOnServer sends the whole
         # record, name included, and `dev` may be the copy deviceStartComm was
-        # handed before a rename: saving it put the old name back. Under Woad,
-        # which keeps no subType a plugin sets, this save runs at every start.
+        # handed before a rename: saving it put the old name back. On a
+        # server that keeps no subType a plugin sets, this save runs at every start.
         try:
             fresh = indigo.devices[dev.id]
         except Exception:

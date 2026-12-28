@@ -1400,18 +1400,28 @@ class StateProcessingMixin:
         enum (locked / unlocked / not_fully_locked). onOffState follows the
         Indigo convention: ON = locked. lock_state wins over state when both
         are present — it reflects the bolt, not the last command.
+
+        A lock on an endpoint reports both under suffixed keys, the same ones
+        its commands use (_lock_map_for). Where they are absent the plain keys are
+        read: some definitions name an endpoint and still report plain. A state key
+        that is no lock's own, such as child_lock, is never read as the lock.
         """
         updates = []
         locked = None
+        state_key, _, _, bolt_key = self._lock_map_for(dev.ownerProps)
+        if state_key not in payload or not state_key.startswith("state_"):
+            state_key = "state"
+        if bolt_key not in payload:
+            bolt_key = "lock_state"
 
-        if "state" in payload:
-            token = str(payload["state"]).strip().upper()
+        if state_key in payload:
+            token = str(payload[state_key]).strip().upper()
             if token in ("LOCK", "LOCKED", "ON"):
                 locked = True
             elif token in ("UNLOCK", "UNLOCKED", "OFF"):
                 locked = False
 
-        ls = _text_word(payload.get("lock_state")) if "lock_state" in payload else None
+        ls = _text_word(payload.get(bolt_key)) if bolt_key in payload else None
         if ls is not None:            # a null is no reading, not "none" (68)
             ls = ls.lower()
             updates.append(("lockState", ls))

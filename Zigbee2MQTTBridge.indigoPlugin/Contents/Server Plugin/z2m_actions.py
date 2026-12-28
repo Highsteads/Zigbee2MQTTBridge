@@ -130,6 +130,15 @@ class ActionsMixin:
 
     def _lock_words_for(self, props):
         """_lock_words from a device's props alone (see _relay_state_key_for)."""
+        return self._lock_map_for(props)[:3]
+
+    def _lock_map_for(self, props):
+        """_lock_words_for, and fourth the key the bolt is reported under.
+
+        Sending and reading both come from here, so a lock is always read from
+        the lock that is commanded: lock_state_<endpoint> beside
+        state_<endpoint>.
+        """
         ieee = ((props or {}).get("ieee_address") or "").strip()
         entry = self.bridge_devices.get(ieee) if ieee else None
         exposes = (((entry or {}).get("definition") or {}).get("exposes")) or []
@@ -144,8 +153,21 @@ class ActionsMixin:
                 on, off = feat.get("value_on"), feat.get("value_off")
                 if (isinstance(key, str) and isinstance(on, str) and on
                         and isinstance(off, str) and off):
-                    return key, on, off
-        return "state", "LOCK", "UNLOCK"
+                    return key, on, off, self._bolt_key(item, key)
+        return "state", "LOCK", "UNLOCK", "lock_state"
+
+    @staticmethod
+    def _bolt_key(item, state_key):
+        """The lock_state key of one lock expose: its own where it names one,
+        otherwise the one that goes with its state key."""
+        for feat in item.get("features") or []:
+            if isinstance(feat, dict) and feat.get("name") == "lock_state":
+                key = feat.get("property")
+                if isinstance(key, str) and key:
+                    return key
+        if state_key.startswith("state_"):
+            return f"lock_{state_key}"
+        return "lock_state"
 
     def _switch_command(self, cmd, dev, prefix, fname, key):
         """On / off / toggle / status for one switch, under its own key."""
