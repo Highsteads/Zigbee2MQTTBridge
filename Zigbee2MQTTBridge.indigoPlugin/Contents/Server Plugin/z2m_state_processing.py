@@ -1402,16 +1402,17 @@ class StateProcessingMixin:
         are present — it reflects the bolt, not the last command.
 
         A lock on an endpoint reports both under suffixed keys, the same ones
-        its commands use (_lock_map_for). Where they are absent the plain keys are
-        read: some definitions name an endpoint and still report plain. A state key
+        its commands use (_lock_map_for). Where they are absent or blank the plain keys
+        are read: some definitions name an endpoint and still report plain. A state key
         that is no lock's own, such as child_lock, is never read as the lock.
         """
         updates = []
         locked = None
         state_key, _, _, bolt_key = self._lock_map_for(dev.ownerProps)
-        if state_key not in payload or not state_key.startswith("state_"):
+        if (not state_key.startswith("state_")
+                or _text_word(payload.get(state_key)) is None):
             state_key = "state"
-        if bolt_key not in payload:
+        if _text_word(payload.get(bolt_key)) is None:
             bolt_key = "lock_state"
 
         if state_key in payload:

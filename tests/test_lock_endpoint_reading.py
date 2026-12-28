@@ -106,6 +106,10 @@ def test_lock_state_is_found_beside_state_when_not_exposed(plugin, make_device):
     ({"state": "UNLOCK", "lock_state": "unlocked"}, False),
     # state_left is only the echo of our own command, the bolt has the last word
     ({"state_left": "LOCK", "state": "UNLOCK", "lock_state": "unlocked"}, False),
+    # a blank under the endpoint's key does not hide the plain reading
+    ({"state": "LOCK", "lock_state": "unlocked", "lock_state_left": None}, False),
+    ({"state": "UNLOCK", "state_left": None}, False),
+    ({"state": "LOCK", "state_left": ""}, True),
 ])
 def test_an_endpoint_lock_that_reports_plain_keys_is_still_read(plugin, make_device,
                                                                 payload, locked):
